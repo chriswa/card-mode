@@ -476,15 +476,17 @@ class TopicBoard extends LitElement {
     .card.starter .reply { margin-top: 0; }
     .head { display: flex; align-items: flex-start; gap: 8px; min-height: 30px; }
     .head h2 { font-size: 15px; margin: 0; flex: 1; line-height: 24px; padding-top: 4px; }
-    /* Everything in the title row is centred on the title's first line, which is centred on the 32px corner buttons. */
-    .head h2 > * { vertical-align: middle; }
+    /* The title's first line is centred on the 32px corner buttons; every chip in the row sits on the title's
+       baseline, so their words line up with the title's (an inline-flex badge's baseline is its text's). */
+    .head h2 > * { vertical-align: baseline; }
     .head h2 .kind { margin-right: 6px; }
     .untitled { color: var(--muted); font-style: italic; font-weight: normal; }
     .head h2 .prio { margin-left: 6px; }
     /* Not ".agent": the thread's agent messages already have that class. */
-    .agent-badge { display: inline-flex; align-items: center; gap: 4px; height: 22px; box-sizing: border-box; font-size: 12px; font-weight: 600;
+    /* inline-block, not flex: its baseline is then its text's, so "Juniper" sits on the title's baseline. */
+    .agent-badge { display: inline-block; line-height: 20px; height: 22px; box-sizing: border-box; font-size: 12px; font-weight: 600;
       padding: 0 7px 0 3px; border-radius: 5px; background: var(--agent-bg); color: var(--fg); border: 1px solid var(--agent-line); margin-right: 7px; }
-    .agent-badge img { width: 18px; height: 18px; }
+    .agent-badge img { width: 18px; height: 18px; vertical-align: middle; margin: -2px 4px 0 0; }
     .pick img, .menu img { width: 20px; height: 20px; }
     .picker { position: relative; }
     .reply .pick { height: 32px; display: inline-flex; align-items: center; gap: 5px; border-radius: 6px; border: 1px solid var(--agent-line, var(--line));

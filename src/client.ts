@@ -12,6 +12,7 @@ type Card = {
   dismissProposal: { reason: string } | null; pendingEdit: Partial<Card> | null;
   ask: { surfaceId: string; messages: unknown[]; answered: unknown } | null;
   bodyUi?: { surfaceId: string; messages: unknown[] } | null;
+  snooze?: { until: string; relative: boolean } | null;
 };
 type State = { cards: Card[]; order: string[]; dismissed?: Card[] };
 
@@ -44,6 +45,18 @@ function feed(c: Card) {
 }
 
 let board: TopicBoard | undefined;
+
+const snoozed = (c: Card) => !!c.snooze && Date.parse(c.snooze.until) > Date.now();
+// "for 14m" (counting down) or "until 9am" / "until tmrw 9am" / "until Tue 9am" / "until Dec 12".
+function snoozeLabel(s: { until: string; relative: boolean }) {
+  const t = new Date(s.until);
+  if (s.relative) return `snoozed for ${age(new Date(2 * Date.now() - t.getTime()).toISOString())}`;
+  const now = new Date();
+  const time = t.toLocaleTimeString([], { hour: 'numeric', minute: t.getMinutes() ? '2-digit' : undefined }).replace(/\s/g, '').toLowerCase();
+  const days = Math.round((new Date(t.toDateString()).getTime() - new Date(now.toDateString()).getTime()) / 86400e3);
+  const day = days === 0 ? '' : days === 1 ? 'tmrw ' : days < 7 ? `${t.toLocaleDateString([], { weekday: 'short' })} ` : '';
+  return days >= 7 ? `snoozed until ${t.toLocaleDateString([], { month: 'short', day: 'numeric' })}` : `snoozed until ${day}${time}`;
+}
 
 // When the card last saw activity: its newest message, or when it was made.
 const lastActivity = (c: Card) => c.thread.at(-1)?.at ?? c.history.at(-1)?.at ?? c.created ?? '';
@@ -221,7 +234,8 @@ class TopicBoard extends LitElement {
       <main>
         <div id="top-space"></div>
         ${this.starter()}
-        ${shown.map((c) => this.card(c))}
+        ${shown.filter((c) => !snoozed(c)).map((c) => this.card(c))}
+        ${shown.some(snoozed) ? html`<h3 class="section">Snoozed</h3>${shown.filter(snoozed).map((c) => this.card(c))}` : nothing}
         ${this.graveyard()}
       </main>`;
   }
@@ -249,7 +263,7 @@ class TopicBoard extends LitElement {
         @pointerleave=${() => { this.hovered = null; this.refocus(); }}
         class="card ${this.selected === c.id ? 'selected' : ''} ${this.selected === c.id && this.sticky ? 'sticky' : ''} ${this.collapsed.has(c.id) ? 'collapsed' : ''} ${gone ? 'dismissed' : ''} ${proposing ? 'proposed' : ''} ${!gone && yourTurn(c) ? 'turn' : ''} ${c.working || c.waiting ? 'busy' : ''}" data-kind=${c.kind}>
         <div class="head" @click=${(e: Event) => { if (!(e.target as HTMLElement).closest('button')) this.toggle(c.id); }}>
-          <h2><span class="kind">${c.kind}</span>${c.title || html`<span class="untitled">Untitled</span>`}<span class="age"
+          <h2>${snoozed(c) ? html`<span class="snooze" title=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</span>` : nothing}<span class="kind">${c.kind}</span>${c.title || html`<span class="untitled">Untitled</span>`}<span class="age"
             title=${new Date(lastActivity(c)).toLocaleString()}>(${age(lastActivity(c))})</span>${
             c.priority !== 5 ? html`<span class="prio" title="Priority: lower comes first">P${c.priority}</span>` : nothing}</h2>
           <span class="slot">${corner}</span>
@@ -421,6 +435,8 @@ class TopicBoard extends LitElement {
     .head h2 .kind, .head h2 .turn-chip { margin-right: 6px; vertical-align: 1px; }
     .untitled { color: var(--muted); font-style: italic; font-weight: normal; }
     .head h2 .prio { margin-left: 6px; vertical-align: 1px; }
+    .snooze { font-size: 11px; padding: 2px 6px; border-radius: 4px; background: #fff; color: #000; border: 1px solid var(--line); margin-right: 6px; vertical-align: 1px; font-weight: 600; }
+    .section { font-size: 13px; color: var(--muted); font-weight: 600; margin: 14px 0 0; }
     .age { margin-left: 6px; font-weight: normal; font-size: 12px; color: var(--muted); }
     .prio { font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
     .kind { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; padding: 2px 6px; border-radius: 4px;

@@ -9,6 +9,9 @@
 //        --done [R]    you've done what was asked and nothing needs the user: proposes dismissal (R: why)
 //        --needs-you   you're blocked on the user — a question, a choice, a review
 //        --working W   a check-in: you're still on it (W: what you're doing); follow up when finished
+//   board snooze <card> (--for 15m|2h|3d | --until <date/time> | --wake)
+//        when the user asks you to snooze a card: --for counts down on the badge, --until names the time
+//        (anything Date can parse, e.g. 2026-12-07T09:00 — work out 'tomorrow 9am' in the user's local time)
 //   board working <card> [W]                          mark the card as being worked on (W), or clear it (no W)
 //   board propose <card> [--priority N [--user-asked]] [--dismiss [--reason R]] [--undismiss] [--title T] [--body B] [--kind K] [--through MSG]
 //        An update (title/body/kind) waits behind the card's Update button. Fold the thread into the body —
@@ -77,6 +80,30 @@ switch (cmd) {
     }
     await post(`/api/agent/reply/${rest[0]}`, { text: rest.slice(1).join(' '), working: o.working });
     if (o.done !== undefined) await post(`/api/agent/propose/${rest[0]}`, { dismiss: true, reason: o.done === true ? 'Done.' : o.done });
+    break;
+  }
+  case 'snooze': {
+    let until, relative = false;
+    if (o.for) {
+      const m = String(o.for).match(/^(\d+)\s*(m|h|d)$/);
+      if (!m) { console.error('board snooze: --for like 15m, 2h or 3d'); process.exit(2); }
+      until = new Date(Date.now() + Number(m[1]) * { m: 60e3, h: 3600e3, d: 86400e3 }[m[2]]).toISOString();
+      relative = true;
+    } else if (o.until) {
+      // A time without a zone is the user's local time. Node's own zone data can be stale (it still
+      // thinks Vancouver is UTC-8), so take the offset from the OS instead.
+      let text = String(o.until);
+      if (!/[zZ]|[+-]\d\d:?\d\d$/.test(text)) {
+        const off = (await import('node:child_process')).execSync('date +%z').toString().trim();
+        if (!text.includes('T')) text = text.replace(' ', 'T');
+        text += `${off.slice(0, 3)}:${off.slice(3)}`;
+      }
+      const t = new Date(text);
+      if (isNaN(t)) { console.error('board snooze: --until must be a date/time'); process.exit(2); }
+      until = t.toISOString();
+    } else if (!o.wake) { console.error('board snooze: --for, --until or --wake'); process.exit(2); }
+    await post(`/api/agent/snooze/${rest[0]}`, { until, relative });
+    console.log(until ? `snoozed until ${until} (UTC)` : 'awake');
     break;
   }
   case 'working': await post(`/api/agent/working/${rest[0]}`, { text: rest.slice(1).join(' ') }); break;

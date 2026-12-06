@@ -138,6 +138,9 @@ const agent = {
     c.working = working || null;
   },
   working(c, { text }) { c.working = text || null; },
+  // Snooze until a time (`until`, ISO). `relative`: the user said "for 15 minutes", so the badge counts
+  // down; otherwise it names the time. No `until`: wake it now.
+  snooze(c, { until, relative }) { c.snooze = until ? { until, relative: !!relative } : null; },
   // Proposals: never applied to what the user is reading without them.
   propose(c, { priority, dismiss, reason, title, body, kind, through, bodyUi }) {
     // A body drawn with A2UI: the agent's messages, on a surface of its own.

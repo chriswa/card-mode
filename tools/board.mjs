@@ -2,7 +2,11 @@
 // The agent's side of the topic board.
 //
 //   board create --kind decision|question|update|concern --title T [--body B] [--priority N]   → prints the card id
-//   board reply <card> <text> [--working W]           --working: a check-in; you're still on it (W: what you're doing)
+//   board reply <card> <text> (--done [R] | --needs-you | --working W)
+//        Every reply says where the card stands, and you must pick one:
+//        --done [R]    you've done what was asked and nothing needs the user: proposes dismissal (R: why)
+//        --needs-you   you're blocked on the user — a question, a choice, a review
+//        --working W   a check-in: you're still on it (W: what you're doing); follow up when finished
 //   board working <card> [W]                          mark the card as being worked on (W), or clear it (no W)
 //   board propose <card> [--priority N] [--dismiss [--reason R]] [--undismiss] [--title T] [--body B] [--kind K] [--through MSG]
 //        An update (title/body/kind) waits behind the card's Update button. Fold the thread into the body —
@@ -48,7 +52,16 @@ switch (cmd) {
     console.log(r.id);
     break;
   }
-  case 'reply': await post(`/api/agent/reply/${rest[0]}`, { text: rest.slice(1).join(' '), working: o.working }); break;
+  case 'reply': {
+    const picked = ['done', 'needs-you', 'working'].filter((k) => o[k] !== undefined);
+    if (picked.length !== 1) {
+      console.error('board reply: say where the card stands — exactly one of --done [reason], --needs-you, --working <what>');
+      process.exit(2);
+    }
+    await post(`/api/agent/reply/${rest[0]}`, { text: rest.slice(1).join(' '), working: o.working });
+    if (o.done !== undefined) await post(`/api/agent/propose/${rest[0]}`, { dismiss: true, reason: o.done === true ? 'Done.' : o.done });
+    break;
+  }
   case 'working': await post(`/api/agent/working/${rest[0]}`, { text: rest.slice(1).join(' ') }); break;
   case 'propose': {
     const b = {};

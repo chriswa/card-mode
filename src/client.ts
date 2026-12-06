@@ -320,6 +320,11 @@ class TopicBoard extends LitElement {
       await post(`/api/user/reply/${c.id}`, { text: ta.value, dismiss });
       ta.value = '';
       fit(ta);
+      if (dismiss) return;
+      // Ready for the next message: the box back in view, with the cursor in it.
+      await this.updateComplete;
+      ta.focus({ preventScroll: true });
+      ta.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     };
     return html`
       <form class="reply" @submit=${(e: Event) => { e.preventDefault(); void send(false, e); }}>

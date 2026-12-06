@@ -359,13 +359,14 @@ class TopicBoard extends LitElement {
     main { display: flex; flex-direction: column; gap: 14px; margin-top: 14px; }
     .empty { color: var(--muted); }
     .card { border: 1.5px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--card); }
-    .card.proposed { border-style: dashed; border-color: var(--muted); }
+    /* Ready to dismiss: a call for the user to make, drawn with long, open dashes. */
+    .card.proposed { border-color: transparent; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Crect width='100%25' height='100%25' rx='10' ry='10' fill='none' stroke='%238a8a90' stroke-width='3' stroke-dasharray='12 9'/%3E%3C/svg%3E"); }
     /* Blocked on the user: a bar down the left edge. Being worked on: quieter. */
     /* Blocked on the user: the card's outline and its reply box light up, inviting the reply. */
     .card.turn { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
     .card.turn .reply textarea { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
     /* Only cards waiting on the user are at full strength (and whichever one is focused). */
-    main > .card:not(.starter):not(.turn):not(.selected) { opacity: .45; }
+    main > .card:not(.starter):not(.turn):not(.selected):not(.proposed) { opacity: .45; }
     .card.selected { box-shadow: 0 0 0 1px var(--muted); }
     .gone { margin-top: 18px; display: flex; flex-direction: column; gap: 10px; }
     .gone .fold { align-self: flex-start; font-size: 13px; color: var(--muted); }

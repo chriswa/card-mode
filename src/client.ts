@@ -78,13 +78,15 @@ function fit(ta: HTMLTextAreaElement) {
 }
 
 class TopicBoard extends LitElement {
-  static properties = { state: { state: true }, stale: { state: true }, showGone: { state: true } };
+  static properties = { state: { state: true }, stale: { state: true }, showGone: { state: true }, selected: { state: true } };
   // `declare`, not initialized fields: a class field would shadow Lit's reactive accessor.
   declare state: State;
   declare shown: Map<string, number>; // how many folded messages each card is showing
   declare stale: boolean; // a newer version of the page is available
   declare showGone: boolean; // the recently dismissed section is open
   declare collapsed: Set<string>; // cards shown as just their title row
+  declare selected: string | null; // the card the user clicked or is typing in: it doesn't move
+  private anchor?: { id: string; edge: 'top' | 'bottom'; at: number };
   constructor() {
     super();
     this.state = { cards: [], order: [] };
@@ -94,6 +96,8 @@ class TopicBoard extends LitElement {
     let saved: string[] = [];
     try { saved = JSON.parse(localStorage.getItem('collapsed') || '[]'); } catch {}
     this.collapsed = new Set(saved);
+    this.selected = null;
+    addEventListener('keydown', (e) => { if (e.key === 'Escape') this.selected = null; });
   }
 
   connectedCallback() {
@@ -116,8 +120,26 @@ class TopicBoard extends LitElement {
     };
   }
 
+  // Whatever changes above the selected card, it stays where it is on screen: its top, or its
+  // bottom while the user is typing in it (so the reply box under their cursor never moves).
+  willUpdate() {
+    const el = this.selected ? this.shadowRoot?.getElementById(`card-${this.selected}`) : null;
+    if (!el) { this.anchor = undefined; return; }
+    const typing = !!(this.shadowRoot!.activeElement && el.contains(this.shadowRoot!.activeElement));
+    const r = el.getBoundingClientRect();
+    this.anchor = { id: this.selected!, edge: typing ? 'bottom' : 'top', at: typing ? r.bottom : r.top };
+  }
+
   private restored = false;
   updated() {
+    if (this.anchor) {
+      const el = this.shadowRoot!.getElementById(`card-${this.anchor.id}`);
+      if (el) {
+        const r = el.getBoundingClientRect();
+        const delta = (this.anchor.edge === 'top' ? r.top : r.bottom) - this.anchor.at;
+        if (Math.abs(delta) > 0.5) scrollBy(0, delta);
+      }
+    }
     if (!this.restored && this.state.order.length) { this.restored = true; afterReload(this.shadowRoot!); }
   }
 
@@ -159,7 +181,8 @@ class TopicBoard extends LitElement {
           : nothing;
     const surface = c.ask ? surfaces.get(c.ask.surfaceId) : undefined;
     return html`
-      <article id="card-${c.id}" class="card ${this.collapsed.has(c.id) ? 'collapsed' : ''} ${gone ? 'dismissed' : ''} ${proposing ? 'proposed' : ''} ${!gone && yourTurn(c) ? 'turn' : ''} ${c.working || c.waiting ? 'busy' : ''}" data-kind=${c.kind}>
+      <article id="card-${c.id}" @pointerdown=${() => { this.selected = c.id; }} @focusin=${() => { this.selected = c.id; }}
+        class="card ${this.selected === c.id ? 'selected' : ''} ${this.collapsed.has(c.id) ? 'collapsed' : ''} ${gone ? 'dismissed' : ''} ${proposing ? 'proposed' : ''} ${!gone && yourTurn(c) ? 'turn' : ''} ${c.working || c.waiting ? 'busy' : ''}" data-kind=${c.kind}>
         <div class="head" @click=${(e: Event) => { if (!(e.target as HTMLElement).closest('button')) this.toggle(c.id); }}>
           <h2><span class="kind">${c.kind}</span>${
             c.title || html`<span class="untitled">Untitled</span>`}</h2>
@@ -280,6 +303,7 @@ class TopicBoard extends LitElement {
     .card.turn { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
     .card.turn .reply textarea { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
     .card.busy { opacity: .78; }
+    .card.selected { box-shadow: 0 0 0 1px var(--muted); }
     .gone { margin-top: 18px; display: flex; flex-direction: column; gap: 10px; }
     .gone .fold { align-self: flex-start; font-size: 13px; color: var(--muted); }
     .card.dismissed { opacity: .6; }

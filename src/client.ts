@@ -128,6 +128,8 @@ class TopicBoard extends LitElement {
         ${turns.length ? html`<button class="turns" title="Jump to the next card waiting on you" @click=${() => this.jump(turns)}>${turns.length} waiting on you</button>` : nothing}
         <span class="spacer"></span>
         ${fresh.length ? html`<button class="pill" @click=${() => post('/api/user/take-new')}>${fresh.length} new</button>` : nothing}
+        ${shown.filter((c) => c.pendingEdit).length > 1
+          ? html`<button class="pill" title="Take every card's proposed update" @click=${() => post('/api/user/update-all')}>Update all (${shown.filter((c) => c.pendingEdit).length})</button>` : nothing}
         ${reorder ? html`<button class="pill" @click=${() => post('/api/user/reorder')}>Reorder</button>` : nothing}
         ${this.stale ? html`<button class="pill stale" title="This page has changed: reload when ready (drafts are kept)" @click=${reloadPage}>Reload</button>` : nothing}
       </header>

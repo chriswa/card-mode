@@ -209,6 +209,11 @@ const server = http.createServer(async (req, res) => {
         changed();
         return json(res, 200, { id: c.id });
       }
+      if (parts[2] === 'update-all') {
+        for (const c of state.cards) if (!c.dismissed && c.pendingEdit && state.order.includes(c.id)) user.takeEdit(c);
+        changed();
+        return json(res, 200, {});
+      }
       if (parts[2] === 'reorder') { sortOrder(true); changed(); return json(res, 200, {}); }
       const c = card(parts[3]);
       if (!c || !user[parts[2]]) return json(res, 404, { error: 'unknown' });

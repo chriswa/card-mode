@@ -38,6 +38,16 @@ function feedAsk(c: Card) {
 
 let board: TopicBoard | undefined;
 
+// The reply box grows with its text, up to eight lines, then scrolls; and shrinks back.
+function fit(ta: HTMLTextAreaElement) {
+  ta.style.height = 'auto';
+  const line = parseFloat(getComputedStyle(ta).lineHeight) || 20;
+  const pad = ta.offsetHeight - ta.clientHeight + parseFloat(getComputedStyle(ta).paddingTop) + parseFloat(getComputedStyle(ta).paddingBottom);
+  const max = line * 8 + pad;
+  ta.style.height = `${Math.min(ta.scrollHeight + (ta.offsetHeight - ta.clientHeight), max)}px`;
+  ta.style.overflowY = ta.scrollHeight + (ta.offsetHeight - ta.clientHeight) > max ? 'auto' : 'hidden';
+}
+
 class TopicBoard extends LitElement {
   static properties = { state: { state: true }, open: { state: true } };
   // `declare`, not initialized fields: a class field would shadow Lit's reactive accessor.
@@ -120,11 +130,13 @@ class TopicBoard extends LitElement {
       const ta = form.querySelector('textarea')!;
       await post(`/api/user/reply/${c.id}`, { text: ta.value, dismiss });
       ta.value = '';
+      fit(ta);
     };
     return html`
       <form class="reply" @submit=${(e: Event) => { e.preventDefault(); void send(false, e); }}>
         <textarea rows="1" placeholder="Reply about this topic…"
-          @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send(false, e); } }}></textarea>
+          @input=${(e: Event) => fit(e.target as HTMLTextAreaElement)}
+          @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(false, e); } }}></textarea>
         <button type="submit">Send</button>
         <button type="button" class="quiet" @click=${(e: Event) => send(true, e)}>Send &amp; dismiss</button>
       </form>`;
@@ -163,7 +175,9 @@ class TopicBoard extends LitElement {
     .dots::before { content: '●'; animation: pulse 1.2s infinite; }
     @keyframes pulse { 50% { opacity: .2; } }
     .reply { display: flex; gap: 6px; margin-top: 8px; }
-    .reply textarea { flex: 1; resize: vertical; font: inherit; padding: 6px 8px; border-radius: 6px;
+    .reply { align-items: flex-end; }
+    .reply button { height: 32px; }
+    .reply textarea { flex: 1; resize: none; overflow-y: hidden; box-sizing: border-box; font: inherit; line-height: 20px; min-height: 32px; padding: 5px 8px; border-radius: 6px;
       border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
     .reply button { border-radius: 6px; border: 0; padding: 0 12px; background: var(--accent); color: var(--on-accent); cursor: pointer; }
     .reply button.quiet, .corner.quiet { background: none; border: 1px solid var(--line); color: var(--fg); }

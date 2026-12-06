@@ -213,13 +213,17 @@ class TopicBoard extends LitElement {
     const proposing = !gone && !!c.dismissProposal;
     // One reserved corner, in order of what matters most: Dismiss, Update, Summarize.
     const lastFromAgent = c.thread.at(-1)?.role === 'agent';
-    const corner = gone ? nothing : proposing
+    // The corner: Dismiss or Update (whichever applies, Dismiss first), and Summarize beside it
+    // whenever there's a thread to fold and the agent had the last word.
+    const primary = gone ? nothing : proposing
       ? html`<button class="corner" @click=${() => post(`/api/user/dismiss/${c.id}`)}>Dismiss</button>`
       : c.pendingEdit
         ? html`<button class="corner update" title="The agent has rewritten this card: take it" @click=${() => post(`/api/user/takeEdit/${c.id}`)}>Update</button>`
-        : c.thread.length && lastFromAgent && !c.summarizing && !c.working
-          ? html`<button class="corner quiet" title="Fold this thread into the card" @click=${() => post(`/api/user/summarize/${c.id}`)}>Summarize</button>`
-          : nothing;
+        : nothing;
+    const summarize = !gone && c.thread.length && lastFromAgent && !c.summarizing && !c.working
+      ? html`<button class="corner quiet" title="Fold this thread into the card" @click=${() => post(`/api/user/summarize/${c.id}`)}>Summarize</button>`
+      : nothing;
+    const corner = html`${summarize}${primary}`;
     const surface = c.ask ? surfaces.get(c.ask.surfaceId) : undefined;
     return html`
       <article id="card-${c.id}" @focusin=${() => { this.selected = c.id; }}
@@ -390,7 +394,7 @@ class TopicBoard extends LitElement {
     .card[data-kind='concern'] .kind { background: var(--concern); color: var(--on-accent); }
     .prio { font-size: 12px; color: var(--muted); }
     /* Reserved so Dismiss / Summarize appear without moving anything. */
-    .slot { width: 112px; display: flex; justify-content: flex-end; }
+    .slot { min-width: 112px; display: flex; justify-content: flex-end; gap: 6px; }
     /* Same size as the reply box's buttons. */
     .corner, .reply button { height: 32px; padding: 0 12px; font: inherit; font-size: 13px; border-radius: 6px; cursor: pointer; }
     .corner { border: 1px solid var(--line); background: var(--bg); color: var(--fg); }

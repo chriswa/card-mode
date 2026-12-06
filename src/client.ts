@@ -6,7 +6,7 @@ import '@a2ui/lit';
 
 type Msg = { id: string; role: 'user' | 'agent'; text: string; at: string; structured?: unknown };
 type Card = {
-  id: string; kind: string; title: string; body: string; priority: number; proposedPriority: number | null;
+  id: string; kind: string; title: string; body: string; priority: number; proposedPriority: number | null; created?: string;
   thread: Msg[]; history: Msg[]; waiting: boolean; summarizing: boolean; working?: string | null;
   dismissProposal: { reason: string } | null; pendingEdit: Partial<Card> | null;
   ask: { surfaceId: string; messages: unknown[]; answered: unknown } | null;
@@ -78,7 +78,7 @@ function fit(ta: HTMLTextAreaElement) {
 }
 
 class TopicBoard extends LitElement {
-  static properties = { state: { state: true }, stale: { state: true }, showGone: { state: true }, selected: { state: true } };
+  static properties = { state: { state: true }, stale: { state: true }, showGone: { state: true }, selected: { state: true }, hideWorking: { state: true } };
   // `declare`, not initialized fields: a class field would shadow Lit's reactive accessor.
   declare state: State;
   declare shown: Map<string, number>; // how many folded messages each card is showing
@@ -86,6 +86,10 @@ class TopicBoard extends LitElement {
   declare showGone: boolean; // the recently dismissed section is open
   declare collapsed: Set<string>; // cards shown as just their title row
   declare selected: string | null; // the card the user clicked or is typing in: it doesn't move
+  declare hideWorking: boolean;
+  private frozenPriority?: number;
+  private hovered: string | null = null; // the card under the mouse
+  private topSpace = 0; // room borrowed above the board so the selected card needn't move up
   private anchor?: { id: string; edge: 'top' | 'bottom'; at: number };
   constructor() {
     super();
@@ -97,6 +101,7 @@ class TopicBoard extends LitElement {
     try { saved = JSON.parse(localStorage.getItem('collapsed') || '[]'); } catch {}
     this.collapsed = new Set(saved);
     this.selected = null;
+    try { this.hideWorking = !!localStorage.getItem('hideWorking'); } catch { this.hideWorking = false; }
     addEventListener('keydown', (e) => { if (e.key === 'Escape') this.selected = null; });
     // A click outside every card drops the selection, and the focus with it.
     addEventListener('pointerdown', (e) => {
@@ -119,16 +124,13 @@ class TopicBoard extends LitElement {
       boot = next;
     });
     es.addEventListener('reload', () => { this.stale = true; });
-    es.onmessage = (e) => {
-      this.state = JSON.parse(e.data);
-      // First load: everything there is what the user reads.
-      if (!this.state.order.length && this.state.cards.length) void post('/api/user/take-new');
-    };
+    es.onmessage = (e) => { this.state = JSON.parse(e.data); };
   }
 
   // Whatever changes above the selected card, it stays where it is on screen: its top, or its
   // bottom while the user is typing in it (so the reply box under their cursor never moves).
-  willUpdate() {
+  willUpdate(changed: Map<string, unknown>) {
+    if (changed.has('selected')) this.frozenPriority = this.state.cards.find((c) => c.id === this.selected)?.priority;
     const el = this.selected ? this.shadowRoot?.getElementById(`card-${this.selected}`) : null;
     if (!el) { this.anchor = undefined; return; }
     const typing = !!(this.shadowRoot!.activeElement && el.contains(this.shadowRoot!.activeElement));
@@ -137,23 +139,47 @@ class TopicBoard extends LitElement {
   }
 
   private restored = false;
+  private taking = new Set<string>();
   updated() {
-    if (this.anchor) {
+    const spacer = this.shadowRoot!.getElementById('top-space');
+    if (this.anchor && spacer) {
       const el = this.shadowRoot!.getElementById(`card-${this.anchor.id}`);
       if (el) {
         const r = el.getBoundingClientRect();
-        const delta = (this.anchor.edge === 'top' ? r.top : r.bottom) - this.anchor.at;
+        let delta = (this.anchor.edge === 'top' ? r.top : r.bottom) - this.anchor.at;
+        // The card would have to move up further than the page can scroll: make room above it.
+        if (delta < 0 && scrollY + delta < 0) {
+          this.topSpace += -(scrollY + delta);
+          spacer.style.height = `${this.topSpace}px`;
+          delta = -scrollY;
+        }
         if (Math.abs(delta) > 0.5) scrollBy(0, delta);
       }
+    } else if (!this.selected && this.topSpace && spacer) {
+      // Nothing to hold still any more: give the borrowed room back.
+      const give = this.topSpace;
+      this.topSpace = 0;
+      spacer.style.height = '0px';
+      scrollBy(0, -give);
     }
-    if (!this.restored && this.state.order.length) { this.restored = true; afterReload(this.shadowRoot!); }
+    // Everything but the selected card takes the agent's proposals as they come.
+    for (const c of this.state.cards) {
+      if (c.id === this.selected || this.taking.has(c.id)) continue;
+      const kinds = [c.pendingEdit && 'takeEdit', c.proposedPriority !== null && c.proposedPriority !== undefined && 'takePriority'].filter(Boolean) as string[];
+      if (!kinds.length) continue;
+      this.taking.add(c.id);
+      void Promise.all(kinds.map((k) => post(`/api/user/${k}/${c.id}`))).finally(() => this.taking.delete(c.id));
+    }
+    if (!this.restored && this.state.cards.length) { this.restored = true; afterReload(this.shadowRoot!); }
   }
 
   render() {
-    const byId = new Map(this.state.cards.map((c) => [c.id, c]));
-    const shown = this.state.order.map((x) => byId.get(x)).filter(Boolean) as Card[];
-    const fresh = this.state.cards.filter((c) => !this.state.order.includes(c.id));
-    const reorder = this.state.cards.some((c) => c.proposedPriority !== null && c.proposedPriority !== c.priority);
+    // Highest priority first, newest first among equals. The selected card keeps the priority it had
+    // when it was selected, so it doesn't jump; the rest reorder freely around it.
+    const prio = (c: Card) => (c.id === this.selected ? this.frozenPriority ?? c.priority : c.priority);
+    const shown = this.state.cards
+      .filter((c) => !this.hideWorking || !(c.working || c.waiting) || c.id === this.selected)
+      .sort((a, b) => prio(b) - prio(a) || (b.created ?? '').localeCompare(a.created ?? ''));
     shown.forEach(feedAsk);
     return html`
       <header class="bar">
@@ -161,13 +187,12 @@ class TopicBoard extends LitElement {
         <span class="spacer"></span>
         <button class="quiet-pill" @click=${() => this.setCollapsed(shown, true)}>Collapse all</button>
         <button class="quiet-pill" @click=${() => this.setCollapsed(shown, false)}>Expand all</button>
-        ${fresh.length ? html`<button class="pill" @click=${() => post('/api/user/take-new')}>${fresh.length} new</button>` : nothing}
-        ${shown.filter((c) => c.pendingEdit).length > 1
-          ? html`<button class="pill" title="Take every card's proposed update" @click=${() => post('/api/user/update-all')}>Update all (${shown.filter((c) => c.pendingEdit).length})</button>` : nothing}
-        ${reorder ? html`<button class="pill" @click=${() => post('/api/user/reorder')}>Reorder</button>` : nothing}
+        <button class="quiet-pill ${this.hideWorking ? 'on' : ''}" title="Hide cards an agent is working on"
+          @click=${() => { this.hideWorking = !this.hideWorking; try { localStorage.setItem('hideWorking', this.hideWorking ? '1' : ''); } catch {} }}>Hide working</button>
         ${this.stale ? html`<button class="pill stale" title="This page has changed: reload when ready (drafts are kept)" @click=${reloadPage}>Reload</button>` : nothing}
       </header>
       <main>
+        <div id="top-space"></div>
         ${this.starter()}
         ${shown.map((c) => this.card(c))}
         ${this.graveyard()}
@@ -187,8 +212,10 @@ class TopicBoard extends LitElement {
           : nothing;
     const surface = c.ask ? surfaces.get(c.ask.surfaceId) : undefined;
     return html`
-      <article id="card-${c.id}" @pointerdown=${() => { this.selected = c.id; }} @focusin=${() => { this.selected = c.id; }}
-        @pointerenter=${() => { if (!this.typing()) this.selected = c.id; }}
+      <article id="card-${c.id}" @focusin=${() => { this.selected = c.id; }}
+        @focusout=${() => { setTimeout(() => { if (!this.typing()) this.selected = this.hovered; }); }}
+        @pointerenter=${() => { this.hovered = c.id; if (!this.typing()) this.selected = c.id; }}
+        @pointerleave=${() => { this.hovered = null; if (!this.typing() && this.selected === c.id) this.selected = null; }}
         class="card ${this.selected === c.id ? 'selected' : ''} ${this.collapsed.has(c.id) ? 'collapsed' : ''} ${gone ? 'dismissed' : ''} ${proposing ? 'proposed' : ''} ${!gone && yourTurn(c) ? 'turn' : ''} ${c.working || c.waiting ? 'busy' : ''}" data-kind=${c.kind}>
         <div class="head" @click=${(e: Event) => { if (!(e.target as HTMLElement).closest('button')) this.toggle(c.id); }}>
           <h2><span class="kind">${c.kind}</span>${
@@ -240,9 +267,17 @@ class TopicBoard extends LitElement {
     const send = async (e: Event) => {
       const ta = (e.target as HTMLElement).closest('form')!.querySelector('textarea')!;
       if (!ta.value.trim()) return;
-      await post('/api/user/new', { text: ta.value });
+      const { id } = await (await post('/api/user/new', { text: ta.value })).json();
       ta.value = '';
       fit(ta);
+      ta.blur();
+      // Select the new card, bring it into view, and put the cursor in its reply box.
+      for (let i = 0; i < 20 && !this.shadowRoot!.getElementById(`card-${id}`); i++) await new Promise((r) => setTimeout(r, 50));
+      this.selected = id;
+      await this.updateComplete;
+      const el = this.shadowRoot!.getElementById(`card-${id}`);
+      el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      el?.querySelector('textarea')?.focus({ preventScroll: true });
     };
     return html`
       <article class="card starter">
@@ -297,7 +332,7 @@ class TopicBoard extends LitElement {
   }
 
   static styles = css`
-    :host { display: block; max-width: 760px; margin: 0 auto; padding: 0 16px 80px; }
+    :host { display: block; max-width: 760px; margin: 0 auto; padding: 0 16px 70vh; }
     .bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 8px;
       padding: 12px 0; background: var(--bg); border-bottom: 1px solid var(--line); }
     h1 { font-size: 18px; margin: 0; }
@@ -317,6 +352,7 @@ class TopicBoard extends LitElement {
     .gone { margin-top: 18px; display: flex; flex-direction: column; gap: 10px; }
     .gone .fold { align-self: flex-start; font-size: 13px; color: var(--muted); }
     .card.dismissed { opacity: .6; }
+    .quiet-pill.on { color: var(--fg); border-color: var(--fg); }
     .quiet-pill { border-radius: 999px; padding: 4px 10px; background: none; color: var(--muted); border: 1px solid var(--line); cursor: pointer; font: inherit; font-size: 12px; }
     .head { cursor: pointer; }
     .card.collapsed { padding-top: 4px; padding-bottom: 4px; }

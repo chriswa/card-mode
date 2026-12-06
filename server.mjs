@@ -87,6 +87,11 @@ const user = {
   },
   // The user takes the agent's proposed update: the card changes, and the thread it folded in
   // (up to `through`) moves to the card's history. Anything said since stays in the thread.
+  takePriority(c) {
+    if (c.proposedPriority === null) return;
+    c.priority = c.proposedPriority;
+    c.proposedPriority = null;
+  },
   takeEdit(c) {
     if (!c.pendingEdit) return;
     const { through, ...fields } = c.pendingEdit;
@@ -134,7 +139,7 @@ const agent = {
       c.pendingEdit = { ...(c.pendingEdit || {}), ...(title !== undefined && { title }),
         ...(body !== undefined && { body }), ...(kind !== undefined && { kind }), ...(through && { through }) };
     }
-    c.waiting = false;
+    // A proposal is not an answer: a card waiting on the agent stays waiting until it replies.
   },
   // An A2UI v1.0 structured ask: the agent sends the surface's messages; the server names the surface.
   ask(c, { messages }) {
@@ -205,7 +210,7 @@ const server = http.createServer(async (req, res) => {
         const text = String(b.text || '').trim();
         if (!text) return json(res, 400, { error: 'empty' });
         // Untitled until the agent names it (its first job on a new topic).
-        const c = agent.create({ kind: 'topic', title: '', body: '' });
+        const c = agent.create({ kind: 'topic', title: '', body: '', priority: 75 });
         c.thread.push({ id: id('m'), role: 'user', text, at: now() });
         c.waiting = true;
         c.byUser = true;

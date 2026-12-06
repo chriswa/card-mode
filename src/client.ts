@@ -263,7 +263,7 @@ class TopicBoard extends LitElement {
         @pointerleave=${() => { this.hovered = null; this.refocus(); }}
         class="card ${this.selected === c.id ? 'selected' : ''} ${this.selected === c.id && this.sticky ? 'sticky' : ''} ${this.collapsed.has(c.id) ? 'collapsed' : ''} ${gone ? 'dismissed' : ''} ${proposing ? 'proposed' : ''} ${!gone && yourTurn(c) ? 'turn' : ''} ${c.working || c.waiting ? 'busy' : ''}" data-kind=${c.kind}>
         <div class="head" @click=${(e: Event) => { if (!(e.target as HTMLElement).closest('button')) this.toggle(c.id); }}>
-          <h2>${snoozed(c) ? html`<span class="snooze" title=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</span>` : nothing}<span class="kind">${c.kind}</span>${c.title || html`<span class="untitled">Untitled</span>`}<span class="age"
+          <h2>${snoozed(c) ? html`<span class="snooze" title=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</span>` : nothing}<span class="kind">${c.kind}</span>${c.title || html`<span class="untitled"><span class="dots"></span> Choosing a title…</span>`}<span class="age"
             title=${new Date(lastActivity(c)).toLocaleString()}>(${age(lastActivity(c))})</span>${
             c.priority !== 5 ? html`<span class="prio" title="Priority: lower comes first">P${c.priority}</span>` : nothing}</h2>
           <span class="slot">${corner}</span>

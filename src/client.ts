@@ -11,7 +11,7 @@ type Card = {
   dismissProposal: { reason: string } | null; pendingEdit: Partial<Card> | null;
   ask: { surfaceId: string; messages: unknown[]; answered: unknown } | null;
 };
-type State = { cards: Card[]; order: string[] };
+type State = { cards: Card[]; order: string[]; dismissed?: Card[] };
 
 const post = (url: string, body: unknown = {}) =>
   fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -78,16 +78,18 @@ function fit(ta: HTMLTextAreaElement) {
 }
 
 class TopicBoard extends LitElement {
-  static properties = { state: { state: true }, stale: { state: true } };
+  static properties = { state: { state: true }, stale: { state: true }, showGone: { state: true } };
   // `declare`, not initialized fields: a class field would shadow Lit's reactive accessor.
   declare state: State;
   declare shown: Map<string, number>; // how many folded messages each card is showing
   declare stale: boolean; // a newer version of the page is available
+  declare showGone: boolean; // the recently dismissed section is open
   constructor() {
     super();
     this.state = { cards: [], order: [] };
     this.shown = new Map();
     this.stale = false;
+    this.showGone = false;
   }
 
   connectedCallback() {
@@ -136,14 +138,15 @@ class TopicBoard extends LitElement {
       <main>
         ${this.starter()}
         ${shown.map((c) => this.card(c))}
+        ${this.graveyard()}
       </main>`;
   }
 
-  card(c: Card) {
-    const proposing = !!c.dismissProposal;
+  card(c: Card, gone = false) {
+    const proposing = !gone && !!c.dismissProposal;
     // One reserved corner, in order of what matters most: Dismiss, Update, Summarize.
     const lastFromAgent = c.thread.at(-1)?.role === 'agent';
-    const corner = proposing
+    const corner = gone ? nothing : proposing
       ? html`<button class="corner" @click=${() => post(`/api/user/dismiss/${c.id}`)}>Dismiss</button>`
       : c.pendingEdit
         ? html`<button class="corner update" title="The agent has rewritten this card: take it" @click=${() => post(`/api/user/takeEdit/${c.id}`)}>Update</button>`
@@ -152,7 +155,7 @@ class TopicBoard extends LitElement {
           : nothing;
     const surface = c.ask ? surfaces.get(c.ask.surfaceId) : undefined;
     return html`
-      <article id="card-${c.id}" class="card ${proposing ? 'proposed' : ''} ${yourTurn(c) ? 'turn' : ''} ${c.working || c.waiting ? 'busy' : ''}" data-kind=${c.kind}>
+      <article id="card-${c.id}" class="card ${gone ? 'dismissed' : ''} ${proposing ? 'proposed' : ''} ${!gone && yourTurn(c) ? 'turn' : ''} ${c.working || c.waiting ? 'busy' : ''}" data-kind=${c.kind}>
         <div class="head">
           <h2><span class="kind">${c.kind}</span>${
             c.title || html`<span class="untitled">Untitled</span>`}</h2>
@@ -167,8 +170,19 @@ class TopicBoard extends LitElement {
         ${c.ask && !c.ask.answered && surface ? html`<div class="ask"><a2ui-surface .surface=${surface}></a2ui-surface></div>` : nothing}
         ${c.waiting || c.working ? html`<p class="waiting"><span class="dots"></span> ${
           c.summarizing ? 'Summarizing…' : c.waiting ? 'Waiting for the agent…' : `Working: ${c.working}`}</p>` : nothing}
-        ${this.composer(c)}
+        ${this.composer(c, gone)}
       </article>`;
+  }
+
+  // The last few dismissed cards, collapsed at the bottom; replying to one revives it.
+  graveyard() {
+    const gone = this.state.dismissed ?? [];
+    if (!gone.length) return nothing;
+    return html`
+      <section class="gone">
+        <button class="fold" @click=${() => { this.showGone = !this.showGone; }}>${this.showGone ? '▾' : '▸'} Recently dismissed (${gone.length})</button>
+        ${this.showGone ? gone.map((c) => this.card(c, true)) : nothing}
+      </section>`;
   }
 
   // Scroll to the next card waiting on the user, after the one nearest the top of the screen.
@@ -221,7 +235,7 @@ class TopicBoard extends LitElement {
     return html`<ol class="thread">${msgs.map((m) => html`<li class=${m.role}>${m.text}</li>`)}</ol>`;
   }
 
-  composer(c: Card) {
+  composer(c: Card, gone = false) {
     const send = async (dismiss: boolean, e: Event) => {
       const form = (e.target as HTMLElement).closest('form')!;
       const ta = form.querySelector('textarea')!;
@@ -231,7 +245,7 @@ class TopicBoard extends LitElement {
     };
     return html`
       <form class="reply" @submit=${(e: Event) => { e.preventDefault(); void send(false, e); }}>
-        <textarea rows="1" data-key=${c.id} placeholder=${yourTurn(c) ? 'Your turn — reply…' : 'Reply about this topic…'}
+        <textarea rows="1" data-key=${c.id} placeholder=${gone ? 'Reply to bring this back…' : yourTurn(c) ? 'Your turn — reply…' : 'Reply about this topic…'}
           @input=${(e: Event) => fit(e.target as HTMLTextAreaElement)}
           @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(false, e); } }}></textarea>
         <button type="submit">Send</button>
@@ -256,6 +270,9 @@ class TopicBoard extends LitElement {
     .card.turn { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
     .card.turn .reply textarea { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
     .card.busy { opacity: .78; }
+    .gone { margin-top: 18px; display: flex; flex-direction: column; gap: 10px; }
+    .gone .fold { align-self: flex-start; font-size: 13px; color: var(--muted); }
+    .card.dismissed { opacity: .6; }
     .turns { border: 0; background: none; color: var(--accent); font: inherit; font-size: 13px; cursor: pointer; padding: 0 0 0 12px; }
     article { scroll-margin-top: 64px; }
     .card.starter { background: none; border-style: dotted; padding: 8px 10px; }

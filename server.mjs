@@ -32,7 +32,9 @@ const card = (cid) => state.cards.find((c) => c.id === cid);
 // What the browser sees. `order` is the order the user is reading in; it changes only when the
 // user takes "new cards" or "reorder".
 function publicState() {
-  return { cards: state.cards.filter((c) => !c.dismissed), order: state.order };
+  // The last 10 dismissed, newest first: shown collapsed at the bottom, revived by a reply.
+  const dismissed = state.cards.filter((c) => c.dismissed).sort((a, b) => (b.dismissedAt ?? '').localeCompare(a.dismissedAt ?? '')).slice(0, 10);
+  return { cards: state.cards.filter((c) => !c.dismissed), order: state.order, dismissed };
 }
 
 // ---------- live updates ----------
@@ -63,16 +65,19 @@ function toAgent(event) {
 const user = {
   reply(c, { text = '', dismiss = false }) {
     text = text.trim();
+    const revived = c.dismissed && !dismiss;
     if (text) {
       c.thread.push({ id: id('m'), role: 'user', text, at: now() });
       c.waiting = !dismiss;
     }
     c.dismissProposal = null; // the user has given the agent something to do
-    if (dismiss) c.dismissed = true;
-    toAgent({ type: dismiss ? 'reply-and-dismiss' : 'reply', card: c.id, title: c.title, text, ...(c.working && { whileWorking: c.working }) });
+    if (c.dismissed && !dismiss) { c.dismissed = false; state.order = [c.id, ...state.order.filter((x) => x !== c.id)]; } // revived
+    if (dismiss) { c.dismissed = true; c.dismissedAt = now(); }
+    toAgent({ type: dismiss ? 'reply-and-dismiss' : revived ? 'revived' : 'reply', card: c.id, title: c.title, text, ...(c.working && { whileWorking: c.working }) });
   },
   dismiss(c) {
     c.dismissed = true;
+    c.dismissedAt = now();
     toAgent({ type: 'dismissed', card: c.id, title: c.title });
   },
   summarize(c) {

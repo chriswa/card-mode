@@ -8,7 +8,8 @@
 //   board summarized <card> <body>                   answer to a "summarize" request
 //   board cards                                      every card, as JSON
 //   board inbox [--wait S]                           the user's events since last read (long-polls)
-//   board watch                                      print each user event as one line, forever (for a Monitor)
+//   board next                                       wait for the user's next events, print them, exit
+//   board watch                                      the same, forever (for a Monitor)
 const PORT = Number(process.env.BOARD_PORT || 48231);
 const base = `http://127.0.0.1:${PORT}`;
 const [cmd, ...args] = process.argv.slice(2);
@@ -57,6 +58,8 @@ switch (cmd) {
   case 'summarized': await post(`/api/agent/summarized/${rest[0]}`, { body: rest.slice(1).join(' ') }); break;
   case 'cards': console.log(JSON.stringify(await (await fetch(base + '/api/agent/cards')).json(), null, 1)); break;
   case 'inbox': console.log(JSON.stringify(await (await fetch(`${base}/api/agent/inbox?wait=${o.wait ?? 0}`)).json(), null, 1)); break;
+  // Wait for the user's next events, print them, exit: run in the background, its exit wakes the agent.
+  case 'next':
   case 'watch':
     for (;;) {
       try {
@@ -65,6 +68,7 @@ switch (cmd) {
           const what = e.type === 'answer' ? JSON.stringify(e.action?.context ?? e.action) : e.text ?? '';
           console.log(`BOARD ${e.type} on ${e.card} "${e.title}"${what ? `: ${what}` : ''}`);
         }
+        if (cmd === 'next' && events.length) process.exit(0);
       } catch (e) {
         console.log(`BOARD unreachable (${e.message}); retrying`);
         await new Promise((r) => setTimeout(r, 5000));

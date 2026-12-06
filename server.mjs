@@ -129,15 +129,18 @@ const agent = {
   },
   working(c, { text }) { c.working = text || null; },
   // Proposals: never applied to what the user is reading without them.
-  propose(c, { priority, dismiss, reason, title, body, kind, through }) {
+  propose(c, { priority, dismiss, reason, title, body, kind, through, bodyUi }) {
+    // A body drawn with A2UI: the agent's messages, on a surface of its own.
+    if (bodyUi) { const surfaceId = `${c.id}-body-${state.seq++}`; bodyUi = { surfaceId, messages: bodyUi.map((m) => retarget(m, surfaceId)) }; }
     if (priority !== undefined) c.proposedPriority = priority;
     if (dismiss) c.dismissProposal = { reason: reason || '' };
     if (dismiss === false) c.dismissProposal = null;
     // An untitled card has nothing to lose: its first title lands at once.
     if (title !== undefined && !c.title) { c.title = title; title = undefined; }
-    if (title !== undefined || body !== undefined || kind !== undefined) {
+    if (title !== undefined || body !== undefined || kind !== undefined || bodyUi) {
       c.pendingEdit = { ...(c.pendingEdit || {}), ...(title !== undefined && { title }),
-        ...(body !== undefined && { body }), ...(kind !== undefined && { kind }), ...(through && { through }) };
+        ...(body !== undefined && { body }), ...(kind !== undefined && { kind }), ...(through && { through }),
+        ...(bodyUi && { bodyUi }) };
     }
     // A proposal is not an answer: a card waiting on the agent stays waiting until it replies.
   },

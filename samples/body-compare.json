@@ -1,0 +1,29 @@
+[
+ {"version":"1.0","createSurface":{"surfaceId":"x","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"}},
+ {"version":"1.0","updateDataModel":{"surfaceId":"x","value":{"next":["body"]}}},
+ {"version":"1.0","updateComponents":{"surfaceId":"x","components":[
+   {"id":"root","component":"Column","children":["intro","table","div","next_label","next"]},
+   {"id":"intro","component":"Text","text":"Decided **B**: agents may draw a card's body with A2UI, like this one. The board's rules still hold: a body change is an update like any other."},
+   {"id":"table","component":"Column","children":["h","r1","r2","r3"]},
+   {"id":"h","component":"Row","children":["h1","h2","h3"]},
+   {"id":"h1","component":"Text","text":"**Option**","weight":2},
+   {"id":"h2","component":"Text","text":"**What the agent can draw**","weight":3},
+   {"id":"h3","component":"Text","text":"**Status**","weight":2},
+   {"id":"r1","component":"Row","children":["r1a","r1b","r1c"]},
+   {"id":"r1a","component":"Text","text":"A: ask slot only","weight":2},
+   {"id":"r1b","component":"Text","text":"A question under the thread","weight":3},
+   {"id":"r1c","component":"Text","text":"Built","weight":2},
+   {"id":"r2","component":"Row","children":["r2a","r2b","r2c"]},
+   {"id":"r2a","component":"Text","text":"B: body too","weight":2},
+   {"id":"r2b","component":"Text","text":"Tables, checklists, comparisons — this card","weight":3},
+   {"id":"r2c","component":"Text","text":"Chosen; built now","weight":2},
+   {"id":"r3","component":"Row","children":["r3a","r3b","r3c"]},
+   {"id":"r3a","component":"Text","text":"C: text only","weight":2},
+   {"id":"r3b","component":"Text","text":"Nothing structured","weight":3},
+   {"id":"r3c","component":"Text","text":"Rejected","weight":2},
+   {"id":"div","component":"Divider"},
+   {"id":"next_label","component":"Text","variant":"caption","text":"Where else would a drawn body help? (ticking is local — reply to tell me)"},
+   {"id":"next","component":"ChoicePicker","variant":"multipleSelection","value":{"@path":"/next"},
+    "options":[{"label":"Status tables like this","value":"body"},{"label":"Diffs to approve","value":"diff"},{"label":"Checklists of follow-ups","value":"checklist"},{"label":"Charts / numbers","value":"charts"}]}
+ ]}}
+]

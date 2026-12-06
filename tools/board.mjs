@@ -13,6 +13,9 @@
 //        decisions, details, open questions — and pass --through <last message id you folded in>: when the
 //        user takes it, that much of the thread moves to the card's history; anything newer stays.
 //   board ask <card> <a2ui-messages.json | ->        A2UI v1.0 messages for the card's structured ask
+//   board body-ui <card> <a2ui-messages.json | ->    draw the card's body with A2UI v1.0 (a table, a checklist…);
+//        an update like any other (held while the user has the card focused). Component ids: letters,
+//        digits and underscores only.
 //        Titles: a new topic the user starts is untitled — your first move is `propose --title` (it lands at
 //        once). On every update or summarize, consider a better title, but change it only when it is clearly
 //        better: a card that changes its name is hard to find again.
@@ -75,6 +78,11 @@ switch (cmd) {
   case 'ask': {
     const src = rest[1] === '-' ? await readStdin() : (await import('node:fs')).readFileSync(rest[1], 'utf8');
     await post(`/api/agent/ask/${rest[0]}`, { messages: JSON.parse(src) });
+    break;
+  }
+  case 'body-ui': {
+    const src = rest[1] === '-' ? await readStdin() : (await import('node:fs')).readFileSync(rest[1], 'utf8');
+    await post(`/api/agent/propose/${rest[0]}`, { bodyUi: JSON.parse(src) });
     break;
   }
   case 'summarized': await post(`/api/agent/summarized/${rest[0]}`, { body: rest.slice(1).join(' '), through: o.through, title: o.title }); break;

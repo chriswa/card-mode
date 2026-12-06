@@ -1,7 +1,8 @@
 // The topic board in the browser: hand-written Lit, with A2UI only inside each card's "ask" slot.
 import { LitElement, html, css, nothing } from 'lit';
 import { MessageProcessor } from '@a2ui/web_core';
-import { basicCatalog } from '@a2ui/web_core/catalogs/basic/v1';
+import { basicCatalog, setMarkdownRenderer } from '@a2ui/web_core/catalogs/basic/v1';
+import { renderMarkdown } from '@a2ui/markdown-it';
 import '@a2ui/lit';
 
 type Msg = { id: string; role: 'user' | 'agent'; text: string; at: string; structured?: unknown };
@@ -10,11 +11,15 @@ type Card = {
   thread: Msg[]; history: Msg[]; waiting: boolean; summarizing: boolean; working?: string | null;
   dismissProposal: { reason: string } | null; pendingEdit: Partial<Card> | null;
   ask: { surfaceId: string; messages: unknown[]; answered: unknown } | null;
+  bodyUi?: { surfaceId: string; messages: unknown[] } | null;
 };
 type State = { cards: Card[]; order: string[]; dismissed?: Card[] };
 
 const post = (url: string, body: unknown = {}) =>
   fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+
+// A2UI Text is markdown; without a renderer it shows the raw ** and _.
+setMarkdownRenderer(renderMarkdown);
 
 // One A2UI processor for the page; each card's ask is its own surface.
 const surfaces = new Map<string, unknown>();
@@ -29,11 +34,13 @@ const processor = new MessageProcessor([basicCatalog], undefined, {
   },
 });
 processor.onSurfaceCreated((s: any) => { surfaces.set(s.id, s); board?.requestUpdate(); });
-function feedAsk(c: Card) {
-  if (!c.ask || fed.has(c.ask.surfaceId)) return;
-  fed.add(c.ask.surfaceId);
-  try { processor.processMessages(c.ask.messages as any); }
-  catch (e) { console.error('A2UI rejected the ask for', c.id, e); }
+function feed(c: Card) {
+  for (const ui of [c.ask, c.bodyUi]) {
+    if (!ui || fed.has(ui.surfaceId)) continue;
+    fed.add(ui.surfaceId);
+    try { processor.processMessages(ui.messages as any); }
+    catch (e) { console.error('A2UI rejected a surface on', c.id, e); }
+  }
 }
 
 let board: TopicBoard | undefined;
@@ -180,7 +187,7 @@ class TopicBoard extends LitElement {
     const shown = this.state.cards
       .filter((c) => !this.hideWorking || !(c.working || c.waiting) || c.id === this.selected)
       .sort((a, b) => prio(b) - prio(a) || (b.created ?? '').localeCompare(a.created ?? ''));
-    shown.forEach(feedAsk);
+    shown.forEach(feed);
     return html`
       <header class="bar">
         <h1>Topics</h1>
@@ -231,7 +238,8 @@ class TopicBoard extends LitElement {
   cardBody(c: Card, gone: boolean, proposing: boolean, surface: unknown) {
     return html`
         ${proposing ? html`<p class="reason">Ready to dismiss${c.dismissProposal!.reason ? `: ${c.dismissProposal!.reason}` : '.'}</p>` : nothing}
-        <p class="body">${c.body}</p>
+        ${c.body ? html`<p class="body">${c.body}</p>` : nothing}
+        ${c.bodyUi && surfaces.get(c.bodyUi.surfaceId) ? html`<div class="body-ui"><a2ui-surface .surface=${surfaces.get(c.bodyUi.surfaceId)}></a2ui-surface></div>` : nothing}
         ${this.history(c)}
         ${this.thread(c.thread)}
         ${c.ask && !c.ask.answered && surface ? html`<div class="ask"><a2ui-surface .surface=${surface}></a2ui-surface></div>` : nothing}
@@ -352,7 +360,8 @@ class TopicBoard extends LitElement {
     /* Blocked on the user: the card's outline and its reply box light up, inviting the reply. */
     .card.turn { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
     .card.turn .reply textarea { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
-    .card.busy { opacity: .78; }
+    /* Only cards waiting on the user are at full strength (and whichever one is focused). */
+    main > .card:not(.starter):not(.turn):not(.selected) { opacity: .45; }
     .card.selected { box-shadow: 0 0 0 1px var(--muted); }
     .gone { margin-top: 18px; display: flex; flex-direction: column; gap: 10px; }
     .gone .fold { align-self: flex-start; font-size: 13px; color: var(--muted); }
@@ -391,6 +400,7 @@ class TopicBoard extends LitElement {
     .thread li { padding: 6px 10px; border-radius: 8px; max-width: 85%; white-space: pre-wrap; font-size: 14px; }
     .thread li.agent { background: var(--chip); align-self: flex-start; }
     .thread li.user { background: var(--mine); align-self: flex-end; }
+    .body-ui { margin: 8px 0; }
     .ask { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }
     .waiting { font-size: 13px; color: var(--muted); margin: 6px 0; }
     .dots::before { content: '●'; animation: pulse 1.2s infinite; }

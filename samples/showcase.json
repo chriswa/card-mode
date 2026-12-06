@@ -1,0 +1,46 @@
+[
+ {"version":"1.0","createSurface":{"surfaceId":"x","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"}},
+ {"version":"1.0","updateDataModel":{"surfaceId":"x","value":{"name":"","notify":true,"effort":3,"when":"","flavours":["chips"]}}},
+ {"version":"1.0","updateComponents":{"surfaceId":"x","components":[
+   {"id":"root","component":"Tabs","tabs":[
+     {"title":"Text","child":"t_text"},
+     {"title":"Inputs","child":"t_inputs"},
+     {"title":"Layout","child":"t_layout"}]},
+
+   {"id":"t_text","component":"Column","children":["md1","md2","md3","link"]},
+   {"id":"md1","component":"Text","text":"Text is **markdown**: *italic*, **bold**, `inline code`, and lists —\n\n- one\n- two\n  - nested\n\n1. numbered\n2. too"},
+   {"id":"md2","component":"Text","variant":"caption","text":"A caption-style line, smaller and quieter."},
+   {"id":"md3","component":"Text","text":"> Quotes work as well.\n\nLinks are the one thing Text won't do (the spec leaves them out on purpose), so a link is a button that opens a URL:"},
+   {"id":"link_label","component":"Text","text":"Open a2ui.org ↗"},
+   {"id":"link","component":"Button","variant":"borderless","child":"link_label",
+    "action":{"functionCall":{"@call":"openUrl","args":{"url":"https://a2ui.org/"}}}},
+
+   {"id":"t_inputs","component":"Column","children":["name","notify","effort","when","flavours","send"]},
+   {"id":"name","component":"TextField","label":"A short answer","placeholder":"Type something","value":{"@path":"/name"}},
+   {"id":"notify","component":"CheckBox","label":"A yes/no","value":{"@path":"/notify"}},
+   {"id":"effort","component":"Slider","label":"A number (1–5)","min":1,"max":5,"steps":4,"value":{"@path":"/effort"}},
+   {"id":"when","component":"DateTimeInput","label":"A date and time","enableDate":true,"enableTime":true,"value":{"@path":"/when"}},
+   {"id":"flavours","component":"ChoicePicker","label":"Pick several (shown as chips)","variant":"multipleSelection","displayStyle":"chips","value":{"@path":"/flavours"},
+    "options":[{"label":"Chips","value":"chips"},{"label":"Checkboxes","value":"checkboxes"},{"label":"Radio","value":"radio"},{"label":"Filterable","value":"filterable"}]},
+   {"id":"send_label","component":"Text","text":"Send all of these to Juniper"},
+   {"id":"send","component":"Button","variant":"primary","child":"send_label",
+    "action":{"event":{"name":"showcase","context":{"name":{"@path":"/name"},"notify":{"@path":"/notify"},"effort":{"@path":"/effort"},"when":{"@path":"/when"},"flavours":{"@path":"/flavours"}}}}},
+
+   {"id":"t_layout","component":"Column","children":["row","div","icons"]},
+   {"id":"row","component":"Row","children":["card_a","card_b"]},
+   {"id":"card_a","component":"Card","child":"card_a_body","weight":1},
+   {"id":"card_a_body","component":"Column","children":["img","card_a_text"]},
+   {"id":"img","component":"Image","url":"http://127.0.0.1:48231/icons/juniper.png","description":"Juniper's icon","variant":"avatar"},
+   {"id":"card_a_text","component":"Text","text":"**Cards** inside a card, side by side in a Row, with an Image."},
+   {"id":"card_b","component":"Card","child":"card_b_text","weight":1},
+   {"id":"card_b_text","component":"Text","text":"Weights split the row: these two are 1:1. Tabs (above), Lists, Modals and Dividers are there too."},
+   {"id":"div","component":"Divider"},
+   {"id":"icons","component":"Row","children":["i1","i2","i3","i4","i5","i6"]},
+   {"id":"i1","component":"Icon","name":"check"},
+   {"id":"i2","component":"Icon","name":"warning"},
+   {"id":"i3","component":"Icon","name":"star"},
+   {"id":"i4","component":"Icon","name":"mail"},
+   {"id":"i5","component":"Icon","name":"calendarToday"},
+   {"id":"i6","component":"Icon","name":"settings"}
+ ]}}
+]

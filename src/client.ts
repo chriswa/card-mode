@@ -45,7 +45,7 @@ const processor = new MessageProcessor([basicCatalog], undefined, {
   outboundListener: (msg: any) => {
     const action = msg?.action;
     if (!action) return;
-    const cardId = String(action.surfaceId).split('-ask-')[0];
+    const cardId = String(action.surfaceId).split(/-(?:ask|body)-/)[0];
     void post(`/api/user/answer/${cardId}`, { action });
   },
 });

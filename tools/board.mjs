@@ -45,7 +45,7 @@ function opts(list) {
   for (let i = 0; i < list.length; i++) {
     if (list[i].startsWith('--')) {
       const k = list[i].slice(2);
-      const v = list[i + 1] && !list[i + 1].startsWith('--') ? list[++i] : true;
+      const v = list[i + 1] !== undefined && !list[i + 1].startsWith('--') ? list[++i] : true;
       o[k] = v;
     } else rest.push(list[i]);
   }

@@ -114,9 +114,8 @@ const user = {
   },
   // An A2UI action from the card's structured ask.
   answer(c, { action }) {
-    const ask = c.ask;
-    if (!ask) return;
-    ask.answered = { at: now(), action };
+    // From the card's ask (which is then answered) or from a control drawn in its body.
+    if (c.ask && String(action?.surfaceId) === c.ask.surfaceId) c.ask.answered = { at: now(), action };
     const summary = action?.userMessage || `${action?.name ?? 'answer'}: ${JSON.stringify(action?.context ?? {})}`;
     c.thread.push({ id: id('m'), role: 'user', text: summary, structured: action, at: now() });
     c.waiting = true;

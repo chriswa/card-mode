@@ -125,7 +125,7 @@ class TopicBoard extends LitElement {
     return html`
       <header class="bar">
         <h1>Topics</h1>
-        ${turns.length ? html`<button class="turns" title="Jump to the next card waiting on you" @click=${() => this.jump(turns)}>${turns.length} your turn</button>` : nothing}
+        ${turns.length ? html`<button class="turns" title="Jump to the next card waiting on you" @click=${() => this.jump(turns)}>${turns.length} waiting on you</button>` : nothing}
         <span class="spacer"></span>
         ${fresh.length ? html`<button class="pill" @click=${() => post('/api/user/take-new')}>${fresh.length} new</button>` : nothing}
         ${reorder ? html`<button class="pill" @click=${() => post('/api/user/reorder')}>Reorder</button>` : nothing}
@@ -152,7 +152,7 @@ class TopicBoard extends LitElement {
     return html`
       <article id="card-${c.id}" class="card ${proposing ? 'proposed' : ''} ${yourTurn(c) ? 'turn' : ''} ${c.working || c.waiting ? 'busy' : ''}" data-kind=${c.kind}>
         <div class="head">
-          <h2><span class="kind">${c.kind}</span>${yourTurn(c) ? html`<span class="turn-chip">your turn</span>` : nothing}${
+          <h2><span class="kind">${c.kind}</span>${
             c.title || html`<span class="untitled">Untitled</span>`}</h2>
           ${c.proposedPriority !== null && c.proposedPriority !== c.priority
             ? html`<span class="prio" title="The agent proposes a new priority">${c.priority} → ${c.proposedPriority}</span>` : nothing}
@@ -229,7 +229,7 @@ class TopicBoard extends LitElement {
     };
     return html`
       <form class="reply" @submit=${(e: Event) => { e.preventDefault(); void send(false, e); }}>
-        <textarea rows="1" data-key=${c.id} placeholder="Reply about this topic…"
+        <textarea rows="1" data-key=${c.id} placeholder=${yourTurn(c) ? 'Your turn — reply…' : 'Reply about this topic…'}
           @input=${(e: Event) => fit(e.target as HTMLTextAreaElement)}
           @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(false, e); } }}></textarea>
         <button type="submit">Send</button>
@@ -250,9 +250,10 @@ class TopicBoard extends LitElement {
     .card { border: 1.5px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--card); }
     .card.proposed { border-style: dashed; border-color: var(--muted); }
     /* Blocked on the user: a bar down the left edge. Being worked on: quieter. */
-    .card.turn { box-shadow: inset 4px 0 0 var(--accent); }
+    /* Blocked on the user: the card's outline and its reply box light up, inviting the reply. */
+    .card.turn { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+    .card.turn .reply textarea { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
     .card.busy { opacity: .78; }
-    .turn-chip { font-size: 11px; padding: 2px 6px; border-radius: 4px; background: var(--accent); color: var(--on-accent); }
     .turns { border: 0; background: none; color: var(--accent); font: inherit; font-size: 13px; cursor: pointer; padding: 0 0 0 12px; }
     article { scroll-margin-top: 64px; }
     .card.starter { background: none; border-style: dotted; padding: 8px 10px; }

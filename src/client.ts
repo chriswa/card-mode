@@ -340,7 +340,7 @@ class TopicBoard extends LitElement {
 
   agentBadge(key?: string) {
     const a = this.state.agents?.[key ?? ''];
-    return html`<span class="agent" style=${themeStyle(a)}>${a?.icon ? html`<img src="/icons/${a.key}.png" alt="">` : nothing}${a?.name ?? key ?? '?'}</span>`;
+    return html`<span class="agent-badge" style=${themeStyle(a)}>${a?.icon ? html`<img src="/icons/${a.key}.png" alt="">` : nothing}${a?.name ?? key ?? '?'}</span>`;
   }
 
   // Which agent a new topic goes to: always chosen, never defaulted.
@@ -480,10 +480,11 @@ class TopicBoard extends LitElement {
     .head h2 .kind { margin-right: 6px; }
     .untitled { color: var(--muted); font-style: italic; font-weight: normal; }
     .head h2 .prio { margin-left: 6px; }
-    .agent { display: inline-flex; align-items: center; gap: 4px; height: 22px; box-sizing: border-box; font-size: 12px; font-weight: 600;
+    /* Not ".agent": the thread's agent messages already have that class. */
+    .agent-badge { display: inline-flex; align-items: center; gap: 4px; height: 22px; box-sizing: border-box; font-size: 12px; font-weight: 600;
       padding: 0 7px 0 3px; border-radius: 5px; background: var(--agent-bg); color: var(--fg); border: 1px solid var(--agent-line); margin-right: 7px; }
-    .agent img { width: 18px; height: 18px; }
-    .agent img, .pick img, .menu img { width: 20px; height: 20px; }
+    .agent-badge img { width: 18px; height: 18px; }
+    .pick img, .menu img { width: 20px; height: 20px; }
     .picker { position: relative; }
     .reply .pick { height: 32px; display: inline-flex; align-items: center; gap: 5px; border-radius: 6px; border: 1px solid var(--agent-line, var(--line));
       background: var(--agent-bg, var(--bg)); color: var(--fg); font: inherit; font-size: 13px; padding: 0 10px; cursor: pointer; white-space: nowrap; }

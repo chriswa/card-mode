@@ -7,7 +7,7 @@ import '@a2ui/lit';
 type Msg = { id: string; role: 'user' | 'agent'; text: string; at: string; structured?: unknown };
 type Card = {
   id: string; kind: string; title: string; body: string; priority: number; proposedPriority: number | null;
-  thread: Msg[]; history: Msg[]; waiting: boolean; summarizing: boolean;
+  thread: Msg[]; history: Msg[]; waiting: boolean; summarizing: boolean; working?: string | null;
   dismissProposal: { reason: string } | null; pendingEdit: Partial<Card> | null;
   ask: { surfaceId: string; messages: unknown[]; answered: unknown } | null;
 };
@@ -37,6 +37,15 @@ function feedAsk(c: Card) {
 }
 
 let board: TopicBoard | undefined;
+
+// Whether the card is blocked on the user: the agent isn't busy with it, and it has asked or answered
+// something (its last word, an open structured ask, or a decision/question nobody has touched yet).
+function yourTurn(c: Card) {
+  if (c.waiting || c.working || c.summarizing || c.dismissProposal) return false;
+  const last = c.thread.at(-1);
+  if (last) return last.role === 'agent';
+  return !!(c.ask && !c.ask.answered) || c.kind === 'decision' || c.kind === 'question';
+}
 
 function reloadPage() {
   const drafts: Record<string, string> = {};
@@ -110,11 +119,13 @@ class TopicBoard extends LitElement {
     const byId = new Map(this.state.cards.map((c) => [c.id, c]));
     const shown = this.state.order.map((x) => byId.get(x)).filter(Boolean) as Card[];
     const fresh = this.state.cards.filter((c) => !this.state.order.includes(c.id));
+    const turns = shown.filter(yourTurn);
     const reorder = this.state.cards.some((c) => c.proposedPriority !== null && c.proposedPriority !== c.priority);
     shown.forEach(feedAsk);
     return html`
       <header class="bar">
         <h1>Topics</h1>
+        ${turns.length ? html`<button class="turns" title="Jump to the next card waiting on you" @click=${() => this.jump(turns)}>${turns.length} your turn</button>` : nothing}
         <span class="spacer"></span>
         ${fresh.length ? html`<button class="pill" @click=${() => post('/api/user/take-new')}>${fresh.length} new</button>` : nothing}
         ${reorder ? html`<button class="pill" @click=${() => post('/api/user/reorder')}>Reorder</button>` : nothing}
@@ -134,14 +145,15 @@ class TopicBoard extends LitElement {
       ? html`<button class="corner" @click=${() => post(`/api/user/dismiss/${c.id}`)}>Dismiss</button>`
       : c.pendingEdit
         ? html`<button class="corner update" title="The agent has rewritten this card: take it" @click=${() => post(`/api/user/takeEdit/${c.id}`)}>Update</button>`
-        : c.thread.length && lastFromAgent && !c.summarizing
+        : c.thread.length && lastFromAgent && !c.summarizing && !c.working
           ? html`<button class="corner quiet" title="Fold this thread into the card" @click=${() => post(`/api/user/summarize/${c.id}`)}>Summarize</button>`
           : nothing;
     const surface = c.ask ? surfaces.get(c.ask.surfaceId) : undefined;
     return html`
-      <article class="card ${proposing ? 'proposed' : ''}" data-kind=${c.kind}>
+      <article id="card-${c.id}" class="card ${proposing ? 'proposed' : ''} ${yourTurn(c) ? 'turn' : ''} ${c.working || c.waiting ? 'busy' : ''}" data-kind=${c.kind}>
         <div class="head">
           <span class="kind">${c.kind}</span>
+          ${yourTurn(c) ? html`<span class="turn-chip">your turn</span>` : nothing}
           <h2>${c.title}</h2>
           ${c.proposedPriority !== null && c.proposedPriority !== c.priority
             ? html`<span class="prio" title="The agent proposes a new priority">${c.priority} → ${c.proposedPriority}</span>` : nothing}
@@ -152,9 +164,17 @@ class TopicBoard extends LitElement {
         ${this.history(c)}
         ${this.thread(c.thread)}
         ${c.ask && !c.ask.answered && surface ? html`<div class="ask"><a2ui-surface .surface=${surface}></a2ui-surface></div>` : nothing}
-        ${c.waiting ? html`<p class="waiting"><span class="dots"></span> ${c.summarizing ? 'Summarizing…' : 'Waiting for the agent…'}</p>` : nothing}
+        ${c.waiting || c.working ? html`<p class="waiting"><span class="dots"></span> ${
+          c.summarizing ? 'Summarizing…' : c.waiting ? 'Waiting for the agent…' : `Working: ${c.working}`}</p>` : nothing}
         ${this.composer(c)}
       </article>`;
+  }
+
+  // Scroll to the next card waiting on the user, after the one nearest the top of the screen.
+  jump(turns: Card[]) {
+    const els = turns.map((c) => this.shadowRoot!.getElementById(`card-${c.id}`)!).filter(Boolean);
+    const next = els.find((el) => el.getBoundingClientRect().top > 80) ?? els[0];
+    next?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   // The blank card at the top: what's typed here starts a new topic, and it is blank again.
@@ -230,6 +250,12 @@ class TopicBoard extends LitElement {
     .empty { color: var(--muted); }
     .card { border: 1.5px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--card); }
     .card.proposed { border-style: dashed; border-color: var(--muted); }
+    /* Blocked on the user: a bar down the left edge. Being worked on: quieter. */
+    .card.turn { box-shadow: inset 4px 0 0 var(--accent); }
+    .card.busy { opacity: .78; }
+    .turn-chip { font-size: 11px; padding: 2px 6px; border-radius: 4px; background: var(--accent); color: var(--on-accent); }
+    .turns { border: 0; background: none; color: var(--accent); font: inherit; font-size: 13px; cursor: pointer; padding: 0 0 0 12px; }
+    article { scroll-margin-top: 64px; }
     .card.starter { background: none; border-style: dotted; padding: 8px 10px; }
     .card.starter .reply { margin-top: 0; }
     .head { display: flex; align-items: center; gap: 8px; min-height: 30px; }

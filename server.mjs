@@ -69,7 +69,7 @@ const user = {
     }
     c.dismissProposal = null; // the user has given the agent something to do
     if (dismiss) c.dismissed = true;
-    toAgent({ type: dismiss ? 'reply-and-dismiss' : 'reply', card: c.id, title: c.title, text });
+    toAgent({ type: dismiss ? 'reply-and-dismiss' : 'reply', card: c.id, title: c.title, text, ...(c.working && { whileWorking: c.working }) });
   },
   dismiss(c) {
     c.dismissed = true;
@@ -111,10 +111,13 @@ const agent = {
     state.cards.push(c);
     return c;
   },
-  reply(c, { text }) {
+  // `working`: the agent is still on it (a check-in, not an answer) — what it's doing, shown on the card.
+  reply(c, { text, working }) {
     c.thread.push({ id: id('m'), role: 'agent', text, at: now() });
     c.waiting = false;
+    c.working = working || null;
   },
+  working(c, { text }) { c.working = text || null; },
   // Proposals: never applied to what the user is reading without them.
   propose(c, { priority, dismiss, reason, title, body, kind, through }) {
     if (priority !== undefined) c.proposedPriority = priority;

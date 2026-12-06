@@ -2,7 +2,8 @@
 // The agent's side of the topic board.
 //
 //   board create --kind decision|question|update|concern --title T [--body B] [--priority N]   → prints the card id
-//   board reply <card> <text>
+//   board reply <card> <text> [--working W]           --working: a check-in; you're still on it (W: what you're doing)
+//   board working <card> [W]                          mark the card as being worked on (W), or clear it (no W)
 //   board propose <card> [--priority N] [--dismiss [--reason R]] [--undismiss] [--title T] [--body B] [--kind K] [--through MSG]
 //        An update (title/body/kind) waits behind the card's Update button. Fold the thread into the body —
 //        decisions, details, open questions — and pass --through <last message id you folded in>: when the
@@ -44,7 +45,8 @@ switch (cmd) {
     console.log(r.id);
     break;
   }
-  case 'reply': await post(`/api/agent/reply/${rest[0]}`, { text: rest.slice(1).join(' ') }); break;
+  case 'reply': await post(`/api/agent/reply/${rest[0]}`, { text: rest.slice(1).join(' '), working: o.working }); break;
+  case 'working': await post(`/api/agent/working/${rest[0]}`, { text: rest.slice(1).join(' ') }); break;
   case 'propose': {
     const b = {};
     if (o.priority !== undefined) b.priority = Number(o.priority);

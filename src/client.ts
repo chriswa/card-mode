@@ -69,15 +69,15 @@ function fit(ta: HTMLTextAreaElement) {
 }
 
 class TopicBoard extends LitElement {
-  static properties = { state: { state: true }, open: { state: true }, stale: { state: true } };
+  static properties = { state: { state: true }, stale: { state: true } };
   // `declare`, not initialized fields: a class field would shadow Lit's reactive accessor.
   declare state: State;
-  declare open: Set<string>; // cards with their folded history open
+  declare shown: Map<string, number>; // how many folded messages each card is showing
   declare stale: boolean; // a newer version of the page is available
   constructor() {
     super();
     this.state = { cards: [], order: [] };
-    this.open = new Set();
+    this.shown = new Map();
     this.stale = false;
   }
 
@@ -149,10 +149,7 @@ class TopicBoard extends LitElement {
         </div>
         ${proposing ? html`<p class="reason">Ready to dismiss${c.dismissProposal!.reason ? `: ${c.dismissProposal!.reason}` : '.'}</p>` : nothing}
         <p class="body">${c.body}</p>
-        ${c.history.length ? html`
-          <button class="fold" @click=${() => { this.open.has(c.id) ? this.open.delete(c.id) : this.open.add(c.id); this.requestUpdate(); }}>
-            ${this.open.has(c.id) ? 'Hide' : 'Show'} earlier conversation (${c.history.length})</button>
-          ${this.open.has(c.id) ? this.thread(c.history) : nothing}` : nothing}
+        ${this.history(c)}
         ${this.thread(c.thread)}
         ${c.ask && !c.ask.answered && surface ? html`<div class="ask"><a2ui-surface .surface=${surface}></a2ui-surface></div>` : nothing}
         ${c.waiting ? html`<p class="waiting"><span class="dots"></span> ${c.summarizing ? 'Summarizing…' : 'Waiting for the agent…'}</p>` : nothing}
@@ -178,6 +175,24 @@ class TopicBoard extends LitElement {
           <button type="submit">Start</button>
         </form>
       </article>`;
+  }
+
+  // Messages already folded into the card: revealed one at a time, newest first, shown faded,
+  // and hidden again all at once.
+  history(c: Card) {
+    const total = c.history.length;
+    if (!total) return nothing;
+    const shown = Math.min(this.shown.get(c.id) ?? 0, total);
+    const set = (n: number) => { this.shown.set(c.id, n); this.requestUpdate(); };
+    return html`
+      <div class="history">
+        <span class="fold-line">
+          ${shown < total ? html`<button class="fold" @click=${() => set(shown + 1)}>▲ Show an earlier message (${total - shown} folded into the card)</button>`
+                          : html`<span class="fold-note">All ${total} earlier messages shown</span>`}
+          ${shown ? html`<button class="fold" @click=${() => set(0)}>Hide them</button>` : nothing}
+        </span>
+        ${shown ? html`<ol class="thread folded">${c.history.slice(total - shown).map((m) => html`<li class=${m.role}>${m.text}</li>`)}</ol>` : nothing}
+      </div>`;
   }
 
   thread(msgs: Msg[]) {
@@ -234,6 +249,9 @@ class TopicBoard extends LitElement {
     .reason { margin: 6px 0 0; font-size: 13px; color: var(--muted); font-style: italic; }
     .body { margin: 8px 0; white-space: pre-wrap; line-height: 1.45; }
     .edit, .fold { font-size: 12px; background: none; border: 0; color: var(--accent); cursor: pointer; padding: 0; }
+    .fold-line { display: flex; gap: 14px; align-items: baseline; margin-top: 4px; }
+    .fold-note { font-size: 12px; color: var(--muted); }
+    .thread.folded { opacity: .55; border-left: 2px dashed var(--line); padding-left: 8px; margin-bottom: 0; }
     .thread { list-style: none; padding: 0; margin: 8px 0; display: flex; flex-direction: column; gap: 6px; }
     .thread li { padding: 6px 10px; border-radius: 8px; max-width: 85%; white-space: pre-wrap; font-size: 14px; }
     .thread li.agent { background: var(--chip); align-self: flex-start; }

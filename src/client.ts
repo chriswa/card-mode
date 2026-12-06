@@ -161,8 +161,11 @@ class TopicBoard extends LitElement {
     .card[data-kind='concern'] .kind { background: var(--concern); color: var(--on-accent); }
     .prio { font-size: 12px; color: var(--muted); }
     /* Reserved so Dismiss / Summarize appear without moving anything. */
-    .slot { width: 96px; display: flex; justify-content: flex-end; }
-    .corner { font-size: 12px; padding: 3px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
+    .slot { width: 112px; display: flex; justify-content: flex-end; }
+    /* Same size as the reply box's buttons. */
+    .corner, .reply button { height: 32px; padding: 0 12px; font: inherit; font-size: 13px; border-radius: 6px; cursor: pointer; }
+    .corner { border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
+    .head { min-height: 32px; }
     .reason { margin: 6px 0 0; font-size: 13px; color: var(--muted); font-style: italic; }
     .body { margin: 8px 0; white-space: pre-wrap; line-height: 1.45; }
     .edit, .fold { font-size: 12px; background: none; border: 0; color: var(--accent); cursor: pointer; padding: 0; }

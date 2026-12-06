@@ -294,7 +294,8 @@ class TopicBoard extends LitElement {
 
   cardBody(c: Card, gone: boolean, proposing: boolean, surface: unknown) {
     return html`
-        ${proposing ? html`<p class="reason">Ready to dismiss${c.dismissProposal!.reason ? `: ${c.dismissProposal!.reason}` : '.'}</p>` : nothing}
+        ${proposing ? html`<div class="ready"><span class="ready-tag">✓ Ready to dismiss</span>${
+          c.dismissProposal!.reason ? html`<span class="ready-why">${c.dismissProposal!.reason}</span>` : nothing}</div>` : nothing}
         ${c.body ? html`<p class="body">${c.body}</p>` : nothing}
         ${c.bodyUi && surfaces.get(c.bodyUi.surfaceId) ? html`<div class="body-ui"><a2ui-surface .surface=${surfaces.get(c.bodyUi.surfaceId)}></a2ui-surface></div>` : nothing}
         ${this.history(c)}
@@ -511,7 +512,12 @@ class TopicBoard extends LitElement {
     .corner { border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
     .corner.update { border-color: var(--accent); color: var(--accent); }
     .head { min-height: 32px; }
-    .reason { margin: 6px 0 0; font-size: 13px; color: var(--muted); font-style: italic; }
+    /* Ready to dismiss: a hatched strip across the whole card, like a ticket stub — not a message. */
+    .ready { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin: 8px -14px 4px; padding: 7px 14px;
+      border-block: 1px dashed var(--line); font-size: 13px;
+      background: repeating-linear-gradient(135deg, transparent 0 7px, color-mix(in srgb, var(--muted) 12%, transparent) 7px 14px); }
+    .ready-tag { font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--agent-line, var(--accent)); white-space: nowrap; }
+    .ready-why { color: var(--fg); }
     .body { margin: 8px 0; white-space: pre-wrap; line-height: 1.45; }
     .edit, .fold { font-size: 12px; background: none; border: 0; color: var(--accent); cursor: pointer; padding: 0; }
     .fold-line { display: flex; gap: 14px; align-items: baseline; margin-top: 4px; }

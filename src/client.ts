@@ -128,11 +128,15 @@ class TopicBoard extends LitElement {
 
   card(c: Card) {
     const proposing = !!c.dismissProposal;
+    // One reserved corner, in order of what matters most: Dismiss, Update, Summarize.
+    const lastFromAgent = c.thread.at(-1)?.role === 'agent';
     const corner = proposing
       ? html`<button class="corner" @click=${() => post(`/api/user/dismiss/${c.id}`)}>Dismiss</button>`
-      : c.thread.length && !c.summarizing
-        ? html`<button class="corner quiet" title="Fold this thread into the card" @click=${() => post(`/api/user/summarize/${c.id}`)}>Summarize</button>`
-        : nothing;
+      : c.pendingEdit
+        ? html`<button class="corner update" title="The agent has rewritten this card: take it" @click=${() => post(`/api/user/takeEdit/${c.id}`)}>Update</button>`
+        : c.thread.length && lastFromAgent && !c.summarizing
+          ? html`<button class="corner quiet" title="Fold this thread into the card" @click=${() => post(`/api/user/summarize/${c.id}`)}>Summarize</button>`
+          : nothing;
     const surface = c.ask ? surfaces.get(c.ask.surfaceId) : undefined;
     return html`
       <article class="card ${proposing ? 'proposed' : ''}" data-kind=${c.kind}>
@@ -144,7 +148,6 @@ class TopicBoard extends LitElement {
           <span class="slot">${corner}</span>
         </div>
         ${proposing ? html`<p class="reason">Ready to dismiss${c.dismissProposal!.reason ? `: ${c.dismissProposal!.reason}` : '.'}</p>` : nothing}
-        ${c.pendingEdit ? html`<button class="edit" @click=${() => post(`/api/user/takeEdit/${c.id}`)}>The agent updated this card — show it</button>` : nothing}
         <p class="body">${c.body}</p>
         ${c.history.length ? html`
           <button class="fold" @click=${() => { this.open.has(c.id) ? this.open.delete(c.id) : this.open.add(c.id); this.requestUpdate(); }}>
@@ -226,6 +229,7 @@ class TopicBoard extends LitElement {
     /* Same size as the reply box's buttons. */
     .corner, .reply button { height: 32px; padding: 0 12px; font: inherit; font-size: 13px; border-radius: 6px; cursor: pointer; }
     .corner { border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
+    .corner.update { border-color: var(--accent); color: var(--accent); }
     .head { min-height: 32px; }
     .reason { margin: 6px 0 0; font-size: 13px; color: var(--muted); font-style: italic; }
     .body { margin: 8px 0; white-space: pre-wrap; line-height: 1.45; }

@@ -78,11 +78,15 @@ const user = {
   summarize(c) {
     c.waiting = true;
     c.summarizing = true;
-    toAgent({ type: 'summarize', card: c.id, title: c.title });
+    toAgent({ type: 'summarize', card: c.id, title: c.title, through: c.thread.at(-1)?.id });
   },
+  // The user takes the agent's proposed update: the card changes, and the thread it folded in
+  // (up to `through`) moves to the card's history. Anything said since stays in the thread.
   takeEdit(c) {
     if (!c.pendingEdit) return;
-    Object.assign(c, c.pendingEdit);
+    const { through, ...fields } = c.pendingEdit;
+    Object.assign(c, fields);
+    fold(c, through);
     c.pendingEdit = null;
   },
   // An A2UI action from the card's structured ask.
@@ -112,13 +116,13 @@ const agent = {
     c.waiting = false;
   },
   // Proposals: never applied to what the user is reading without them.
-  propose(c, { priority, dismiss, reason, title, body, kind }) {
+  propose(c, { priority, dismiss, reason, title, body, kind, through }) {
     if (priority !== undefined) c.proposedPriority = priority;
     if (dismiss) c.dismissProposal = { reason: reason || '' };
     if (dismiss === false) c.dismissProposal = null;
     if (title !== undefined || body !== undefined || kind !== undefined) {
       c.pendingEdit = { ...(c.pendingEdit || {}), ...(title !== undefined && { title }),
-        ...(body !== undefined && { body }), ...(kind !== undefined && { kind }) };
+        ...(body !== undefined && { body }), ...(kind !== undefined && { kind }), ...(through && { through }) };
     }
     c.waiting = false;
   },
@@ -129,14 +133,20 @@ const agent = {
     c.waiting = false;
   },
   // The agent's answer to "summarize": the card's body becomes the summary; the thread folds away.
-  summarized(c, { body }) {
-    c.history.push(...c.thread);
-    c.thread = [];
+  summarized(c, { body, through }) {
+    fold(c, through ?? c.thread.at(-1)?.id);
     c.body = body;
     c.summarizing = false;
     c.waiting = false;
   },
 };
+// Move the thread up to and including message `through` into the card's history.
+function fold(c, through) {
+  const i = through ? c.thread.findIndex((m) => m.id === through) : -1;
+  if (i < 0) return;
+  c.history.push(...c.thread.splice(0, i + 1));
+}
+
 function retarget(message, surfaceId) {
   const m = structuredClone(message);
   for (const k of ['createSurface', 'updateComponents', 'updateDataModel', 'deleteSurface']) {

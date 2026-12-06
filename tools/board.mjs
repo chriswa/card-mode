@@ -3,9 +3,13 @@
 //
 //   board create --kind decision|question|update|concern --title T [--body B] [--priority N]   → prints the card id
 //   board reply <card> <text>
-//   board propose <card> [--priority N] [--dismiss [--reason R]] [--undismiss] [--title T] [--body B] [--kind K]
+//   board propose <card> [--priority N] [--dismiss [--reason R]] [--undismiss] [--title T] [--body B] [--kind K] [--through MSG]
+//        An update (title/body/kind) waits behind the card's Update button. Fold the thread into the body —
+//        decisions, details, open questions — and pass --through <last message id you folded in>: when the
+//        user takes it, that much of the thread moves to the card's history; anything newer stays.
 //   board ask <card> <a2ui-messages.json | ->        A2UI v1.0 messages for the card's structured ask
-//   board summarized <card> <body>                   answer to a "summarize" request
+//   board summarized <card> <body> [--through MSG]   answer to a "summarize" request (its event names `through`):
+//        collapse the thread into the body without losing details; the thread up to MSG folds away.
 //   board cards                                      every card, as JSON
 //   board inbox [--wait S]                           the user's events since last read (long-polls)
 //   board next                                       wait for the user's next events, print them, exit
@@ -46,7 +50,7 @@ switch (cmd) {
     if (o.priority !== undefined) b.priority = Number(o.priority);
     if (o.dismiss) { b.dismiss = true; if (o.reason) b.reason = o.reason; }
     if (o.undismiss) b.dismiss = false;
-    for (const k of ['title', 'body', 'kind']) if (o[k] !== undefined) b[k] = o[k];
+    for (const k of ['title', 'body', 'kind', 'through']) if (o[k] !== undefined) b[k] = o[k];
     await post(`/api/agent/propose/${rest[0]}`, b);
     break;
   }
@@ -55,7 +59,7 @@ switch (cmd) {
     await post(`/api/agent/ask/${rest[0]}`, { messages: JSON.parse(src) });
     break;
   }
-  case 'summarized': await post(`/api/agent/summarized/${rest[0]}`, { body: rest.slice(1).join(' ') }); break;
+  case 'summarized': await post(`/api/agent/summarized/${rest[0]}`, { body: rest.slice(1).join(' '), through: o.through }); break;
   case 'cards': console.log(JSON.stringify(await (await fetch(base + '/api/agent/cards')).json(), null, 1)); break;
   case 'inbox': console.log(JSON.stringify(await (await fetch(`${base}/api/agent/inbox?wait=${o.wait ?? 0}`)).json(), null, 1)); break;
   // Wait for the user's next events, print them, exit: run in the background, its exit wakes the agent.
@@ -65,7 +69,8 @@ switch (cmd) {
       try {
         const { events } = await (await fetch(`${base}/api/agent/inbox?wait=50`)).json();
         for (const e of events) {
-          const what = e.type === 'answer' ? JSON.stringify(e.action?.context ?? e.action) : e.text ?? '';
+          const what = e.type === 'answer' ? JSON.stringify(e.action?.context ?? e.action)
+            : e.type === 'summarize' ? `through ${e.through}` : e.text ?? '';
           console.log(`BOARD ${e.type} on ${e.card} "${e.title}"${what ? `: ${what}` : ''}`);
         }
         if (cmd === 'next' && events.length) process.exit(0);

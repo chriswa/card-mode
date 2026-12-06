@@ -440,8 +440,10 @@ class TopicBoard extends LitElement {
 
   static styles = css`
     :host { display: block; max-width: 760px; margin: 0 auto; padding: 0 16px 70vh; }
+    /* A few px wider than the cards, so a focused card's outline (which spills 2px past its edge)
+       scrolls under the bar instead of showing beside it. */
     .bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 8px;
-      padding: 12px 0; background: var(--bg); border-bottom: 1px solid var(--line); }
+      margin: 0 -6px; padding: 12px 6px; background: var(--bg); border-bottom: 1px solid var(--line); }
     h1 { font-size: 18px; margin: 0; }
     .spacer { flex: 1; }
     .pill.stale { background: #d1209a; }

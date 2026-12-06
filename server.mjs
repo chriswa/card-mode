@@ -17,6 +17,10 @@ const DATA = path.join(ROOT, 'data', 'board.json');
 
 // ---------- state ----------
 let state = load();
+// Agents: name, colour theme and icon. Cards belong to one; older cards were Juniper's.
+state.agents ??= {};
+for (const c of state.cards) c.agent ??= 'juniper';
+const ICONS = path.join(ROOT, 'data', 'icons');
 // The old scale (0–100, higher first) becomes P-numbers (lower first).
 if (!state.pScale) {
   for (const c of state.cards) {
@@ -40,9 +44,10 @@ const card = (cid) => state.cards.find((c) => c.id === cid);
 // What the browser sees. `order` is the order the user is reading in; it changes only when the
 // user takes "new cards" or "reorder".
 function publicState() {
+  const agents = state.agents;
   // The last 10 dismissed, newest first: shown collapsed at the bottom, revived by a reply.
   const dismissed = state.cards.filter((c) => c.dismissed).sort((a, b) => (b.dismissedAt ?? '').localeCompare(a.dismissedAt ?? '')).slice(0, 10);
-  return { cards: state.cards.filter((c) => !c.dismissed), order: state.order, dismissed };
+  return { cards: state.cards.filter((c) => !c.dismissed), order: state.order, dismissed, agents };
 }
 
 // ---------- live updates ----------
@@ -65,7 +70,7 @@ function changed() {
 // ---------- the agent's inbox ----------
 const waiters = [];
 function toAgent(event) {
-  state.inbox.push({ id: id('e'), at: now(), ...event });
+  state.inbox.push({ id: id('e'), at: now(), agent: card(event.card)?.agent, ...event });
   while (waiters.length) waiters.shift()();
 }
 
@@ -124,8 +129,8 @@ const user = {
 const agent = {
   // Priorities are integers, lower first: P1 is the most urgent, P5 the default (not shown). Agents pick P4–P10 themselves
   // (tools/board.mjs enforces it); anything else is the user's call.
-  create({ kind = 'update', title, body = '', priority = 5 }) {
-    const c = { id: id('c'), kind, title, body, priority, proposedPriority: null, thread: [], history: [],
+  create({ kind = 'update', title, body = '', priority = 5, agent }) {
+    const c = { id: id('c'), agent, kind, title, body, priority, proposedPriority: null, thread: [], history: [],
       waiting: false, summarizing: false, dismissProposal: null, pendingEdit: null, ask: null,
       dismissed: false, created: now() };
     state.cards.push(c);
@@ -225,8 +230,9 @@ const server = http.createServer(async (req, res) => {
         // A topic the user starts: it goes straight to the top of what they're reading.
         const text = String(b.text || '').trim();
         if (!text) return json(res, 400, { error: 'empty' });
+        if (!state.agents[b.agent]) return json(res, 400, { error: 'pick an agent' });
         // Untitled until the agent names it (its first job on a new topic).
-        const c = agent.create({ kind: 'topic', title: '', body: '', priority: 5 });
+        const c = agent.create({ kind: 'topic', title: '', body: '', priority: 5, agent: b.agent });
         c.thread.push({ id: id('m'), role: 'user', text, at: now() });
         c.waiting = true;
         c.byUser = true;
@@ -247,15 +253,34 @@ const server = http.createServer(async (req, res) => {
       changed();
       return json(res, 200, {});
     }
-    // /api/agent/inbox?wait=N
+    // /api/agent/inbox?wait=N[&agent=key]: that agent's events (all of them without `agent`).
     if (url.pathname === '/api/agent/inbox') {
+      const who = url.searchParams.get('agent');
+      const mine = (e) => !who || e.agent === who;
       const wait = Math.min(Number(url.searchParams.get('wait') || 0), 55) * 1000;
-      if (!state.inbox.length && wait) {
-        await new Promise((r) => { const t = setTimeout(r, wait); waiters.push(() => { clearTimeout(t); r(); }); });
+      const deadline = Date.now() + wait;
+      while (!state.inbox.some(mine) && Date.now() < deadline) {
+        await new Promise((r) => { const t = setTimeout(r, deadline - Date.now()); waiters.push(() => { clearTimeout(t); r(); }); });
       }
-      const events = state.inbox.splice(0);
+      const events = state.inbox.filter(mine);
+      state.inbox = state.inbox.filter((e) => !mine(e));
       save();
       return json(res, 200, { events });
+    }
+    if (url.pathname === '/api/agent/register' && req.method === 'POST') {
+      const b = await body(req);
+      const key = String(b.name || '').toLowerCase().replace(/[^a-z0-9-]/g, '');
+      if (!key) return json(res, 400, { error: 'name required' });
+      if (b.icon) { fs.mkdirSync(ICONS, { recursive: true }); fs.writeFileSync(path.join(ICONS, `${key}.png`), Buffer.from(b.icon, 'base64')); }
+      state.agents[key] = { key, name: b.name, color: b.color || 'blue', icon: !!b.icon || !!state.agents[key]?.icon };
+      changed();
+      return json(res, 200, { key });
+    }
+    if (parts[0] === 'icons' && parts[1]) {
+      const f = path.join(ICONS, path.basename(parts[1]));
+      if (!fs.existsSync(f)) { res.writeHead(404); return res.end(); }
+      res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-cache' });
+      return fs.createReadStream(f).pipe(res);
     }
     // /api/agent/<action>/<card?>
     if (parts[0] === 'api' && parts[1] === 'agent' && req.method === 'POST') {

@@ -28,11 +28,16 @@
 //        collapse the thread into the body without losing details; the thread up to MSG folds away.
 //   board cards                                      every card, as JSON
 //   board inbox [--wait S]                           the user's events since last read (long-polls)
+//   board register --name N [--color blue|green|purple|orange|pink|teal] [--icon file.png]   → prints your key;
+//        set BOARD_AGENT to it (or pass --agent) for everything else
+//   board serve | restart                             start the board server detached if it isn't running / restart it
 //   board next                                       wait for the user's next events, print them, exit
 //   board watch                                      the same, forever (for a Monitor)
 const PORT = Number(process.env.BOARD_PORT || 48231);
 const base = `http://127.0.0.1:${PORT}`;
 const [cmd, ...args] = process.argv.slice(2);
+// Which agent you are: --agent or $BOARD_AGENT (the key 'board register' printed).
+const me = () => { const [o] = opts(args); return o.agent ?? process.env.BOARD_AGENT; };
 
 function opts(list) {
   const o = {}, rest = [];
@@ -68,7 +73,8 @@ const readStdin = async () => { let s = ''; for await (const c of process.stdin)
 const [o, rest] = opts(args);
 switch (cmd) {
   case 'create': {
-    const r = await post('/api/agent/create', { kind: o.kind, title: o.title, body: o.body ?? '', priority: priority(o) ?? 5 });
+    if (!me()) { console.error('board create: say which agent you are (--agent or $BOARD_AGENT)'); process.exit(2); }
+    const r = await post('/api/agent/create', { kind: o.kind, title: o.title, body: o.body ?? '', priority: priority(o) ?? 5, agent: me() });
     console.log(r.id);
     break;
   }
@@ -128,13 +134,40 @@ switch (cmd) {
   }
   case 'summarized': await post(`/api/agent/summarized/${rest[0]}`, { body: rest.slice(1).join(' '), through: o.through, title: o.title }); break;
   case 'cards': console.log(JSON.stringify(await (await fetch(base + '/api/agent/cards')).json(), null, 1)); break;
-  case 'inbox': console.log(JSON.stringify(await (await fetch(`${base}/api/agent/inbox?wait=${o.wait ?? 0}`)).json(), null, 1)); break;
+  case 'inbox': console.log(JSON.stringify(await (await fetch(`${base}/api/agent/inbox?wait=${o.wait ?? 0}${me() ? `&agent=${me()}` : ''}`)).json(), null, 1)); break;
+  case 'register': {
+    const fs = await import('node:fs');
+    const icon = o.icon ? fs.readFileSync(o.icon).toString('base64') : undefined;
+    const r = await post('/api/agent/register', { name: o.name, color: o.color, icon });
+    console.log(r.key);
+    break;
+  }
+  // The board server runs detached, owned by no session; any agent can (re)start it.
+  case 'serve':
+  case 'restart': {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const { spawn, execSync } = await import('node:child_process');
+    const root = path.join(path.dirname(new URL(import.meta.url).pathname), '..');
+    const up = async () => { try { await fetch(base + '/api/state'); return true; } catch { return false; } };
+    if (cmd === 'restart') {
+      try { execSync(`lsof -ti tcp:${PORT} -sTCP:LISTEN | xargs kill`); } catch {}
+      for (let i = 0; i < 20 && (await up()); i++) await new Promise((r) => setTimeout(r, 100));
+    }
+    if (await up()) { console.log(`running: ${base}/`); break; }
+    fs.mkdirSync(path.join(root, 'data'), { recursive: true });
+    const log = fs.openSync(path.join(root, 'data', 'server.log'), 'a');
+    spawn(process.execPath, [path.join(root, 'server.mjs')], { cwd: root, detached: true, stdio: ['ignore', log, log] }).unref();
+    for (let i = 0; i < 50 && !(await up()); i++) await new Promise((r) => setTimeout(r, 100));
+    console.log((await up()) ? `started: ${base}/` : 'failed to start: see data/server.log');
+    break;
+  }
   // Wait for the user's next events, print them, exit: run in the background, its exit wakes the agent.
   case 'next':
   case 'watch':
     for (;;) {
       try {
-        const { events } = await (await fetch(`${base}/api/agent/inbox?wait=50`)).json();
+        const { events } = await (await fetch(`${base}/api/agent/inbox?wait=50${me() ? `&agent=${me()}` : ''}`)).json();
         for (const e of events) {
           const what = e.type === 'answer' ? JSON.stringify(e.action?.context ?? e.action)
             : e.type === 'summarize' ? `through ${e.through}` : e.text ?? '';

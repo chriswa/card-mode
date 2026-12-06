@@ -7,14 +7,29 @@ import '@a2ui/lit';
 
 type Msg = { id: string; role: 'user' | 'agent'; text: string; at: string; structured?: unknown };
 type Card = {
-  id: string; kind: string; title: string; body: string; priority: number; proposedPriority: number | null; created?: string;
+  id: string; agent?: string; kind: string; title: string; body: string; priority: number; proposedPriority: number | null; created?: string;
   thread: Msg[]; history: Msg[]; waiting: boolean; summarizing: boolean; working?: string | null;
   dismissProposal: { reason: string } | null; pendingEdit: Partial<Card> | null;
   ask: { surfaceId: string; messages: unknown[]; answered: unknown } | null;
   bodyUi?: { surfaceId: string; messages: unknown[] } | null;
   snooze?: { until: string; relative: boolean } | null;
 };
-type State = { cards: Card[]; order: string[]; dismissed?: Card[] };
+type Agent = { key: string; name: string; color: string; icon: boolean };
+type State = { cards: Card[]; order: string[]; dismissed?: Card[]; agents?: Record<string, Agent> };
+
+// Each agent's colour theme: its messages' background, and its card outlines.
+const THEMES: Record<string, { bg: string; line: string }> = {
+  blue: { bg: 'light-dark(#e3e9f3, #26303f)', line: '#5b8ff0' },
+  green: { bg: 'light-dark(#e2efe4, #233528)', line: '#4fae6a' },
+  purple: { bg: 'light-dark(#ece6f5, #2f2840)', line: '#9a78e0' },
+  orange: { bg: 'light-dark(#f6e8dc, #3a2c22)', line: '#e08a45' },
+  pink: { bg: 'light-dark(#f5e3ec, #3b2632)', line: '#e06aa0' },
+  teal: { bg: 'light-dark(#ddf0ef, #20363a)', line: '#3fb0aa' },
+};
+const theme = (a?: Agent) => THEMES[a?.color ?? 'blue'] ?? THEMES.blue;
+const themeStyle = (a?: Agent) => (a ? `--agent-bg: ${theme(a).bg}; --agent-line: ${theme(a).line};` : '');
+// ?agent=juniper shows one agent's cards; without it, everyone's.
+const only = new URLSearchParams(location.search).get('agent');
 
 const post = (url: string, body: unknown = {}) =>
   fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -110,7 +125,7 @@ function fit(ta: HTMLTextAreaElement) {
 }
 
 class TopicBoard extends LitElement {
-  static properties = { state: { state: true }, stale: { state: true }, showGone: { state: true }, selected: { state: true }, sticky: { state: true }, hideWorking: { state: true } };
+  static properties = { state: { state: true }, stale: { state: true }, showGone: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, hideWorking: { state: true } };
   // `declare`, not initialized fields: a class field would shadow Lit's reactive accessor.
   declare state: State;
   declare shown: Map<string, number>; // how many folded messages each card is showing
@@ -122,7 +137,9 @@ class TopicBoard extends LitElement {
   private frozenPriority?: number;
   private hovered: string | null = null; // the card under the mouse
   private clicked: string | null = null; // the card the user clicked: focused until they click outside the cards
-  declare sticky: boolean; // the focus came from a click or a form control, not just the mouse passing
+  declare sticky: boolean;
+  declare starterAgent: string | null; // who the next new topic goes to
+  declare pickerOpen: boolean; // the focus came from a click or a form control, not just the mouse passing
   private pinned: string | null = null; // a topic the user just started: on top until focus leaves it
   private topSpace = 0; // room borrowed above the board so the selected card needn't move up
   private anchor?: { id: string; edge: 'top' | 'bottom'; at: number };
@@ -137,6 +154,8 @@ class TopicBoard extends LitElement {
     this.collapsed = new Set(saved);
     this.selected = null;
     this.sticky = false;
+    this.starterAgent = null;
+    this.pickerOpen = false;
     setInterval(() => this.requestUpdate(), 30_000); // ages tick over
     try { this.hideWorking = !!localStorage.getItem('hideWorking'); } catch { this.hideWorking = false; }
     addEventListener('keydown', (e) => { if (e.key === 'Escape') { this.clicked = null; this.refocus(); } });
@@ -218,6 +237,7 @@ class TopicBoard extends LitElement {
     // A topic the user just started sits on top until their focus first leaves it.
     const prio = (c: Card) => (c.id === this.pinned ? -Infinity : c.id === this.selected ? this.frozenPriority ?? c.priority : c.priority);
     const shown = this.state.cards
+      .filter((c) => !only || c.agent === only)
       .filter((c) => !this.hideWorking || !(c.working || c.waiting) || c.id === this.selected)
       .sort((a, b) => prio(a) - prio(b) || (b.created ?? '').localeCompare(a.created ?? ''));
     shown.forEach(feed);
@@ -261,9 +281,9 @@ class TopicBoard extends LitElement {
         @pointerdown=${() => { this.clicked = c.id; this.refocus(); }}
         @pointerenter=${() => { this.hovered = c.id; this.refocus(); }}
         @pointerleave=${() => { this.hovered = null; this.refocus(); }}
-        class="card ${this.selected === c.id ? 'selected' : ''} ${this.selected === c.id && this.sticky ? 'sticky' : ''} ${this.collapsed.has(c.id) ? 'collapsed' : ''} ${gone ? 'dismissed' : ''} ${proposing ? 'proposed' : ''} ${!gone && yourTurn(c) ? 'turn' : ''} ${c.working || c.waiting ? 'busy' : ''}" data-kind=${c.kind}>
+        class="card ${this.selected === c.id ? 'selected' : ''} ${this.selected === c.id && this.sticky ? 'sticky' : ''} ${this.collapsed.has(c.id) ? 'collapsed' : ''} ${gone ? 'dismissed' : ''} ${proposing ? 'proposed' : ''} ${!gone && yourTurn(c) ? 'turn' : ''} ${c.working || c.waiting ? 'busy' : ''}" data-kind=${c.kind} style=${themeStyle(this.state.agents?.[c.agent ?? ''])}>
         <div class="head" @click=${(e: Event) => { if (!(e.target as HTMLElement).closest('button')) this.toggle(c.id); }}>
-          <h2>${snoozed(c) ? html`<span class="snooze" title=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</span>` : nothing}<span class="kind">${c.kind}</span>${c.title || html`<span class="untitled"><span class="dots"></span> Choosing a title…</span>`}<span class="age"
+          <h2>${snoozed(c) ? html`<span class="snooze" title=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</span>` : nothing}${only ? nothing : this.agentBadge(c.agent)}${c.title || html`<span class="untitled"><span class="dots"></span> Choosing a title…</span>`}<span class="age"
             title=${new Date(lastActivity(c)).toLocaleString()}>(${age(lastActivity(c))})</span>${
             c.priority !== 5 ? html`<span class="prio" title="Priority: lower comes first">P${c.priority}</span>` : nothing}</h2>
           <span class="slot">${corner}</span>
@@ -318,12 +338,34 @@ class TopicBoard extends LitElement {
     this.requestUpdate();
   }
 
+  agentBadge(key?: string) {
+    const a = this.state.agents?.[key ?? ''];
+    return html`<span class="agent" style=${themeStyle(a)}>${a?.icon ? html`<img src="/icons/${a.key}.png" alt="">` : nothing}${a?.name ?? key ?? '?'}</span>`;
+  }
+
+  // Which agent a new topic goes to: always chosen, never defaulted.
+  agentPicker() {
+    const agents = Object.values(this.state.agents ?? {});
+    const chosen = this.state.agents?.[this.starterAgent ?? ''];
+    return html`
+      <div class="picker">
+        <button type="button" class="pick ${chosen ? '' : 'empty'}" @click=${() => { this.pickerOpen = !this.pickerOpen; }}>
+          ${chosen ? html`${chosen.icon ? html`<img src="/icons/${chosen.key}.png" alt="">` : nothing}${chosen.name}` : 'To…'} ▾</button>
+        ${this.pickerOpen ? html`<ul class="menu">${agents.map((a) => html`
+          <li style=${themeStyle(a)} @click=${() => { this.starterAgent = a.key; this.pickerOpen = false; }}>
+            ${a.icon ? html`<img src="/icons/${a.key}.png" alt="">` : nothing}${a.name}</li>`)}</ul>` : nothing}
+      </div>`;
+  }
+
   // The blank card at the top: what's typed here starts a new topic, and it is blank again.
   starter() {
     const send = async (e: Event) => {
       const ta = (e.target as HTMLElement).closest('form')!.querySelector('textarea')!;
       if (!ta.value.trim()) return;
-      const { id } = await (await post('/api/user/new', { text: ta.value })).json();
+      const to = only ?? this.starterAgent;
+      if (!to) return;
+      const { id } = await (await post('/api/user/new', { text: ta.value, agent: to })).json();
+      this.starterAgent = null; // every new topic names its agent afresh
       ta.value = '';
       fit(ta);
       ta.blur();
@@ -338,12 +380,13 @@ class TopicBoard extends LitElement {
       el?.querySelector('textarea')?.focus({ preventScroll: true });
     };
     return html`
-      <article class="card starter">
+      <article class="card starter" style=${themeStyle(this.state.agents?.[only ?? this.starterAgent ?? ''])}>
         <form class="reply" @submit=${(e: Event) => { e.preventDefault(); void send(e); }}>
+          ${only ? nothing : this.agentPicker()}
           <textarea rows="1" data-key="new" placeholder="Start a new topic…"
             @input=${(e: Event) => fit(e.target as HTMLTextAreaElement)}
             @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(e); } }}></textarea>
-          <button type="submit">Start</button>
+          <button type="submit" ?disabled=${!(only ?? this.starterAgent)} title=${only ?? this.starterAgent ? '' : 'Pick an agent first'}>Start</button>
         </form>
       </article>`;
   }
@@ -415,8 +458,8 @@ class TopicBoard extends LitElement {
     /* Only cards waiting on the user are at full strength (and whichever one is focused). */
     main > .card:not(.starter):not(.turn):not(.selected):not(.proposed) { opacity: .45; }
     /* Focused: a thin outline under the mouse, a heavier one when clicked or typed in. */
-    .card.selected { box-shadow: 0 0 0 1px var(--muted); }
-    .card.selected.sticky { box-shadow: 0 0 0 2px var(--muted); }
+    .card.selected { box-shadow: 0 0 0 1px var(--agent-line, var(--muted)); }
+    .card.selected.sticky { box-shadow: 0 0 0 2px var(--agent-line, var(--muted)); }
     /* Ready-to-dismiss cards show focus by thickening their own dashes instead. */
     .card.proposed.selected { box-shadow: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Crect width='100%25' height='100%25' rx='10' ry='10' fill='none' stroke='%238a8a90' stroke-width='5' stroke-dasharray='12 9'/%3E%3C/svg%3E"); }
     .card.proposed.selected.sticky { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Crect width='100%25' height='100%25' rx='10' ry='10' fill='none' stroke='%238a8a90' stroke-width='7' stroke-dasharray='12 9'/%3E%3C/svg%3E"); }
@@ -435,6 +478,19 @@ class TopicBoard extends LitElement {
     .head h2 .kind, .head h2 .turn-chip { margin-right: 6px; vertical-align: 1px; }
     .untitled { color: var(--muted); font-style: italic; font-weight: normal; }
     .head h2 .prio { margin-left: 6px; vertical-align: 1px; }
+    .agent { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; padding: 1px 7px 1px 3px;
+      border-radius: 5px; background: var(--agent-bg); color: var(--fg); border: 1px solid var(--agent-line); margin-right: 7px; vertical-align: 1px; }
+    .agent img, .pick img, .menu img { width: 20px; height: 20px; }
+    .picker { position: relative; }
+    .reply .pick { height: 32px; display: inline-flex; align-items: center; gap: 5px; border-radius: 6px; border: 1px solid var(--agent-line, var(--line));
+      background: var(--agent-bg, var(--bg)); color: var(--fg); font: inherit; font-size: 13px; padding: 0 10px; cursor: pointer; white-space: nowrap; }
+    .reply .pick.empty { border-style: dashed; border-color: var(--line); background: none; color: var(--muted); }
+    .menu { position: absolute; z-index: 10; top: 36px; left: 0; list-style: none; margin: 0; padding: 4px; min-width: 160px;
+      background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.3); }
+    .menu li { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 6px; cursor: pointer; border-left: 3px solid var(--agent-line); }
+    .menu li:hover { background: var(--agent-bg); }
+    .card.starter { border-color: var(--agent-line, var(--line)); }
+    .reply button:disabled { opacity: .4; cursor: not-allowed; }
     .snooze { font-size: 11px; padding: 2px 6px; border-radius: 4px; background: #fff; color: #000; border: 1px solid var(--line); margin-right: 6px; vertical-align: 1px; font-weight: 600; }
     .section { font-size: 13px; color: var(--muted); font-weight: 600; margin: 14px 0 0; }
     .age { margin-left: 6px; font-weight: normal; font-size: 12px; color: var(--muted); }

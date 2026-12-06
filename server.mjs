@@ -169,6 +169,19 @@ const server = http.createServer(async (req, res) => {
         changed();
         return json(res, 200, {});
       }
+      if (parts[2] === 'new') {
+        // A topic the user starts: it goes straight to the top of what they're reading.
+        const text = String(b.text || '').trim();
+        if (!text) return json(res, 400, { error: 'empty' });
+        const c = agent.create({ kind: 'topic', title: text.split('\n')[0].slice(0, 90), body: '' });
+        c.thread.push({ id: id('m'), role: 'user', text, at: now() });
+        c.waiting = true;
+        c.byUser = true;
+        state.order.unshift(c.id);
+        toAgent({ type: 'new-topic', card: c.id, title: c.title, text });
+        changed();
+        return json(res, 200, { id: c.id });
+      }
       if (parts[2] === 'reorder') { sortOrder(true); changed(); return json(res, 200, {}); }
       const c = card(parts[3]);
       if (!c || !user[parts[2]]) return json(res, 404, { error: 'unknown' });

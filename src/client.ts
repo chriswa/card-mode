@@ -84,7 +84,8 @@ class TopicBoard extends LitElement {
         ${reorder ? html`<button class="pill" @click=${() => post('/api/user/reorder')}>Reorder</button>` : nothing}
       </header>
       <main>
-        ${shown.length ? shown.map((c) => this.card(c)) : html`<p class="empty">No topics yet.</p>`}
+        ${this.starter()}
+        ${shown.map((c) => this.card(c))}
       </main>`;
   }
 
@@ -116,6 +117,26 @@ class TopicBoard extends LitElement {
         ${c.ask && !c.ask.answered && surface ? html`<div class="ask"><a2ui-surface .surface=${surface}></a2ui-surface></div>` : nothing}
         ${c.waiting ? html`<p class="waiting"><span class="dots"></span> ${c.summarizing ? 'Summarizing…' : 'Waiting for the agent…'}</p>` : nothing}
         ${this.composer(c)}
+      </article>`;
+  }
+
+  // The blank card at the top: what's typed here starts a new topic, and it is blank again.
+  starter() {
+    const send = async (e: Event) => {
+      const ta = (e.target as HTMLElement).closest('form')!.querySelector('textarea')!;
+      if (!ta.value.trim()) return;
+      await post('/api/user/new', { text: ta.value });
+      ta.value = '';
+      fit(ta);
+    };
+    return html`
+      <article class="card starter">
+        <form class="reply" @submit=${(e: Event) => { e.preventDefault(); void send(e); }}>
+          <textarea rows="1" placeholder="Start a new topic…"
+            @input=${(e: Event) => fit(e.target as HTMLTextAreaElement)}
+            @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(e); } }}></textarea>
+          <button type="submit">Start</button>
+        </form>
       </article>`;
   }
 
@@ -153,6 +174,8 @@ class TopicBoard extends LitElement {
     .empty { color: var(--muted); }
     .card { border: 1.5px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--card); }
     .card.proposed { border-style: dashed; border-color: var(--muted); }
+    .card.starter { background: none; border-style: dotted; padding: 8px 10px; }
+    .card.starter .reply { margin-top: 0; }
     .head { display: flex; align-items: center; gap: 8px; min-height: 30px; }
     .head h2 { font-size: 15px; margin: 0; flex: 1; }
     .kind { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; padding: 2px 6px; border-radius: 4px;

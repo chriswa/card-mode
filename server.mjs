@@ -17,6 +17,14 @@ const DATA = path.join(ROOT, 'data', 'board.json');
 
 // ---------- state ----------
 let state = load();
+// The old scale (0–100, higher first) becomes P-numbers (lower first).
+if (!state.pScale) {
+  for (const c of state.cards) {
+    c.priority = Math.min(10, Math.max(4, Math.round(10 - (c.priority ?? 50) / 15)));
+    c.proposedPriority = null;
+  }
+  state.pScale = true;
+}
 function load() {
   try { return JSON.parse(fs.readFileSync(DATA, 'utf8')); }
   catch { return { seq: 1, cards: [], inbox: [], order: [] }; }
@@ -114,7 +122,9 @@ const user = {
 
 // ---------- agent actions ----------
 const agent = {
-  create({ kind = 'update', title, body = '', priority = 50 }) {
+  // Priorities are integers, lower first: P1 is the most urgent. Agents pick P4–P10 themselves
+  // (tools/board.mjs enforces it); anything else is the user's call.
+  create({ kind = 'update', title, body = '', priority = 6 }) {
     const c = { id: id('c'), kind, title, body, priority, proposedPriority: null, thread: [], history: [],
       waiting: false, summarizing: false, dismissProposal: null, pendingEdit: null, ask: null,
       dismissed: false, created: now() };
@@ -132,7 +142,7 @@ const agent = {
   propose(c, { priority, dismiss, reason, title, body, kind, through, bodyUi }) {
     // A body drawn with A2UI: the agent's messages, on a surface of its own.
     if (bodyUi) { const surfaceId = `${c.id}-body-${state.seq++}`; bodyUi = { surfaceId, messages: bodyUi.map((m) => retarget(m, surfaceId)) }; }
-    if (priority !== undefined) c.proposedPriority = priority;
+    if (priority !== undefined) c.proposedPriority = Math.round(priority);
     if (dismiss) c.dismissProposal = { reason: reason || '' };
     if (dismiss === false) c.dismissProposal = null;
     // An untitled card has nothing to lose: its first title lands at once.
@@ -213,7 +223,7 @@ const server = http.createServer(async (req, res) => {
         const text = String(b.text || '').trim();
         if (!text) return json(res, 400, { error: 'empty' });
         // Untitled until the agent names it (its first job on a new topic).
-        const c = agent.create({ kind: 'topic', title: '', body: '', priority: 75 });
+        const c = agent.create({ kind: 'topic', title: '', body: '', priority: 5 });
         c.thread.push({ id: id('m'), role: 'user', text, at: now() });
         c.waiting = true;
         c.byUser = true;
@@ -272,7 +282,7 @@ function sortOrder(byPriority) {
   state.order = state.order.filter((x) => live.has(x));
   if (byPriority) {
     for (const c of state.cards) if (c.proposedPriority !== null) { c.priority = c.proposedPriority; c.proposedPriority = null; }
-    state.order.sort((a, b) => card(b).priority - card(a).priority);
+    state.order.sort((a, b) => card(a).priority - card(b).priority);
   }
 }
 

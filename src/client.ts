@@ -96,6 +96,7 @@ class TopicBoard extends LitElement {
   declare hideWorking: boolean;
   private frozenPriority?: number;
   private hovered: string | null = null; // the card under the mouse
+  private pinned: string | null = null; // a topic the user just started: on top until focus leaves it
   private topSpace = 0; // room borrowed above the board so the selected card needn't move up
   private anchor?: { id: string; edge: 'top' | 'bottom'; at: number };
   constructor() {
@@ -137,6 +138,7 @@ class TopicBoard extends LitElement {
   // Whatever changes above the selected card, it stays where it is on screen: its top, or its
   // bottom while the user is typing in it (so the reply box under their cursor never moves).
   willUpdate(changed: Map<string, unknown>) {
+    if (changed.has('selected') && this.pinned && changed.get('selected') === this.pinned && this.selected !== this.pinned) this.pinned = null;
     if (changed.has('selected')) this.frozenPriority = this.state.cards.find((c) => c.id === this.selected)?.priority;
     const el = this.selected ? this.shadowRoot?.getElementById(`card-${this.selected}`) : null;
     if (!el) { this.anchor = undefined; return; }
@@ -183,10 +185,11 @@ class TopicBoard extends LitElement {
   render() {
     // Highest priority first, newest first among equals. The selected card keeps the priority it had
     // when it was selected, so it doesn't jump; the rest reorder freely around it.
-    const prio = (c: Card) => (c.id === this.selected ? this.frozenPriority ?? c.priority : c.priority);
+    // A topic the user just started sits on top until their focus first leaves it.
+    const prio = (c: Card) => (c.id === this.pinned ? -Infinity : c.id === this.selected ? this.frozenPriority ?? c.priority : c.priority);
     const shown = this.state.cards
       .filter((c) => !this.hideWorking || !(c.working || c.waiting) || c.id === this.selected)
-      .sort((a, b) => prio(b) - prio(a) || (b.created ?? '').localeCompare(a.created ?? ''));
+      .sort((a, b) => prio(a) - prio(b) || (b.created ?? '').localeCompare(a.created ?? ''));
     shown.forEach(feed);
     return html`
       <header class="bar">
@@ -227,8 +230,8 @@ class TopicBoard extends LitElement {
         <div class="head" @click=${(e: Event) => { if (!(e.target as HTMLElement).closest('button')) this.toggle(c.id); }}>
           <h2><span class="kind">${c.kind}</span>${
             c.title || html`<span class="untitled">Untitled</span>`}</h2>
-          ${c.proposedPriority !== null && c.proposedPriority !== c.priority
-            ? html`<span class="prio" title="The agent proposes a new priority">${c.priority} → ${c.proposedPriority}</span>` : nothing}
+          <span class="prio" title="Priority: lower comes first">P${c.priority}${
+            c.proposedPriority !== null && c.proposedPriority !== c.priority ? html` → P${c.proposedPriority}` : nothing}</span>
           <span class="slot">${corner}</span>
         </div>
         ${this.collapsed.has(c.id) ? nothing : this.cardBody(c, gone, proposing, surface)}
@@ -281,6 +284,7 @@ class TopicBoard extends LitElement {
       ta.blur();
       // Select the new card, bring it into view, and put the cursor in its reply box.
       for (let i = 0; i < 20 && !this.shadowRoot!.getElementById(`card-${id}`); i++) await new Promise((r) => setTimeout(r, 50));
+      this.pinned = id;
       this.selected = id;
       await this.updateComplete;
       const el = this.shadowRoot!.getElementById(`card-${id}`);
@@ -377,7 +381,7 @@ class TopicBoard extends LitElement {
     .head h2 { font-size: 15px; margin: 0; flex: 1; line-height: 22px; padding-top: 5px; }
     .head h2 .kind, .head h2 .turn-chip { margin-right: 6px; vertical-align: 1px; }
     .untitled { color: var(--muted); font-style: italic; font-weight: normal; }
-    .prio { padding-top: 7px; }
+    .prio { margin-top: 6px; font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
     .kind { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; padding: 2px 6px; border-radius: 4px;
       background: var(--chip); color: var(--muted); }
     .card[data-kind='decision'] .kind { background: var(--decision); color: var(--on-accent); }

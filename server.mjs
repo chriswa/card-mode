@@ -13,14 +13,16 @@ import path from 'node:path';
 
 export const PORT = Number(process.env.BOARD_PORT || 48231);
 const ROOT = path.dirname(new URL(import.meta.url).pathname);
-const DATA = path.join(ROOT, 'data', 'board.json');
+// BOARD_DATA: another data folder (the smoke test runs a private board this way).
+const DATA_DIR = process.env.BOARD_DATA || path.join(ROOT, 'data');
+const DATA = path.join(DATA_DIR, 'board.json');
 
 // ---------- state ----------
 let state = load();
 // Agents: name, colour theme and icon. Cards belong to one; older cards were Juniper's.
 state.agents ??= {};
 for (const c of state.cards) c.agent ??= 'juniper';
-const ICONS = path.join(ROOT, 'data', 'icons');
+const ICONS = path.join(DATA_DIR, 'icons');
 // The old scale (0–100, higher first) becomes P-numbers (lower first).
 if (!state.pScale) {
   for (const c of state.cards) {
@@ -86,7 +88,8 @@ const user = {
     c.dismissProposal = null; // the user has given the agent something to do
     if (c.dismissed && !dismiss) { c.dismissed = false; state.order = [c.id, ...state.order.filter((x) => x !== c.id)]; } // revived
     if (dismiss) { c.dismissed = true; c.dismissedAt = now(); }
-    toAgent({ type: dismiss ? 'reply-and-dismiss' : revived ? 'revived' : 'reply', card: c.id, title: c.title, text, ...(c.working && { whileWorking: c.working }) });
+    toAgent({ type: dismiss ? 'reply-and-dismiss' : revived ? 'revived' : 'reply', card: c.id, title: c.title, text,
+      msg: c.thread.at(-1)?.id, ...(c.working && { whileWorking: c.working }) });
   },
   dismiss(c) {
     c.dismissed = true;
@@ -120,7 +123,7 @@ const user = {
     c.thread.push({ id: id('m'), role: 'user', text: summary, structured: action, at: now() });
     c.waiting = true;
     c.dismissProposal = null;
-    toAgent({ type: 'answer', card: c.id, title: c.title, action });
+    toAgent({ type: 'answer', card: c.id, title: c.title, action, msg: c.thread.at(-1)?.id });
   },
 };
 

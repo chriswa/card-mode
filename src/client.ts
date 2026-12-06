@@ -28,6 +28,11 @@ const THEMES: Record<string, { bg: string; line: string }> = {
 };
 const theme = (a?: Agent) => THEMES[a?.color ?? 'blue'] ?? THEMES.blue;
 const themeStyle = (a?: Agent) => (a ? `--agent-bg: ${theme(a).bg}; --agent-line: ${theme(a).line};` : '');
+// An agent's icon, or its initial on a dot of its colour when it registered none.
+const agentIcon = (a?: Agent) => (a?.icon
+  ? html`<img src="/icons/${a.key}.png" alt="">`
+  : html`<span class="initial" style="background: ${theme(a).line}">${(a?.name ?? '?')[0].toUpperCase()}</span>`);
+
 // ?agent=juniper shows one agent's cards; without it, everyone's.
 const only = new URLSearchParams(location.search).get('agent');
 
@@ -243,7 +248,7 @@ class TopicBoard extends LitElement {
     shown.forEach(feed);
     return html`
       <header class="bar">
-        <h1>Topics</h1>
+        <h1>Card Mode</h1>
         <span class="spacer"></span>
         <button class="quiet-pill" @click=${() => this.setCollapsed(shown, true)}>Collapse all</button>
         <button class="quiet-pill" @click=${() => this.setCollapsed(shown, false)}>Expand all</button>
@@ -341,7 +346,7 @@ class TopicBoard extends LitElement {
 
   agentBadge(key?: string) {
     const a = this.state.agents?.[key ?? ''];
-    return html`<span class="agent-badge" style=${themeStyle(a)}>${a?.icon ? html`<img src="/icons/${a.key}.png" alt="">` : nothing}${a?.name ?? key ?? '?'}</span>`;
+    return html`<span class="agent-badge" style=${themeStyle(a)}>${agentIcon(a)}${a?.name ?? key ?? '?'}</span>`;
   }
 
   // Which agent a new topic goes to: always chosen, never defaulted.
@@ -351,10 +356,10 @@ class TopicBoard extends LitElement {
     return html`
       <div class="picker">
         <button type="button" class="pick ${chosen ? '' : 'empty'}" @click=${() => { this.pickerOpen = !this.pickerOpen; }}>
-          ${chosen ? html`${chosen.icon ? html`<img src="/icons/${chosen.key}.png" alt="">` : nothing}${chosen.name}` : 'To…'} ▾</button>
+          ${chosen ? html`${agentIcon(chosen)}${chosen.name}` : 'To…'} ▾</button>
         ${this.pickerOpen ? html`<ul class="menu">${agents.map((a) => html`
           <li style=${themeStyle(a)} @click=${() => { this.starterAgent = a.key; this.pickerOpen = false; }}>
-            ${a.icon ? html`<img src="/icons/${a.key}.png" alt="">` : nothing}${a.name}</li>`)}</ul>` : nothing}
+            ${agentIcon(a)}${a.name}</li>`)}</ul>` : nothing}
       </div>`;
   }
 
@@ -490,6 +495,8 @@ class TopicBoard extends LitElement {
       padding: 0 7px 0 3px; border-radius: 5px; background: var(--agent-bg); color: var(--fg); border: 1px solid var(--agent-line); margin-right: 7px; }
     .agent-badge img { width: 18px; height: 18px; vertical-align: middle; margin: -2px 4px 0 0; }
     .pick img, .menu img { width: 20px; height: 20px; }
+    .initial { display: inline-block; width: 16px; height: 16px; border-radius: 50%; color: #fff; font-size: 10px; font-weight: 700;
+      line-height: 16px; text-align: center; vertical-align: middle; margin: -2px 4px 0 0; }
     .picker { position: relative; }
     .reply .pick { height: 32px; display: inline-flex; align-items: center; gap: 5px; border-radius: 6px; border: 1px solid var(--agent-line, var(--line));
       background: var(--agent-bg, var(--bg)); color: var(--fg); font: inherit; font-size: 13px; padding: 0 10px; cursor: pointer; white-space: nowrap; }

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The agent's side of the topic board.
+// The agent's side of Card Mode (the topic board).
 //
 //   board create --kind decision|question|update|concern --title T [--body B] [--priority N]   → prints the card id
 //        Priority: an integer, lower first (P1 most urgent). Pick P4–P10 yourself (default P5, which isn't shown); anything
@@ -110,7 +110,9 @@ switch (cmd) {
       until = t.toISOString();
     } else if (!o.wake) { console.error('board snooze: --for, --until or --wake'); process.exit(2); }
     await post(`/api/agent/snooze/${rest[0]}`, { until, relative });
-    console.log(until ? `snoozed until ${until} (UTC)` : 'awake');
+    // In the user's local time, from the OS (Node's own zone data can be stale).
+    const local = until ? (await import('node:child_process')).execSync(`date -r ${Math.floor(Date.parse(until) / 1000)} '+%a %b %-d, %-I:%M %p'`).toString().trim() : '';
+    console.log(until ? `snoozed until ${local}` : 'awake');
     break;
   }
   case 'revive': await post(`/api/agent/revive/${rest[0]}`, {}); break;
@@ -157,11 +159,12 @@ switch (cmd) {
       for (let i = 0; i < 20 && (await up()); i++) await new Promise((r) => setTimeout(r, 100));
     }
     if (await up()) { console.log(`running: ${base}/`); break; }
-    fs.mkdirSync(path.join(root, 'data'), { recursive: true });
-    const log = fs.openSync(path.join(root, 'data', 'server.log'), 'a');
+    const dataDir = process.env.BOARD_DATA || path.join(root, 'data');
+    fs.mkdirSync(dataDir, { recursive: true });
+    const log = fs.openSync(path.join(dataDir, 'server.log'), 'a');
     spawn(process.execPath, [path.join(root, 'server.mjs')], { cwd: root, detached: true, stdio: ['ignore', log, log] }).unref();
     for (let i = 0; i < 50 && !(await up()); i++) await new Promise((r) => setTimeout(r, 100));
-    console.log((await up()) ? `started: ${base}/` : 'failed to start: see data/server.log');
+    console.log((await up()) ? `started: ${base}/` : `failed to start: see ${path.join(dataDir, 'server.log')}`);
     break;
   }
   // Wait for the user's next events, print them, exit: run in the background, its exit wakes the agent.
@@ -171,9 +174,10 @@ switch (cmd) {
       try {
         const { events } = await (await fetch(`${base}/api/agent/inbox?wait=50${me() ? `&agent=${me()}` : ''}`)).json();
         for (const e of events) {
-          const what = e.type === 'answer' ? JSON.stringify(e.action?.context ?? e.action)
+          const what = e.type === 'answer' ? `${e.action?.name ?? 'action'} ${JSON.stringify(e.action?.context ?? {})}`
             : e.type === 'summarize' ? `through ${e.through}` : e.text ?? '';
-          console.log(`BOARD ${e.type} on ${e.card} "${e.title || '(untitled: propose a title)'}"${what ? `: ${what}` : ''}`);
+          // [mNN]: the message's id, for --through when you fold the thread.
+          console.log(`BOARD ${e.type} on ${e.card} "${e.title || '(untitled: propose a title)'}"${e.msg ? ` [${e.msg}]` : ''}${what ? `: ${what}` : ''}`);
         }
         if (cmd === 'next' && events.length) process.exit(0);
       } catch (e) {
@@ -181,7 +185,11 @@ switch (cmd) {
         await new Promise((r) => setTimeout(r, 5000));
       }
     }
-  default:
-    console.error('usage: see the header of tools/board.mjs');
-    process.exit(1);
+  default: {
+    // Usage: this file's header comment.
+    const src = (await import('node:fs')).readFileSync(new URL(import.meta.url), 'utf8').split('\n');
+    const end = src.findIndex((l, i) => i > 0 && !l.startsWith('//'));
+    console.log(src.slice(1, end).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
+    process.exit(cmd ? 1 : 0);
+  }
 }

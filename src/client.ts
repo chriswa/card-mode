@@ -474,12 +474,15 @@ class TopicBoard extends LitElement {
     .card.starter { background: none; border-style: dotted; padding: 8px 10px; }
     .card.starter .reply { margin-top: 0; }
     .head { display: flex; align-items: flex-start; gap: 8px; min-height: 30px; }
-    .head h2 { font-size: 15px; margin: 0; flex: 1; line-height: 22px; padding-top: 5px; }
-    .head h2 .kind, .head h2 .turn-chip { margin-right: 6px; vertical-align: 1px; }
+    .head h2 { font-size: 15px; margin: 0; flex: 1; line-height: 24px; padding-top: 4px; }
+    /* Everything in the title row is centred on the title's first line, which is centred on the 32px corner buttons. */
+    .head h2 > * { vertical-align: middle; }
+    .head h2 .kind { margin-right: 6px; }
     .untitled { color: var(--muted); font-style: italic; font-weight: normal; }
-    .head h2 .prio { margin-left: 6px; vertical-align: 1px; }
-    .agent { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; padding: 1px 7px 1px 3px;
-      border-radius: 5px; background: var(--agent-bg); color: var(--fg); border: 1px solid var(--agent-line); margin-right: 7px; vertical-align: 1px; }
+    .head h2 .prio { margin-left: 6px; }
+    .agent { display: inline-flex; align-items: center; gap: 4px; height: 22px; box-sizing: border-box; font-size: 12px; font-weight: 600;
+      padding: 0 7px 0 3px; border-radius: 5px; background: var(--agent-bg); color: var(--fg); border: 1px solid var(--agent-line); margin-right: 7px; }
+    .agent img { width: 18px; height: 18px; }
     .agent img, .pick img, .menu img { width: 20px; height: 20px; }
     .picker { position: relative; }
     .reply .pick { height: 32px; display: inline-flex; align-items: center; gap: 5px; border-radius: 6px; border: 1px solid var(--agent-line, var(--line));
@@ -491,7 +494,7 @@ class TopicBoard extends LitElement {
     .menu li:hover { background: var(--agent-bg); }
     .card.starter { border-color: var(--agent-line, var(--line)); }
     .reply button:disabled { opacity: .4; cursor: not-allowed; }
-    .snooze { font-size: 11px; padding: 2px 6px; border-radius: 4px; background: #fff; color: #000; border: 1px solid var(--line); margin-right: 6px; vertical-align: 1px; font-weight: 600; }
+    .snooze { font-size: 11px; padding: 2px 6px; border-radius: 4px; background: #fff; color: #000; border: 1px solid var(--line); margin-right: 6px; font-weight: 600; }
     .section { font-size: 13px; color: var(--muted); font-weight: 600; margin: 14px 0 0; }
     .age { margin-left: 6px; font-weight: normal; font-size: 12px; color: var(--muted); }
     .prio { font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }

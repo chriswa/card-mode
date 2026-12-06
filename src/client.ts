@@ -459,8 +459,9 @@ class TopicBoard extends LitElement {
     .thread.folded { opacity: .55; border-left: 2px dashed var(--line); padding-left: 8px; margin-bottom: 0; }
     .thread { list-style: none; padding: 0; margin: 8px 0; display: flex; flex-direction: column; gap: 6px; }
     .thread li { padding: 6px 10px; border-radius: 8px; max-width: 85%; white-space: pre-wrap; font-size: 14px; }
-    .thread li.agent { background: var(--chip); align-self: flex-start; }
-    .thread li.user { background: var(--mine); align-self: flex-end; }
+    /* The user's words are always neutral; the agent's take its theme (blue for now — per agent later). */
+    .thread li.agent { background: var(--agent-bg); align-self: flex-start; }
+    .thread li.user { background: var(--chip); align-self: flex-end; }
     .body-ui { margin: 8px 0; }
     .ask { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }
     .waiting { font-size: 13px; color: var(--muted); margin: 6px 0; }

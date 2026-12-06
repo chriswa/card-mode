@@ -9,7 +9,10 @@
 //        decisions, details, open questions — and pass --through <last message id you folded in>: when the
 //        user takes it, that much of the thread moves to the card's history; anything newer stays.
 //   board ask <card> <a2ui-messages.json | ->        A2UI v1.0 messages for the card's structured ask
-//   board summarized <card> <body> [--through MSG]   answer to a "summarize" request (its event names `through`):
+//        Titles: a new topic the user starts is untitled — your first move is `propose --title` (it lands at
+//        once). On every update or summarize, consider a better title, but change it only when it is clearly
+//        better: a card that changes its name is hard to find again.
+//   board summarized <card> <body> [--through MSG] [--title T]   answer to a "summarize" request (its event names `through`):
 //        collapse the thread into the body without losing details; the thread up to MSG folds away.
 //   board cards                                      every card, as JSON
 //   board inbox [--wait S]                           the user's events since last read (long-polls)
@@ -61,7 +64,7 @@ switch (cmd) {
     await post(`/api/agent/ask/${rest[0]}`, { messages: JSON.parse(src) });
     break;
   }
-  case 'summarized': await post(`/api/agent/summarized/${rest[0]}`, { body: rest.slice(1).join(' '), through: o.through }); break;
+  case 'summarized': await post(`/api/agent/summarized/${rest[0]}`, { body: rest.slice(1).join(' '), through: o.through, title: o.title }); break;
   case 'cards': console.log(JSON.stringify(await (await fetch(base + '/api/agent/cards')).json(), null, 1)); break;
   case 'inbox': console.log(JSON.stringify(await (await fetch(`${base}/api/agent/inbox?wait=${o.wait ?? 0}`)).json(), null, 1)); break;
   // Wait for the user's next events, print them, exit: run in the background, its exit wakes the agent.
@@ -73,7 +76,7 @@ switch (cmd) {
         for (const e of events) {
           const what = e.type === 'answer' ? JSON.stringify(e.action?.context ?? e.action)
             : e.type === 'summarize' ? `through ${e.through}` : e.text ?? '';
-          console.log(`BOARD ${e.type} on ${e.card} "${e.title}"${what ? `: ${what}` : ''}`);
+          console.log(`BOARD ${e.type} on ${e.card} "${e.title || '(untitled: propose a title)'}"${what ? `: ${what}` : ''}`);
         }
         if (cmd === 'next' && events.length) process.exit(0);
       } catch (e) {

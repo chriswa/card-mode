@@ -123,6 +123,8 @@ const agent = {
     if (priority !== undefined) c.proposedPriority = priority;
     if (dismiss) c.dismissProposal = { reason: reason || '' };
     if (dismiss === false) c.dismissProposal = null;
+    // An untitled card has nothing to lose: its first title lands at once.
+    if (title !== undefined && !c.title) { c.title = title; title = undefined; }
     if (title !== undefined || body !== undefined || kind !== undefined) {
       c.pendingEdit = { ...(c.pendingEdit || {}), ...(title !== undefined && { title }),
         ...(body !== undefined && { body }), ...(kind !== undefined && { kind }), ...(through && { through }) };
@@ -136,9 +138,10 @@ const agent = {
     c.waiting = false;
   },
   // The agent's answer to "summarize": the card's body becomes the summary; the thread folds away.
-  summarized(c, { body, through }) {
+  summarized(c, { body, through, title }) {
     fold(c, through ?? c.thread.at(-1)?.id);
     c.body = body;
+    if (title) c.title = title; // the user asked for this rewrite
     c.summarizing = false;
     c.waiting = false;
   },
@@ -196,7 +199,8 @@ const server = http.createServer(async (req, res) => {
         // A topic the user starts: it goes straight to the top of what they're reading.
         const text = String(b.text || '').trim();
         if (!text) return json(res, 400, { error: 'empty' });
-        const c = agent.create({ kind: 'topic', title: text.split('\n')[0].slice(0, 90), body: '' });
+        // Untitled until the agent names it (its first job on a new topic).
+        const c = agent.create({ kind: 'topic', title: '', body: '' });
         c.thread.push({ id: id('m'), role: 'user', text, at: now() });
         c.waiting = true;
         c.byUser = true;

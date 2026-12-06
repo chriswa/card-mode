@@ -152,9 +152,8 @@ class TopicBoard extends LitElement {
     return html`
       <article id="card-${c.id}" class="card ${proposing ? 'proposed' : ''} ${yourTurn(c) ? 'turn' : ''} ${c.working || c.waiting ? 'busy' : ''}" data-kind=${c.kind}>
         <div class="head">
-          <span class="kind">${c.kind}</span>
-          ${yourTurn(c) ? html`<span class="turn-chip">your turn</span>` : nothing}
-          <h2>${c.title}</h2>
+          <h2><span class="kind">${c.kind}</span>${yourTurn(c) ? html`<span class="turn-chip">your turn</span>` : nothing}${
+            c.title || html`<span class="untitled">Untitled</span>`}</h2>
           ${c.proposedPriority !== null && c.proposedPriority !== c.priority
             ? html`<span class="prio" title="The agent proposes a new priority">${c.priority} → ${c.proposedPriority}</span>` : nothing}
           <span class="slot">${corner}</span>
@@ -258,8 +257,11 @@ class TopicBoard extends LitElement {
     article { scroll-margin-top: 64px; }
     .card.starter { background: none; border-style: dotted; padding: 8px 10px; }
     .card.starter .reply { margin-top: 0; }
-    .head { display: flex; align-items: center; gap: 8px; min-height: 30px; }
-    .head h2 { font-size: 15px; margin: 0; flex: 1; }
+    .head { display: flex; align-items: flex-start; gap: 8px; min-height: 30px; }
+    .head h2 { font-size: 15px; margin: 0; flex: 1; line-height: 22px; padding-top: 5px; }
+    .head h2 .kind, .head h2 .turn-chip { margin-right: 6px; vertical-align: 1px; }
+    .untitled { color: var(--muted); font-style: italic; font-weight: normal; }
+    .prio { padding-top: 7px; }
     .kind { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; padding: 2px 6px; border-radius: 4px;
       background: var(--chip); color: var(--muted); }
     .card[data-kind='decision'] .kind { background: var(--decision); color: var(--on-accent); }

@@ -1,0 +1,221 @@
+// Topic board server: one board of topic cards that an agent curates and the user answers.
+//
+// The browser gets the whole state and live updates (SSE). The user acts through /api/user/*.
+// The agent acts through /api/agent/* and hears the user through a long-poll inbox
+// (/api/agent/inbox) — see tools/board.mjs, the agent's CLI.
+//
+// Rule the server keeps, not the agent: nothing the agent does moves or removes a card the user
+// may be reading. New cards wait behind "N new", reorders and dismissals are proposals, and
+// content edits are held until the user takes them.
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+
+export const PORT = Number(process.env.BOARD_PORT || 48231);
+const ROOT = path.dirname(new URL(import.meta.url).pathname);
+const DATA = path.join(ROOT, 'data', 'board.json');
+
+// ---------- state ----------
+let state = load();
+function load() {
+  try { return JSON.parse(fs.readFileSync(DATA, 'utf8')); }
+  catch { return { seq: 1, cards: [], inbox: [], order: [] }; }
+}
+function save() {
+  fs.mkdirSync(path.dirname(DATA), { recursive: true });
+  fs.writeFileSync(DATA, JSON.stringify(state, null, 1));
+}
+const id = (p) => `${p}${state.seq++}`;
+const now = () => new Date().toISOString();
+const card = (cid) => state.cards.find((c) => c.id === cid);
+
+// What the browser sees. `order` is the order the user is reading in; it changes only when the
+// user takes "new cards" or "reorder".
+function publicState() {
+  return { cards: state.cards.filter((c) => !c.dismissed), order: state.order };
+}
+
+// ---------- live updates ----------
+const streams = new Set();
+function changed() {
+  save();
+  const data = `data: ${JSON.stringify(publicState())}\n\n`;
+  for (const res of streams) res.write(data);
+}
+
+// ---------- the agent's inbox ----------
+const waiters = [];
+function toAgent(event) {
+  state.inbox.push({ id: id('e'), at: now(), ...event });
+  while (waiters.length) waiters.shift()();
+}
+
+// ---------- user actions ----------
+const user = {
+  reply(c, { text = '', dismiss = false }) {
+    text = text.trim();
+    if (text) {
+      c.thread.push({ id: id('m'), role: 'user', text, at: now() });
+      c.waiting = !dismiss;
+    }
+    c.dismissProposal = null; // the user has given the agent something to do
+    if (dismiss) c.dismissed = true;
+    toAgent({ type: dismiss ? 'reply-and-dismiss' : 'reply', card: c.id, title: c.title, text });
+  },
+  dismiss(c) {
+    c.dismissed = true;
+    toAgent({ type: 'dismissed', card: c.id, title: c.title });
+  },
+  summarize(c) {
+    c.waiting = true;
+    c.summarizing = true;
+    toAgent({ type: 'summarize', card: c.id, title: c.title });
+  },
+  takeEdit(c) {
+    if (!c.pendingEdit) return;
+    Object.assign(c, c.pendingEdit);
+    c.pendingEdit = null;
+  },
+  // An A2UI action from the card's structured ask.
+  answer(c, { action }) {
+    const ask = c.ask;
+    if (!ask) return;
+    ask.answered = { at: now(), action };
+    const summary = action?.userMessage || `${action?.name ?? 'answer'}: ${JSON.stringify(action?.context ?? {})}`;
+    c.thread.push({ id: id('m'), role: 'user', text: summary, structured: action, at: now() });
+    c.waiting = true;
+    c.dismissProposal = null;
+    toAgent({ type: 'answer', card: c.id, title: c.title, action });
+  },
+};
+
+// ---------- agent actions ----------
+const agent = {
+  create({ kind = 'update', title, body = '', priority = 50 }) {
+    const c = { id: id('c'), kind, title, body, priority, proposedPriority: null, thread: [], history: [],
+      waiting: false, summarizing: false, dismissProposal: null, pendingEdit: null, ask: null,
+      dismissed: false, created: now() };
+    state.cards.push(c);
+    return c;
+  },
+  reply(c, { text }) {
+    c.thread.push({ id: id('m'), role: 'agent', text, at: now() });
+    c.waiting = false;
+  },
+  // Proposals: never applied to what the user is reading without them.
+  propose(c, { priority, dismiss, reason, title, body, kind }) {
+    if (priority !== undefined) c.proposedPriority = priority;
+    if (dismiss) c.dismissProposal = { reason: reason || '' };
+    if (dismiss === false) c.dismissProposal = null;
+    if (title !== undefined || body !== undefined || kind !== undefined) {
+      c.pendingEdit = { ...(c.pendingEdit || {}), ...(title !== undefined && { title }),
+        ...(body !== undefined && { body }), ...(kind !== undefined && { kind }) };
+    }
+    c.waiting = false;
+  },
+  // An A2UI v1.0 structured ask: the agent sends the surface's messages; the server names the surface.
+  ask(c, { messages }) {
+    const surfaceId = `${c.id}-ask-${state.seq++}`;
+    c.ask = { surfaceId, messages: messages.map((m) => retarget(m, surfaceId)), answered: null };
+    c.waiting = false;
+  },
+  // The agent's answer to "summarize": the card's body becomes the summary; the thread folds away.
+  summarized(c, { body }) {
+    c.history.push(...c.thread);
+    c.thread = [];
+    c.body = body;
+    c.summarizing = false;
+    c.waiting = false;
+  },
+};
+function retarget(message, surfaceId) {
+  const m = structuredClone(message);
+  for (const k of ['createSurface', 'updateComponents', 'updateDataModel', 'deleteSurface']) {
+    if (m[k]) m[k].surfaceId = surfaceId;
+  }
+  return m;
+}
+
+// ---------- HTTP ----------
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.map': 'application/json' };
+function body(req) {
+  return new Promise((resolve) => {
+    let s = '';
+    req.on('data', (d) => (s += d));
+    req.on('end', () => { try { resolve(s ? JSON.parse(s) : {}); } catch { resolve({}); } });
+  });
+}
+const json = (res, code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://x');
+  const parts = url.pathname.split('/').filter(Boolean);
+  try {
+    if (url.pathname === '/api/state') return json(res, 200, publicState());
+    if (url.pathname === '/api/events') {
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
+      res.write(`data: ${JSON.stringify(publicState())}\n\n`);
+      streams.add(res);
+      req.on('close', () => streams.delete(res));
+      return;
+    }
+    // /api/user/<action>/<card?>
+    if (parts[0] === 'api' && parts[1] === 'user' && req.method === 'POST') {
+      const b = await body(req);
+      if (parts[2] === 'take-new') {
+        const fresh = state.cards.filter((c) => !c.dismissed && !state.order.includes(c.id)).map((c) => c.id);
+        state.order.push(...fresh);
+        sortOrder(false);
+        changed();
+        return json(res, 200, {});
+      }
+      if (parts[2] === 'reorder') { sortOrder(true); changed(); return json(res, 200, {}); }
+      const c = card(parts[3]);
+      if (!c || !user[parts[2]]) return json(res, 404, { error: 'unknown' });
+      user[parts[2]](c, b);
+      changed();
+      return json(res, 200, {});
+    }
+    // /api/agent/inbox?wait=N
+    if (url.pathname === '/api/agent/inbox') {
+      const wait = Math.min(Number(url.searchParams.get('wait') || 0), 55) * 1000;
+      if (!state.inbox.length && wait) {
+        await new Promise((r) => { const t = setTimeout(r, wait); waiters.push(() => { clearTimeout(t); r(); }); });
+      }
+      const events = state.inbox.splice(0);
+      save();
+      return json(res, 200, { events });
+    }
+    // /api/agent/<action>/<card?>
+    if (parts[0] === 'api' && parts[1] === 'agent' && req.method === 'POST') {
+      const b = await body(req);
+      if (parts[2] === 'create') { const c = agent.create(b); changed(); return json(res, 200, { id: c.id }); }
+      const c = card(parts[3]);
+      if (!c || !agent[parts[2]]) return json(res, 404, { error: 'unknown' });
+      agent[parts[2]](c, b);
+      changed();
+      return json(res, 200, {});
+    }
+    if (url.pathname === '/api/agent/cards') return json(res, 200, state.cards);
+    // static
+    const file = path.join(ROOT, 'public', url.pathname === '/' ? 'index.html' : url.pathname);
+    if (!file.startsWith(path.join(ROOT, 'public')) || !fs.existsSync(file)) { res.writeHead(404); return res.end('not found'); }
+    res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream' });
+    fs.createReadStream(file).pipe(res);
+  } catch (e) {
+    json(res, 500, { error: String(e?.message || e) });
+  }
+});
+
+// The user's reading order: cards they have taken, in the order they took them; `byPriority`
+// re-sorts it by the agent's proposed priorities (the "reorder" button).
+function sortOrder(byPriority) {
+  const live = new Set(state.cards.filter((c) => !c.dismissed).map((c) => c.id));
+  state.order = state.order.filter((x) => live.has(x));
+  if (byPriority) {
+    for (const c of state.cards) if (c.proposedPriority !== null) { c.priority = c.proposedPriority; c.proposedPriority = null; }
+    state.order.sort((a, b) => card(b).priority - card(a).priority);
+  }
+}
+
+server.listen(PORT, '127.0.0.1', () => console.log(`topic board on http://127.0.0.1:${PORT}`));

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Topic Board</title>
+  <style>
+    :root { --bg: #f7f7f5; --card: #fff; --fg: #1d1d1f; --muted: #6b6b70; --line: #dcdcd8; --chip: #efefec;
+      --mine: #dcecff; --accent: #2f6fe4; --on-accent: #fff; --decision: #7a4fd6; --concern: #c9572c; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #161618; --card: #1f1f22; --fg: #ececee; --muted: #9a9aa0; --line: #34343a; --chip: #2a2a2f;
+        --mine: #1e3556; --accent: #5b8ff0; --on-accent: #fff; --decision: #8f6ae0; --concern: #d06a40; }
+    }
+    body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.4 -apple-system, system-ui, sans-serif; }
+  </style>
+  <script type="module" src="/app.js"></script>
+</head>
+<body><topic-board></topic-board></body>
+</html>

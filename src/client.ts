@@ -1,0 +1,172 @@
+// The topic board in the browser: hand-written Lit, with A2UI only inside each card's "ask" slot.
+import { LitElement, html, css, nothing } from 'lit';
+import { MessageProcessor } from '@a2ui/web_core';
+import { basicCatalog } from '@a2ui/web_core/catalogs/basic/v1';
+import '@a2ui/lit';
+
+type Msg = { id: string; role: 'user' | 'agent'; text: string; at: string; structured?: unknown };
+type Card = {
+  id: string; kind: string; title: string; body: string; priority: number; proposedPriority: number | null;
+  thread: Msg[]; history: Msg[]; waiting: boolean; summarizing: boolean;
+  dismissProposal: { reason: string } | null; pendingEdit: Partial<Card> | null;
+  ask: { surfaceId: string; messages: unknown[]; answered: unknown } | null;
+};
+type State = { cards: Card[]; order: string[] };
+
+const post = (url: string, body: unknown = {}) =>
+  fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+
+// One A2UI processor for the page; each card's ask is its own surface.
+const surfaces = new Map<string, unknown>();
+const fed = new Set<string>();
+const processor = new MessageProcessor([basicCatalog], undefined, {
+  unifiedOutbound: true,
+  outboundListener: (msg: any) => {
+    const action = msg?.action;
+    if (!action) return;
+    const cardId = String(action.surfaceId).split('-ask-')[0];
+    void post(`/api/user/answer/${cardId}`, { action });
+  },
+});
+processor.onSurfaceCreated((s: any) => { surfaces.set(s.id, s); board?.requestUpdate(); });
+function feedAsk(c: Card) {
+  if (!c.ask || fed.has(c.ask.surfaceId)) return;
+  fed.add(c.ask.surfaceId);
+  try { processor.processMessages(c.ask.messages as any); }
+  catch (e) { console.error('A2UI rejected the ask for', c.id, e); }
+}
+
+let board: TopicBoard | undefined;
+
+class TopicBoard extends LitElement {
+  static properties = { state: { state: true }, open: { state: true } };
+  // `declare`, not initialized fields: a class field would shadow Lit's reactive accessor.
+  declare state: State;
+  declare open: Set<string>; // cards with their folded history open
+  constructor() {
+    super();
+    this.state = { cards: [], order: [] };
+    this.open = new Set();
+  }
+
+  connectedCallback() {
+    super.connectedCallback();
+    board = this;
+    const es = new EventSource('/api/events');
+    es.onmessage = (e) => {
+      this.state = JSON.parse(e.data);
+      // First load: everything there is what the user reads.
+      if (!this.state.order.length && this.state.cards.length) void post('/api/user/take-new');
+    };
+  }
+
+  render() {
+    const byId = new Map(this.state.cards.map((c) => [c.id, c]));
+    const shown = this.state.order.map((x) => byId.get(x)).filter(Boolean) as Card[];
+    const fresh = this.state.cards.filter((c) => !this.state.order.includes(c.id));
+    const reorder = this.state.cards.some((c) => c.proposedPriority !== null && c.proposedPriority !== c.priority);
+    shown.forEach(feedAsk);
+    return html`
+      <header class="bar">
+        <h1>Topics</h1>
+        <span class="spacer"></span>
+        ${fresh.length ? html`<button class="pill" @click=${() => post('/api/user/take-new')}>${fresh.length} new</button>` : nothing}
+        ${reorder ? html`<button class="pill" @click=${() => post('/api/user/reorder')}>Reorder</button>` : nothing}
+      </header>
+      <main>
+        ${shown.length ? shown.map((c) => this.card(c)) : html`<p class="empty">No topics yet.</p>`}
+      </main>`;
+  }
+
+  card(c: Card) {
+    const proposing = !!c.dismissProposal;
+    const corner = proposing
+      ? html`<button class="corner" @click=${() => post(`/api/user/dismiss/${c.id}`)}>Dismiss</button>`
+      : c.thread.length && !c.summarizing
+        ? html`<button class="corner quiet" title="Fold this thread into the card" @click=${() => post(`/api/user/summarize/${c.id}`)}>Summarize</button>`
+        : nothing;
+    const surface = c.ask ? surfaces.get(c.ask.surfaceId) : undefined;
+    return html`
+      <article class="card ${proposing ? 'proposed' : ''}" data-kind=${c.kind}>
+        <div class="head">
+          <span class="kind">${c.kind}</span>
+          <h2>${c.title}</h2>
+          ${c.proposedPriority !== null && c.proposedPriority !== c.priority
+            ? html`<span class="prio" title="The agent proposes a new priority">${c.priority} → ${c.proposedPriority}</span>` : nothing}
+          <span class="slot">${corner}</span>
+        </div>
+        ${proposing ? html`<p class="reason">Ready to dismiss${c.dismissProposal!.reason ? `: ${c.dismissProposal!.reason}` : '.'}</p>` : nothing}
+        ${c.pendingEdit ? html`<button class="edit" @click=${() => post(`/api/user/takeEdit/${c.id}`)}>The agent updated this card — show it</button>` : nothing}
+        <p class="body">${c.body}</p>
+        ${c.history.length ? html`
+          <button class="fold" @click=${() => { this.open.has(c.id) ? this.open.delete(c.id) : this.open.add(c.id); this.requestUpdate(); }}>
+            ${this.open.has(c.id) ? 'Hide' : 'Show'} earlier conversation (${c.history.length})</button>
+          ${this.open.has(c.id) ? this.thread(c.history) : nothing}` : nothing}
+        ${this.thread(c.thread)}
+        ${c.ask && !c.ask.answered && surface ? html`<div class="ask"><a2ui-surface .surface=${surface}></a2ui-surface></div>` : nothing}
+        ${c.waiting ? html`<p class="waiting"><span class="dots"></span> ${c.summarizing ? 'Summarizing…' : 'Waiting for the agent…'}</p>` : nothing}
+        ${this.composer(c)}
+      </article>`;
+  }
+
+  thread(msgs: Msg[]) {
+    if (!msgs.length) return nothing;
+    return html`<ol class="thread">${msgs.map((m) => html`<li class=${m.role}>${m.text}</li>`)}</ol>`;
+  }
+
+  composer(c: Card) {
+    const send = async (dismiss: boolean, e: Event) => {
+      const form = (e.target as HTMLElement).closest('form')!;
+      const ta = form.querySelector('textarea')!;
+      await post(`/api/user/reply/${c.id}`, { text: ta.value, dismiss });
+      ta.value = '';
+    };
+    return html`
+      <form class="reply" @submit=${(e: Event) => { e.preventDefault(); void send(false, e); }}>
+        <textarea rows="1" placeholder="Reply about this topic…"
+          @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send(false, e); } }}></textarea>
+        <button type="submit">Send</button>
+        <button type="button" class="quiet" @click=${(e: Event) => send(true, e)}>Send &amp; dismiss</button>
+      </form>`;
+  }
+
+  static styles = css`
+    :host { display: block; max-width: 760px; margin: 0 auto; padding: 0 16px 80px; }
+    .bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 8px;
+      padding: 12px 0; background: var(--bg); border-bottom: 1px solid var(--line); }
+    h1 { font-size: 18px; margin: 0; }
+    .spacer { flex: 1; }
+    .pill { border-radius: 999px; padding: 4px 12px; background: var(--accent); color: var(--on-accent); border: 0; cursor: pointer; }
+    main { display: flex; flex-direction: column; gap: 14px; margin-top: 14px; }
+    .empty { color: var(--muted); }
+    .card { border: 1.5px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--card); }
+    .card.proposed { border-style: dashed; border-color: var(--muted); }
+    .head { display: flex; align-items: center; gap: 8px; min-height: 30px; }
+    .head h2 { font-size: 15px; margin: 0; flex: 1; }
+    .kind { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; padding: 2px 6px; border-radius: 4px;
+      background: var(--chip); color: var(--muted); }
+    .card[data-kind='decision'] .kind { background: var(--decision); color: var(--on-accent); }
+    .card[data-kind='concern'] .kind { background: var(--concern); color: var(--on-accent); }
+    .prio { font-size: 12px; color: var(--muted); }
+    /* Reserved so Dismiss / Summarize appear without moving anything. */
+    .slot { width: 96px; display: flex; justify-content: flex-end; }
+    .corner { font-size: 12px; padding: 3px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
+    .reason { margin: 6px 0 0; font-size: 13px; color: var(--muted); font-style: italic; }
+    .body { margin: 8px 0; white-space: pre-wrap; line-height: 1.45; }
+    .edit, .fold { font-size: 12px; background: none; border: 0; color: var(--accent); cursor: pointer; padding: 0; }
+    .thread { list-style: none; padding: 0; margin: 8px 0; display: flex; flex-direction: column; gap: 6px; }
+    .thread li { padding: 6px 10px; border-radius: 8px; max-width: 85%; white-space: pre-wrap; font-size: 14px; }
+    .thread li.agent { background: var(--chip); align-self: flex-start; }
+    .thread li.user { background: var(--mine); align-self: flex-end; }
+    .ask { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }
+    .waiting { font-size: 13px; color: var(--muted); margin: 6px 0; }
+    .dots::before { content: '●'; animation: pulse 1.2s infinite; }
+    @keyframes pulse { 50% { opacity: .2; } }
+    .reply { display: flex; gap: 6px; margin-top: 8px; }
+    .reply textarea { flex: 1; resize: vertical; font: inherit; padding: 6px 8px; border-radius: 6px;
+      border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
+    .reply button { border-radius: 6px; border: 0; padding: 0 12px; background: var(--accent); color: var(--on-accent); cursor: pointer; }
+    .reply button.quiet, .corner.quiet { background: none; border: 1px solid var(--line); color: var(--fg); }
+  `;
+}
+customElements.define('topic-board', TopicBoard);

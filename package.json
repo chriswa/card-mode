@@ -1,0 +1,25 @@
+{
+  "name": "a2ui",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "build": "esbuild src/client.ts --bundle --format=esm --sourcemap --outfile=public/app.js",
+    "start": "node server.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "@a2ui/lit": "^0.17.0",
+    "@a2ui/markdown-it": "^0.2.5",
+    "@a2ui/web_core": "^0.17.0",
+    "lit": "^3.3.3"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
+  }
+}

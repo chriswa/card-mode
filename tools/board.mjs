@@ -1,0 +1,76 @@
+#!/usr/bin/env node
+// The agent's side of the topic board.
+//
+//   board create --kind decision|question|update|concern --title T [--body B] [--priority N]   → prints the card id
+//   board reply <card> <text>
+//   board propose <card> [--priority N] [--dismiss [--reason R]] [--undismiss] [--title T] [--body B] [--kind K]
+//   board ask <card> <a2ui-messages.json | ->        A2UI v1.0 messages for the card's structured ask
+//   board summarized <card> <body>                   answer to a "summarize" request
+//   board cards                                      every card, as JSON
+//   board inbox [--wait S]                           the user's events since last read (long-polls)
+//   board watch                                      print each user event as one line, forever (for a Monitor)
+const PORT = Number(process.env.BOARD_PORT || 48231);
+const base = `http://127.0.0.1:${PORT}`;
+const [cmd, ...args] = process.argv.slice(2);
+
+function opts(list) {
+  const o = {}, rest = [];
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].startsWith('--')) {
+      const k = list[i].slice(2);
+      const v = list[i + 1] && !list[i + 1].startsWith('--') ? list[++i] : true;
+      o[k] = v;
+    } else rest.push(list[i]);
+  }
+  return [o, rest];
+}
+const post = async (p, b) => {
+  const r = await fetch(base + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
+  const j = await r.json();
+  if (!r.ok) throw new Error(JSON.stringify(j));
+  return j;
+};
+const readStdin = async () => { let s = ''; for await (const c of process.stdin) s += c; return s; };
+
+const [o, rest] = opts(args);
+switch (cmd) {
+  case 'create': {
+    const r = await post('/api/agent/create', { kind: o.kind, title: o.title, body: o.body ?? '', priority: o.priority ? Number(o.priority) : 50 });
+    console.log(r.id);
+    break;
+  }
+  case 'reply': await post(`/api/agent/reply/${rest[0]}`, { text: rest.slice(1).join(' ') }); break;
+  case 'propose': {
+    const b = {};
+    if (o.priority !== undefined) b.priority = Number(o.priority);
+    if (o.dismiss) { b.dismiss = true; if (o.reason) b.reason = o.reason; }
+    if (o.undismiss) b.dismiss = false;
+    for (const k of ['title', 'body', 'kind']) if (o[k] !== undefined) b[k] = o[k];
+    await post(`/api/agent/propose/${rest[0]}`, b);
+    break;
+  }
+  case 'ask': {
+    const src = rest[1] === '-' ? await readStdin() : (await import('node:fs')).readFileSync(rest[1], 'utf8');
+    await post(`/api/agent/ask/${rest[0]}`, { messages: JSON.parse(src) });
+    break;
+  }
+  case 'summarized': await post(`/api/agent/summarized/${rest[0]}`, { body: rest.slice(1).join(' ') }); break;
+  case 'cards': console.log(JSON.stringify(await (await fetch(base + '/api/agent/cards')).json(), null, 1)); break;
+  case 'inbox': console.log(JSON.stringify(await (await fetch(`${base}/api/agent/inbox?wait=${o.wait ?? 0}`)).json(), null, 1)); break;
+  case 'watch':
+    for (;;) {
+      try {
+        const { events } = await (await fetch(`${base}/api/agent/inbox?wait=50`)).json();
+        for (const e of events) {
+          const what = e.type === 'answer' ? JSON.stringify(e.action?.context ?? e.action) : e.text ?? '';
+          console.log(`BOARD ${e.type} on ${e.card} "${e.title}"${what ? `: ${what}` : ''}`);
+        }
+      } catch (e) {
+        console.log(`BOARD unreachable (${e.message}); retrying`);
+        await new Promise((r) => setTimeout(r, 5000));
+      }
+    }
+  default:
+    console.error('usage: see the header of tools/board.mjs');
+    process.exit(1);
+}

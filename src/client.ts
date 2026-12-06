@@ -228,10 +228,9 @@ class TopicBoard extends LitElement {
         @pointerleave=${() => { this.hovered = null; if (!this.typing() && this.selected === c.id) this.selected = null; }}
         class="card ${this.selected === c.id ? 'selected' : ''} ${this.collapsed.has(c.id) ? 'collapsed' : ''} ${gone ? 'dismissed' : ''} ${proposing ? 'proposed' : ''} ${!gone && yourTurn(c) ? 'turn' : ''} ${c.working || c.waiting ? 'busy' : ''}" data-kind=${c.kind}>
         <div class="head" @click=${(e: Event) => { if (!(e.target as HTMLElement).closest('button')) this.toggle(c.id); }}>
-          <h2><span class="kind">${c.kind}</span>${
+          <h2><span class="prio" title="Priority: lower comes first">P${c.priority}${
+            c.proposedPriority !== null && c.proposedPriority !== c.priority ? html` → P${c.proposedPriority}` : nothing}</span><span class="kind">${c.kind}</span>${
             c.title || html`<span class="untitled">Untitled</span>`}</h2>
-          <span class="prio" title="Priority: lower comes first">P${c.priority}${
-            c.proposedPriority !== null && c.proposedPriority !== c.priority ? html` → P${c.proposedPriority}` : nothing}</span>
           <span class="slot">${corner}</span>
         </div>
         ${this.collapsed.has(c.id) ? nothing : this.cardBody(c, gone, proposing, surface)}
@@ -383,7 +382,8 @@ class TopicBoard extends LitElement {
     .head h2 { font-size: 15px; margin: 0; flex: 1; line-height: 22px; padding-top: 5px; }
     .head h2 .kind, .head h2 .turn-chip { margin-right: 6px; vertical-align: 1px; }
     .untitled { color: var(--muted); font-style: italic; font-weight: normal; }
-    .prio { margin-top: 6px; font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+    .head h2 .prio { margin-right: 6px; vertical-align: 1px; }
+    .prio { font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
     .kind { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; padding: 2px 6px; border-radius: 4px;
       background: var(--chip); color: var(--muted); }
     .card[data-kind='decision'] .kind { background: var(--decision); color: var(--on-accent); }

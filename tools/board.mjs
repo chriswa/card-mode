@@ -12,6 +12,7 @@
 //   board snooze <card> (--for 15m|2h|3d | --until <date/time> | --wake)
 //        when the user asks you to snooze a card: --for counts down on the badge, --until names the time
 //        (anything Date can parse, e.g. 2026-12-07T09:00 — work out 'tomorrow 9am' in the user's local time)
+//   board revive <card>                              bring back a dismissed card the user asked you to raise again later
 //   board working <card> [W]                          mark the card as being worked on (W), or clear it (no W)
 //   board propose <card> [--priority N [--user-asked]] [--dismiss [--reason R]] [--undismiss] [--title T] [--body B] [--kind K] [--through MSG]
 //        An update (title/body/kind) waits behind the card's Update button. Fold the thread into the body —
@@ -112,6 +113,7 @@ switch (cmd) {
     console.log(until ? `snoozed until ${until} (UTC)` : 'awake');
     break;
   }
+  case 'revive': await post(`/api/agent/revive/${rest[0]}`, {}); break;
   case 'working': await post(`/api/agent/working/${rest[0]}`, { text: rest.slice(1).join(' ') }); break;
   case 'propose': {
     const b = {};

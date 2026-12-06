@@ -143,6 +143,8 @@ const agent = {
     c.working = working || null;
   },
   working(c, { text }) { c.working = text || null; },
+  // Bring a dismissed card back (the user asked for it later, e.g. "bring this back after X").
+  revive(c) { c.dismissed = false; c.dismissProposal = null; },
   // Snooze until a time (`until`, ISO). `relative`: the user said "for 15 minutes", so the badge counts
   // down; otherwise it names the time. No `until`: wake it now.
   snooze(c, { until, relative }) { c.snooze = until ? { until, relative: !!relative } : null; },

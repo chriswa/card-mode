@@ -38,6 +38,26 @@ function feedAsk(c: Card) {
 
 let board: TopicBoard | undefined;
 
+function reloadPage() {
+  const drafts: Record<string, string> = {};
+  board?.shadowRoot?.querySelectorAll('textarea').forEach((ta) => { if (ta.value) drafts[ta.dataset.key!] = ta.value; });
+  try { sessionStorage.setItem('reloaded', JSON.stringify({ drafts, y: scrollY })); } catch {}
+  location.reload();
+}
+// After a reload: put drafts and the scroll position back, and show a toast.
+function afterReload(root: ShadowRoot) {
+  let saved: { drafts: Record<string, string>; y: number } | undefined;
+  try { saved = JSON.parse(sessionStorage.getItem('reloaded') || 'null') ?? undefined; sessionStorage.removeItem('reloaded'); } catch {}
+  if (!saved) return;
+  root.querySelectorAll('textarea').forEach((ta) => { const v = saved!.drafts[ta.dataset.key!]; if (v) { ta.value = v; fit(ta); } });
+  scrollTo(0, saved.y);
+  const toast = document.createElement('div');
+  toast.className = 'toast';
+  toast.textContent = 'Page refreshed with the latest changes';
+  document.body.append(toast);
+  setTimeout(() => toast.remove(), 2000);
+}
+
 // The reply box grows with its text, up to eight lines, then scrolls; and shrinks back.
 function fit(ta: HTMLTextAreaElement) {
   ta.style.height = 'auto';
@@ -63,11 +83,24 @@ class TopicBoard extends LitElement {
     super.connectedCallback();
     board = this;
     const es = new EventSource('/api/events');
+    // Development: reload on a new build or a restarted server, keeping drafts, and say so.
+    let boot: string | undefined;
+    es.addEventListener('boot', (e) => {
+      const next = (e as MessageEvent).data;
+      if (boot && boot !== next) reloadPage();
+      boot = next;
+    });
+    es.addEventListener('reload', reloadPage);
     es.onmessage = (e) => {
       this.state = JSON.parse(e.data);
       // First load: everything there is what the user reads.
       if (!this.state.order.length && this.state.cards.length) void post('/api/user/take-new');
     };
+  }
+
+  private restored = false;
+  updated() {
+    if (!this.restored && this.state.order.length) { this.restored = true; afterReload(this.shadowRoot!); }
   }
 
   render() {
@@ -132,7 +165,7 @@ class TopicBoard extends LitElement {
     return html`
       <article class="card starter">
         <form class="reply" @submit=${(e: Event) => { e.preventDefault(); void send(e); }}>
-          <textarea rows="1" placeholder="Start a new topic…"
+          <textarea rows="1" data-key="new" placeholder="Start a new topic…"
             @input=${(e: Event) => fit(e.target as HTMLTextAreaElement)}
             @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(e); } }}></textarea>
           <button type="submit">Start</button>
@@ -155,7 +188,7 @@ class TopicBoard extends LitElement {
     };
     return html`
       <form class="reply" @submit=${(e: Event) => { e.preventDefault(); void send(false, e); }}>
-        <textarea rows="1" placeholder="Reply about this topic…"
+        <textarea rows="1" data-key=${c.id} placeholder="Reply about this topic…"
           @input=${(e: Event) => fit(e.target as HTMLTextAreaElement)}
           @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(false, e); } }}></textarea>
         <button type="submit">Send</button>

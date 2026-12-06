@@ -37,6 +37,15 @@ function publicState() {
 
 // ---------- live updates ----------
 const streams = new Set();
+// Development: the page reloads itself when its files change or this server restarts (BOOT changes).
+const BOOT = String(Date.now());
+let reloadTimer;
+for (const f of ['app.js', 'index.html']) {
+  fs.watchFile(path.join(ROOT, 'public', f), { interval: 300 }, () => {
+    clearTimeout(reloadTimer);
+    reloadTimer = setTimeout(() => { for (const res of streams) res.write('event: reload\ndata: {}\n\n'); }, 150);
+  });
+}
 function changed() {
   save();
   const data = `data: ${JSON.stringify(publicState())}\n\n`;
@@ -154,6 +163,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/state') return json(res, 200, publicState());
     if (url.pathname === '/api/events') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
+      res.write(`event: boot\ndata: ${BOOT}\n\n`);
       res.write(`data: ${JSON.stringify(publicState())}\n\n`);
       streams.add(res);
       req.on('close', () => streams.delete(res));

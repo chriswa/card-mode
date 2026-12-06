@@ -6,7 +6,8 @@
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
     "build": "esbuild src/client.ts --bundle --format=esm --sourcemap --outfile=public/app.js",
-    "start": "node server.mjs"
+    "start": "node server.mjs",
+    "dev": "esbuild src/client.ts --bundle --format=esm --sourcemap --outfile=public/app.js --watch=forever & node --watch server.mjs"
   },
   "keywords": [],
   "author": "",

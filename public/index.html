@@ -11,6 +11,9 @@
       :root { --bg: #161618; --card: #1f1f22; --fg: #ececee; --muted: #9a9aa0; --line: #34343a; --chip: #2a2a2f;
         --mine: #1e3556; --accent: #5b8ff0; --on-accent: #fff; --decision: #8f6ae0; --concern: #d06a40; }
     }
+    .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); padding: 8px 14px; border-radius: 8px;
+      background: var(--fg); color: var(--bg); font-size: 13px; animation: fade 2s forwards; }
+    @keyframes fade { 0%, 75% { opacity: 1; } 100% { opacity: 0; } }
     body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.4 -apple-system, system-ui, sans-serif; }
   </style>
   <script type="module" src="/app.js"></script>

@@ -98,6 +98,12 @@ class TopicBoard extends LitElement {
     this.collapsed = new Set(saved);
     this.selected = null;
     addEventListener('keydown', (e) => { if (e.key === 'Escape') this.selected = null; });
+    // A click outside every card drops the selection, and the focus with it.
+    addEventListener('pointerdown', (e) => {
+      if (e.composedPath().some((n) => n instanceof HTMLElement && n.tagName === 'ARTICLE')) return;
+      this.selected = null;
+      (this.shadowRoot?.activeElement as HTMLElement | null)?.blur();
+    });
   }
 
   connectedCallback() {
@@ -182,6 +188,7 @@ class TopicBoard extends LitElement {
     const surface = c.ask ? surfaces.get(c.ask.surfaceId) : undefined;
     return html`
       <article id="card-${c.id}" @pointerdown=${() => { this.selected = c.id; }} @focusin=${() => { this.selected = c.id; }}
+        @pointerenter=${() => { if (!this.typing()) this.selected = c.id; }}
         class="card ${this.selected === c.id ? 'selected' : ''} ${this.collapsed.has(c.id) ? 'collapsed' : ''} ${gone ? 'dismissed' : ''} ${proposing ? 'proposed' : ''} ${!gone && yourTurn(c) ? 'turn' : ''} ${c.working || c.waiting ? 'busy' : ''}" data-kind=${c.kind}>
         <div class="head" @click=${(e: Event) => { if (!(e.target as HTMLElement).closest('button')) this.toggle(c.id); }}>
           <h2><span class="kind">${c.kind}</span>${
@@ -216,6 +223,9 @@ class TopicBoard extends LitElement {
         ${this.showGone ? gone.map((c) => this.card(c, true)) : nothing}
       </section>`;
   }
+
+  // Typing somewhere: the selection is sticky, and the mouse passing over other cards doesn't move it.
+  typing() { return this.shadowRoot?.activeElement?.tagName === 'TEXTAREA'; }
 
   // Collapsed cards are just their title row; remembered in this browser.
   toggle(id: string) { this.setCollapsed([{ id } as Card], !this.collapsed.has(id)); }

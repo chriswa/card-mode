@@ -122,9 +122,9 @@ const user = {
 
 // ---------- agent actions ----------
 const agent = {
-  // Priorities are integers, lower first: P1 is the most urgent. Agents pick P4–P10 themselves
+  // Priorities are integers, lower first: P1 is the most urgent, P5 the default (not shown). Agents pick P4–P10 themselves
   // (tools/board.mjs enforces it); anything else is the user's call.
-  create({ kind = 'update', title, body = '', priority = 6 }) {
+  create({ kind = 'update', title, body = '', priority = 5 }) {
     const c = { id: id('c'), kind, title, body, priority, proposedPriority: null, thread: [], history: [],
       waiting: false, summarizing: false, dismissProposal: null, pendingEdit: null, ask: null,
       dismissed: false, created: now() };

@@ -45,6 +45,18 @@ function feed(c: Card) {
 
 let board: TopicBoard | undefined;
 
+// When the card last saw activity: its newest message, or when it was made.
+const lastActivity = (c: Card) => c.thread.at(-1)?.at ?? c.history.at(-1)?.at ?? c.created ?? '';
+// How long ago, in the single coarsest unit: <1m, 5m, 3h, 2d, 1y.
+function age(iso: string) {
+  const s = (Date.now() - Date.parse(iso)) / 1000;
+  if (!(s >= 60)) return '<1m';
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  if (s < 365 * 86400) return `${Math.floor(s / 86400)}d`;
+  return `${Math.floor(s / (365 * 86400))}y`;
+}
+
 // Whether the card is blocked on the user: the agent isn't busy with it, and it has asked or answered
 // something (its last word, an open structured ask, or a decision/question nobody has touched yet).
 function yourTurn(c: Card) {
@@ -109,6 +121,7 @@ class TopicBoard extends LitElement {
     try { saved = JSON.parse(localStorage.getItem('collapsed') || '[]'); } catch {}
     this.collapsed = new Set(saved);
     this.selected = null;
+    setInterval(() => this.requestUpdate(), 30_000); // ages tick over
     try { this.hideWorking = !!localStorage.getItem('hideWorking'); } catch { this.hideWorking = false; }
     addEventListener('keydown', (e) => { if (e.key === 'Escape') this.selected = null; });
     // A click outside every card drops the selection, and the focus with it.
@@ -232,9 +245,9 @@ class TopicBoard extends LitElement {
         @pointerleave=${() => { this.hovered = null; if (!this.typing() && this.selected === c.id) this.selected = null; }}
         class="card ${this.selected === c.id ? 'selected' : ''} ${this.collapsed.has(c.id) ? 'collapsed' : ''} ${gone ? 'dismissed' : ''} ${proposing ? 'proposed' : ''} ${!gone && yourTurn(c) ? 'turn' : ''} ${c.working || c.waiting ? 'busy' : ''}" data-kind=${c.kind}>
         <div class="head" @click=${(e: Event) => { if (!(e.target as HTMLElement).closest('button')) this.toggle(c.id); }}>
-          <h2><span class="prio" title="Priority: lower comes first">P${c.priority}${
-            c.proposedPriority !== null && c.proposedPriority !== c.priority ? html` → P${c.proposedPriority}` : nothing}</span><span class="kind">${c.kind}</span>${
-            c.title || html`<span class="untitled">Untitled</span>`}</h2>
+          <h2><span class="kind">${c.kind}</span>${c.title || html`<span class="untitled">Untitled</span>`}<span class="age"
+            title=${new Date(lastActivity(c)).toLocaleString()}>(${age(lastActivity(c))})</span>${
+            c.priority !== 5 ? html`<span class="prio" title="Priority: lower comes first">P${c.priority}</span>` : nothing}</h2>
           <span class="slot">${corner}</span>
         </div>
         ${this.collapsed.has(c.id) ? nothing : this.cardBody(c, gone, proposing, surface)}
@@ -386,7 +399,8 @@ class TopicBoard extends LitElement {
     .head h2 { font-size: 15px; margin: 0; flex: 1; line-height: 22px; padding-top: 5px; }
     .head h2 .kind, .head h2 .turn-chip { margin-right: 6px; vertical-align: 1px; }
     .untitled { color: var(--muted); font-style: italic; font-weight: normal; }
-    .head h2 .prio { margin-right: 6px; vertical-align: 1px; }
+    .head h2 .prio { margin-left: 6px; vertical-align: 1px; }
+    .age { margin-left: 6px; font-weight: normal; font-size: 12px; color: var(--muted); }
     .prio { font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
     .kind { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; padding: 2px 6px; border-radius: 4px;
       background: var(--chip); color: var(--muted); }

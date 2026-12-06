@@ -2,7 +2,7 @@
 // The agent's side of the topic board.
 //
 //   board create --kind decision|question|update|concern --title T [--body B] [--priority N]   → prints the card id
-//        Priority: an integer, lower first (P1 most urgent). Pick P4–P10 yourself (default P6); anything
+//        Priority: an integer, lower first (P1 most urgent). Pick P4–P10 yourself (default P5, which isn't shown); anything
 //        else only when the user asks for it, with --user-asked.
 //   board reply <card> <text> (--done [R] | --needs-you | --working W)
 //        Every reply says where the card stands, and you must pick one:
@@ -65,7 +65,7 @@ const readStdin = async () => { let s = ''; for await (const c of process.stdin)
 const [o, rest] = opts(args);
 switch (cmd) {
   case 'create': {
-    const r = await post('/api/agent/create', { kind: o.kind, title: o.title, body: o.body ?? '', priority: priority(o) ?? 6 });
+    const r = await post('/api/agent/create', { kind: o.kind, title: o.title, body: o.body ?? '', priority: priority(o) ?? 5 });
     console.log(r.id);
     break;
   }

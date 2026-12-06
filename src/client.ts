@@ -53,7 +53,7 @@ function afterReload(root: ShadowRoot) {
   scrollTo(0, saved.y);
   const toast = document.createElement('div');
   toast.className = 'toast';
-  toast.textContent = 'Page refreshed with the latest changes';
+  toast.textContent = 'Reloaded with the latest changes';
   document.body.append(toast);
   setTimeout(() => toast.remove(), 2000);
 }
@@ -69,28 +69,31 @@ function fit(ta: HTMLTextAreaElement) {
 }
 
 class TopicBoard extends LitElement {
-  static properties = { state: { state: true }, open: { state: true } };
+  static properties = { state: { state: true }, open: { state: true }, stale: { state: true } };
   // `declare`, not initialized fields: a class field would shadow Lit's reactive accessor.
   declare state: State;
   declare open: Set<string>; // cards with their folded history open
+  declare stale: boolean; // a newer version of the page is available
   constructor() {
     super();
     this.state = { cards: [], order: [] };
     this.open = new Set();
+    this.stale = false;
   }
 
   connectedCallback() {
     super.connectedCallback();
     board = this;
     const es = new EventSource('/api/events');
-    // Development: reload on a new build or a restarted server, keeping drafts, and say so.
+    // Development: a new build or a restarted server lights a Reload button; the user reloads when
+    // they're ready (drafts and scroll are kept).
     let boot: string | undefined;
     es.addEventListener('boot', (e) => {
       const next = (e as MessageEvent).data;
-      if (boot && boot !== next) reloadPage();
+      if (boot && boot !== next) this.stale = true;
       boot = next;
     });
-    es.addEventListener('reload', reloadPage);
+    es.addEventListener('reload', () => { this.stale = true; });
     es.onmessage = (e) => {
       this.state = JSON.parse(e.data);
       // First load: everything there is what the user reads.
@@ -115,6 +118,7 @@ class TopicBoard extends LitElement {
         <span class="spacer"></span>
         ${fresh.length ? html`<button class="pill" @click=${() => post('/api/user/take-new')}>${fresh.length} new</button>` : nothing}
         ${reorder ? html`<button class="pill" @click=${() => post('/api/user/reorder')}>Reorder</button>` : nothing}
+        ${this.stale ? html`<button class="pill stale" title="This page has changed: reload when ready (drafts are kept)" @click=${reloadPage}>Reload</button>` : nothing}
       </header>
       <main>
         ${this.starter()}
@@ -202,6 +206,7 @@ class TopicBoard extends LitElement {
       padding: 12px 0; background: var(--bg); border-bottom: 1px solid var(--line); }
     h1 { font-size: 18px; margin: 0; }
     .spacer { flex: 1; }
+    .pill.stale { background: #d1209a; }
     .pill { border-radius: 999px; padding: 4px 12px; background: var(--accent); color: var(--on-accent); border: 0; cursor: pointer; }
     main { display: flex; flex-direction: column; gap: 14px; margin-top: 14px; }
     .empty { color: var(--muted); }

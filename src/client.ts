@@ -84,12 +84,16 @@ class TopicBoard extends LitElement {
   declare shown: Map<string, number>; // how many folded messages each card is showing
   declare stale: boolean; // a newer version of the page is available
   declare showGone: boolean; // the recently dismissed section is open
+  declare collapsed: Set<string>; // cards shown as just their title row
   constructor() {
     super();
     this.state = { cards: [], order: [] };
     this.shown = new Map();
     this.stale = false;
     this.showGone = false;
+    let saved: string[] = [];
+    try { saved = JSON.parse(localStorage.getItem('collapsed') || '[]'); } catch {}
+    this.collapsed = new Set(saved);
   }
 
   connectedCallback() {
@@ -121,14 +125,14 @@ class TopicBoard extends LitElement {
     const byId = new Map(this.state.cards.map((c) => [c.id, c]));
     const shown = this.state.order.map((x) => byId.get(x)).filter(Boolean) as Card[];
     const fresh = this.state.cards.filter((c) => !this.state.order.includes(c.id));
-    const turns = shown.filter(yourTurn);
     const reorder = this.state.cards.some((c) => c.proposedPriority !== null && c.proposedPriority !== c.priority);
     shown.forEach(feedAsk);
     return html`
       <header class="bar">
         <h1>Topics</h1>
-        ${turns.length ? html`<button class="turns" title="Jump to the next card waiting on you" @click=${() => this.jump(turns)}>${turns.length} waiting on you</button>` : nothing}
         <span class="spacer"></span>
+        <button class="quiet-pill" @click=${() => this.setCollapsed(shown, true)}>Collapse all</button>
+        <button class="quiet-pill" @click=${() => this.setCollapsed(shown, false)}>Expand all</button>
         ${fresh.length ? html`<button class="pill" @click=${() => post('/api/user/take-new')}>${fresh.length} new</button>` : nothing}
         ${shown.filter((c) => c.pendingEdit).length > 1
           ? html`<button class="pill" title="Take every card's proposed update" @click=${() => post('/api/user/update-all')}>Update all (${shown.filter((c) => c.pendingEdit).length})</button>` : nothing}
@@ -155,14 +159,20 @@ class TopicBoard extends LitElement {
           : nothing;
     const surface = c.ask ? surfaces.get(c.ask.surfaceId) : undefined;
     return html`
-      <article id="card-${c.id}" class="card ${gone ? 'dismissed' : ''} ${proposing ? 'proposed' : ''} ${!gone && yourTurn(c) ? 'turn' : ''} ${c.working || c.waiting ? 'busy' : ''}" data-kind=${c.kind}>
-        <div class="head">
+      <article id="card-${c.id}" class="card ${this.collapsed.has(c.id) ? 'collapsed' : ''} ${gone ? 'dismissed' : ''} ${proposing ? 'proposed' : ''} ${!gone && yourTurn(c) ? 'turn' : ''} ${c.working || c.waiting ? 'busy' : ''}" data-kind=${c.kind}>
+        <div class="head" @click=${(e: Event) => { if (!(e.target as HTMLElement).closest('button')) this.toggle(c.id); }}>
           <h2><span class="kind">${c.kind}</span>${
             c.title || html`<span class="untitled">Untitled</span>`}</h2>
           ${c.proposedPriority !== null && c.proposedPriority !== c.priority
             ? html`<span class="prio" title="The agent proposes a new priority">${c.priority} → ${c.proposedPriority}</span>` : nothing}
           <span class="slot">${corner}</span>
         </div>
+        ${this.collapsed.has(c.id) ? nothing : this.cardBody(c, gone, proposing, surface)}
+      </article>`;
+  }
+
+  cardBody(c: Card, gone: boolean, proposing: boolean, surface: unknown) {
+    return html`
         ${proposing ? html`<p class="reason">Ready to dismiss${c.dismissProposal!.reason ? `: ${c.dismissProposal!.reason}` : '.'}</p>` : nothing}
         <p class="body">${c.body}</p>
         ${this.history(c)}
@@ -170,8 +180,7 @@ class TopicBoard extends LitElement {
         ${c.ask && !c.ask.answered && surface ? html`<div class="ask"><a2ui-surface .surface=${surface}></a2ui-surface></div>` : nothing}
         ${c.waiting || c.working ? html`<p class="waiting"><span class="dots"></span> ${
           c.summarizing ? 'Summarizing…' : c.waiting ? 'Waiting for the agent…' : `Working: ${c.working}`}</p>` : nothing}
-        ${this.composer(c, gone)}
-      </article>`;
+        ${this.composer(c, gone)}`;
   }
 
   // The last few dismissed cards, collapsed at the bottom; replying to one revives it.
@@ -185,11 +194,12 @@ class TopicBoard extends LitElement {
       </section>`;
   }
 
-  // Scroll to the next card waiting on the user, after the one nearest the top of the screen.
-  jump(turns: Card[]) {
-    const els = turns.map((c) => this.shadowRoot!.getElementById(`card-${c.id}`)!).filter(Boolean);
-    const next = els.find((el) => el.getBoundingClientRect().top > 80) ?? els[0];
-    next?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  // Collapsed cards are just their title row; remembered in this browser.
+  toggle(id: string) { this.setCollapsed([{ id } as Card], !this.collapsed.has(id)); }
+  setCollapsed(cards: Card[], on: boolean) {
+    for (const c of cards) on ? this.collapsed.add(c.id) : this.collapsed.delete(c.id);
+    try { localStorage.setItem('collapsed', JSON.stringify([...this.collapsed])); } catch {}
+    this.requestUpdate();
   }
 
   // The blank card at the top: what's typed here starts a new topic, and it is blank again.
@@ -273,7 +283,9 @@ class TopicBoard extends LitElement {
     .gone { margin-top: 18px; display: flex; flex-direction: column; gap: 10px; }
     .gone .fold { align-self: flex-start; font-size: 13px; color: var(--muted); }
     .card.dismissed { opacity: .6; }
-    .turns { border: 0; background: none; color: var(--accent); font: inherit; font-size: 13px; cursor: pointer; padding: 0 0 0 12px; }
+    .quiet-pill { border-radius: 999px; padding: 4px 10px; background: none; color: var(--muted); border: 1px solid var(--line); cursor: pointer; font: inherit; font-size: 12px; }
+    .head { cursor: pointer; }
+    .card.collapsed { padding-top: 4px; padding-bottom: 4px; }
     article { scroll-margin-top: 64px; }
     .card.starter { background: none; border-style: dotted; padding: 8px 10px; }
     .card.starter .reply { margin-top: 0; }

@@ -22,6 +22,13 @@ let state = load();
 // Agents: name, colour theme and icon. Cards belong to one; older cards were Juniper's.
 state.agents ??= {};
 for (const c of state.cards) c.agent ??= 'juniper';
+// Cards from before `seenThrough`: take everything already said as read, unless it's still queued.
+for (const c of state.cards) {
+  if ('seenThrough' in c) continue;
+  const queued = new Set(state.inbox.filter((e) => e.card === c.id && e.msg).map((e) => e.msg));
+  const all = [...(c.history ?? []), ...(c.thread ?? [])].filter((m) => !queued.has(m.id));
+  c.seenThrough = all.at(-1)?.id ?? null;
+}
 const ICONS = path.join(DATA_DIR, 'icons');
 // The old scale (0–100, higher first) becomes P-numbers (lower first).
 if (!state.pScale) {
@@ -139,9 +146,11 @@ const agent = {
     return c;
   },
   // `working`: the agent is still on it (a check-in, not an answer) — what it's doing, shown on the card.
+  // A reply answers what the agent has read. If the user wrote again after that (while the agent
+  // was busy), the card is still waiting on the agent.
   reply(c, { text, working }) {
     c.thread.push({ id: id('m'), role: 'agent', text, at: now() });
-    c.waiting = false;
+    c.waiting = unread(c);
     c.working = working || null;
   },
   working(c, { text }) { c.working = text || null; },
@@ -181,6 +190,18 @@ const agent = {
     c.waiting = false;
   },
 };
+// Where a message sits in the card's whole conversation (history, then thread); -1 if absent.
+function position(c, msgId) {
+  if (!msgId) return -1;
+  return [...c.history, ...c.thread].findIndex((m) => m.id === msgId);
+}
+// Whether the user said something the agent hasn't read yet (written after the last event it took).
+function unread(c) {
+  const all = [...c.history, ...c.thread];
+  const seen = position(c, c.seenThrough);
+  return all.some((m, i) => i > seen && m.role === 'user');
+}
+
 // Move the thread up to and including message `through` into the card's history.
 function fold(c, through) {
   const i = through ? c.thread.findIndex((m) => m.id === through) : -1;
@@ -241,7 +262,7 @@ const server = http.createServer(async (req, res) => {
         c.waiting = true;
         c.byUser = true;
         state.order.unshift(c.id);
-        toAgent({ type: 'new-topic', card: c.id, title: c.title, text });
+        toAgent({ type: 'new-topic', card: c.id, title: c.title, text, msg: c.thread.at(-1).id });
         changed();
         return json(res, 200, { id: c.id });
       }
@@ -268,6 +289,11 @@ const server = http.createServer(async (req, res) => {
       }
       const events = state.inbox.filter(mine);
       state.inbox = state.inbox.filter((e) => !mine(e));
+      // What the agent has now read, per card: its replies answer up to here (`unread`).
+      for (const e of events) {
+        const c = card(e.card);
+        if (c && e.msg && position(c, e.msg) > position(c, c.seenThrough)) c.seenThrough = e.msg;
+      }
       save();
       return json(res, 200, { events });
     }

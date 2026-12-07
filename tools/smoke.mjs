@@ -57,6 +57,16 @@ try {
   ok((await card(n.id)).title === 'Named', "an untitled card's first title lands at once");
   ok((await card(n.id)).waiting, 'naming a card does not clear waiting');
 
+  // A reply answers what the agent has read: a message written meanwhile keeps the card waiting
+  await post(`/api/user/reply/${a1}`, { text: 'first' });
+  board('alice', 'inbox');                                  // Alice reads "first"…
+  await post(`/api/user/reply/${a1}`, { text: 'second, while Alice was busy' });
+  board('alice', 'reply', a1, 'answering first', '--needs-you');
+  ok((await card(a1)).waiting, 'a message the agent has not read keeps the card waiting');
+  board('alice', 'inbox');                                  // …then reads "second"
+  board('alice', 'reply', a1, 'answering second', '--needs-you');
+  ok(!(await card(a1)).waiting, 'once the agent has read it and replied, the card is no longer waiting');
+
   // Updates fold the thread only up to the message they name
   board('bob', 'reply', b1, 'answer', '--needs-you');
   const through = (await card(b1)).thread.at(-1).id;

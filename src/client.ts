@@ -141,11 +141,10 @@ class TopicBoard extends LitElement {
   declare stale: boolean; // a newer version of the page is available
   declare showGone: boolean; // the recently dismissed section is open
   declare collapsed: Set<string>; // cards shown as just their title row
-  declare selected: string | null; // the card the user clicked or is typing in: it doesn't move
+  declare selected: string | null; // the card under the mouse, or being typed in: it doesn't move
   declare hideWorking: boolean;
   private frozenPriority?: number;
   private hovered: string | null = null; // the card under the mouse
-  private clicked: string | null = null; // the card the user clicked: focused until they click outside the cards
   declare sticky: boolean;
   declare starterAgent: string | null; // who the next new topic goes to
   declare pickerOpen: boolean; // the focus came from a click or a form control, not just the mouse passing
@@ -167,11 +166,9 @@ class TopicBoard extends LitElement {
     this.pickerOpen = false;
     setInterval(() => this.requestUpdate(), 30_000); // ages tick over
     try { this.hideWorking = !!localStorage.getItem('hideWorking'); } catch { this.hideWorking = false; }
-    addEventListener('keydown', (e) => { if (e.key === 'Escape') { this.clicked = null; this.refocus(); } });
-    // A click outside every card drops the sticky selection, and the focus with it.
+    // A click outside every card takes the cursor out of any reply box (which held its card).
     addEventListener('pointerdown', (e) => {
       if (e.composedPath().some((n) => n instanceof HTMLElement && n.tagName === 'ARTICLE' && n.id)) return;
-      this.clicked = null;
       (this.shadowRoot?.activeElement as HTMLElement | null)?.blur();
       this.refocus();
     });
@@ -299,7 +296,6 @@ class TopicBoard extends LitElement {
     const surface = c.ask ? surfaces.get(c.ask.surfaceId) : undefined;
     return html`
       <article id="card-${c.id}" @focusin=${() => this.refocus()} @focusout=${() => setTimeout(() => this.refocus())}
-        @pointerdown=${() => { this.clicked = c.id; this.refocus(); }}
         @pointerenter=${() => { this.hovered = c.id; this.refocus(); }}
         @pointerleave=${() => { this.hovered = null; this.refocus(); }}
         class="card ${this.selected === c.id ? 'selected' : ''} ${this.selected === c.id && this.sticky ? 'sticky' : ''} ${this.collapsed.has(c.id) ? 'collapsed' : ''} ${gone ? 'dismissed' : ''} ${proposing ? 'proposed' : ''} ${!gone && yourTurn(c) ? 'turn' : ''} ${c.working || c.waiting ? 'busy' : ''}" data-kind=${c.kind} style=${themeStyle(this.state.agents?.[c.agent ?? ''])}>
@@ -341,15 +337,14 @@ class TopicBoard extends LitElement {
   // Typing somewhere: the selection is sticky, and the mouse passing over other cards doesn't move it.
   typing() { return this.shadowRoot?.activeElement?.tagName === 'TEXTAREA'; }
 
-  // Which card is focused: one with a form control focused (reply box, a button reached with Tab),
-  // else one the user clicked (sticky until they click outside the cards), else the one under the
-  // mouse. The first two are "sticky", drawn with a heavier outline.
+  // Which card is focused: one with a form control focused (reply box, a button reached with Tab) —
+  // it holds until the control loses focus — else the one under the mouse. Clicking does nothing.
   refocus() {
     const active = this.shadowRoot?.activeElement;
     const formCard = active?.closest('article')?.id.replace(/^card-/, '') || null;
     const realFormCard = formCard && formCard !== '' && this.state.cards.some((c) => c.id === formCard) ? formCard : null;
-    this.selected = realFormCard ?? this.clicked ?? this.hovered;
-    this.sticky = !!(realFormCard || this.clicked);
+    this.selected = realFormCard ?? this.hovered;
+    this.sticky = !!realFormCard;
   }
 
   // Collapsed cards are just their title row; remembered in this browser.
@@ -394,8 +389,6 @@ class TopicBoard extends LitElement {
       // Select the new card, bring it into view, and put the cursor in its reply box.
       for (let i = 0; i < 20 && !this.shadowRoot!.getElementById(`card-${id}`); i++) await new Promise((r) => setTimeout(r, 50));
       this.pinned = id;
-      this.clicked = id;
-      this.refocus();
       await this.updateComplete;
       const el = this.shadowRoot!.getElementById(`card-${id}`);
       el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -481,7 +474,7 @@ class TopicBoard extends LitElement {
     .card.turn .reply textarea { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
     /* Only cards waiting on the user are at full strength (and whichever one is focused). */
     main > .card:not(.starter):not(.turn):not(.selected):not(.proposed) { opacity: .45; }
-    /* Focused (hovered, clicked or typed in): a column of triangles down each side, pointing in. */
+    /* Focused (hovered or typed in): a column of triangles down each side, pointing in. */
     .card { position: relative; }
     .card.selected::before, .card.selected::after {
       content: ''; position: absolute; top: 50%; height: var(--teeth-h, 0px); transform: translateY(-50%); width: 16px;

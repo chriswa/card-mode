@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- A small stack of index cards: two behind, one in front with a red header rule and blue lines. -->
+  <rect x="14" y="6" width="44" height="30" rx="3" fill="#c9cfd8" transform="rotate(8 36 21)"/>
+  <rect x="10" y="12" width="44" height="30" rx="3" fill="#dfe3e9" transform="rotate(-6 32 27)"/>
+  <rect x="6" y="22" width="50" height="34" rx="3" fill="#fbfaf5" stroke="#8a8f98" stroke-width="1.5"/>
+  <line x1="10" y1="31" x2="52" y2="31" stroke="#e0565b" stroke-width="2"/>
+  <line x1="10" y1="38" x2="52" y2="38" stroke="#7aa6e0" stroke-width="1.5"/>
+  <line x1="10" y1="44" x2="52" y2="44" stroke="#7aa6e0" stroke-width="1.5"/>
+  <line x1="10" y1="50" x2="40" y2="50" stroke="#7aa6e0" stroke-width="1.5"/>
+</svg>

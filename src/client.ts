@@ -481,20 +481,18 @@ class TopicBoard extends LitElement {
     .card.turn .reply textarea { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
     /* Only cards waiting on the user are at full strength (and whichever one is focused). */
     main > .card:not(.starter):not(.turn):not(.selected):not(.proposed) { opacity: .45; }
-    /* Focused: a column of small triangles down each side, pointing in at the card, in the agent's
-       colour — faint under the mouse, solid when clicked or typed in. */
+    /* Focused (hovered, clicked or typed in): a column of triangles down each side, pointing in. */
     .card { position: relative; }
     .card.selected::before, .card.selected::after {
       content: ''; position: absolute; top: 50%; height: var(--teeth-h, 0px); transform: translateY(-50%); width: 16px;
       background: light-dark(#8a8a90, #dcdce0);
-      -webkit-mask-size: 16px 24px; mask-size: 16px 24px; -webkit-mask-repeat: repeat-y; mask-repeat: repeat-y; opacity: .45; }
+      -webkit-mask-size: 16px 24px; mask-size: 16px 24px; -webkit-mask-repeat: repeat-y; mask-repeat: repeat-y; }
     .card.selected::before { left: -26px;
       -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='24'%3E%3Cpolygon points='0,2 16,12 0,22'/%3E%3C/svg%3E");
       mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='24'%3E%3Cpolygon points='0,2 16,12 0,22'/%3E%3C/svg%3E"); }
     .card.selected::after { right: -26px;
       -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='24'%3E%3Cpolygon points='16,2 0,12 16,22'/%3E%3C/svg%3E");
       mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='24'%3E%3Cpolygon points='16,2 0,12 16,22'/%3E%3C/svg%3E"); }
-    .card.selected.sticky::before, .card.selected.sticky::after { opacity: 1; }
     .gone { margin-top: 18px; display: flex; flex-direction: column; gap: 10px; }
     .gone .fold { align-self: flex-start; font-size: 13px; color: var(--muted); }
     .card.dismissed { opacity: .6; }

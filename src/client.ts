@@ -445,10 +445,10 @@ class TopicBoard extends LitElement {
 
   static styles = css`
     :host { display: block; max-width: 760px; margin: 0 auto; padding: 0 16px 70vh; }
-    /* A few px wider than the cards, so a focused card's outline (which spills 2px past its edge)
-       scrolls under the bar instead of showing beside it. */
+    /* Wider than the cards, so a focused card's side marks (just outside its edges) scroll under
+       the bar instead of showing beside it. */
     .bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 8px;
-      margin: 0 -6px; padding: 12px 6px; background: var(--bg); border-bottom: 1px solid var(--line); }
+      margin: 0 -16px; padding: 12px 16px; background: var(--bg); border-bottom: 1px solid var(--line); }
     h1 { font-size: 18px; margin: 0; }
     .spacer { flex: 1; }
     .pill.stale { background: #d1209a; }
@@ -465,12 +465,19 @@ class TopicBoard extends LitElement {
     .card.turn .reply textarea { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
     /* Only cards waiting on the user are at full strength (and whichever one is focused). */
     main > .card:not(.starter):not(.turn):not(.selected):not(.proposed) { opacity: .45; }
-    /* Focused: a thin outline under the mouse, a heavier one when clicked or typed in. */
-    .card.selected { box-shadow: 0 0 0 1px var(--agent-line, var(--muted)); }
-    .card.selected.sticky { box-shadow: 0 0 0 2px var(--agent-line, var(--muted)); }
-    /* Ready-to-dismiss cards show focus by thickening their own dashes instead. */
-    .card.proposed.selected { box-shadow: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Crect width='100%25' height='100%25' rx='10' ry='10' fill='none' stroke='%238a8a90' stroke-width='5' stroke-dasharray='12 9'/%3E%3C/svg%3E"); }
-    .card.proposed.selected.sticky { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Crect width='100%25' height='100%25' rx='10' ry='10' fill='none' stroke='%238a8a90' stroke-width='7' stroke-dasharray='12 9'/%3E%3C/svg%3E"); }
+    /* Focused: a column of small triangles down each side, pointing in at the card, in the agent's
+       colour — faint under the mouse, solid when clicked or typed in. */
+    .card { position: relative; }
+    .card.selected::before, .card.selected::after {
+      content: ''; position: absolute; top: 4px; bottom: 4px; width: 8px; background: var(--agent-line, var(--muted));
+      -webkit-mask-size: 8px 12px; mask-size: 8px 12px; -webkit-mask-repeat: repeat-y; mask-repeat: repeat-y; opacity: .45; }
+    .card.selected::before { left: -13px;
+      -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='12'%3E%3Cpolygon points='0,1 8,6 0,11'/%3E%3C/svg%3E");
+      mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='12'%3E%3Cpolygon points='0,1 8,6 0,11'/%3E%3C/svg%3E"); }
+    .card.selected::after { right: -13px;
+      -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='12'%3E%3Cpolygon points='8,1 0,6 8,11'/%3E%3C/svg%3E");
+      mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='12'%3E%3Cpolygon points='8,1 0,6 8,11'/%3E%3C/svg%3E"); }
+    .card.selected.sticky::before, .card.selected.sticky::after { opacity: 1; }
     .gone { margin-top: 18px; display: flex; flex-direction: column; gap: 10px; }
     .gone .fold { align-self: flex-start; font-size: 13px; color: var(--muted); }
     .card.dismissed { opacity: .6; }

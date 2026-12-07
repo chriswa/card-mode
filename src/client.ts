@@ -555,6 +555,11 @@ class TopicBoard extends LitElement {
     .thread li.agent { background: var(--agent-bg); align-self: flex-start; }
     .thread li.user { background: var(--chip); align-self: flex-end; }
     .body-ui { margin: 8px 0; }
+    /* A2UI theming. Its borderless (link-style) Button colours itself but not the Text inside it, so
+       its label came out in body colour; give it the link colour, as a link. */
+    .body-ui, .ask { --a2ui-color-primary: var(--accent); }
+    .a2ui-button.a2ui-button-borderless { --_a2ui-text-color: var(--accent); }
+    .a2ui-button.a2ui-button-borderless:hover { text-decoration: underline; }
     .ask { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }
     .waiting { font-size: 13px; color: var(--muted); margin: 6px 0; }
     .dots::before { content: '●'; animation: pulse 1.2s infinite; }

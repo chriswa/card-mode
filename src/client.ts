@@ -28,6 +28,10 @@ const THEMES: Record<string, { bg: string; line: string }> = {
 };
 const theme = (a?: Agent) => THEMES[a?.color ?? 'blue'] ?? THEMES.blue;
 const themeStyle = (a?: Agent) => (a ? `--agent-bg: ${theme(a).bg}; --agent-line: ${theme(a).line};` : '');
+function setTeeth(el: HTMLElement) {
+  el.style.setProperty('--teeth-h', `${Math.max(0, Math.floor((el.offsetHeight - 8) / 24)) * 24}px`);
+}
+
 // An agent's icon, or its initial on a dot of its colour when it registered none.
 const agentIcon = (a?: Agent) => (a?.icon
   ? html`<img src="/icons/${a.key}.png" alt="">`
@@ -203,7 +207,19 @@ class TopicBoard extends LitElement {
 
   private restored = false;
   private taking = new Set<string>();
+  // The focus teeth (24px each) fill the largest whole number of teeth the card's height allows,
+  // centred, so none is cut off; kept up to date as the card grows or shrinks.
+  private teethFor?: Element;
+  private teethWatch = new ResizeObserver((entries) => { for (const e of entries) setTeeth(e.target as HTMLElement); });
+  private watchTeeth() {
+    const el = this.selected ? this.shadowRoot!.getElementById(`card-${this.selected}`) : null;
+    if (el === this.teethFor) return;
+    if (this.teethFor) this.teethWatch.unobserve(this.teethFor);
+    this.teethFor = el ?? undefined;
+    if (el) { this.teethWatch.observe(el); setTeeth(el); }
+  }
   updated() {
+    this.watchTeeth();
     const spacer = this.shadowRoot!.getElementById('top-space');
     if (this.anchor && spacer) {
       const el = this.shadowRoot!.getElementById(`card-${this.anchor.id}`);
@@ -444,11 +460,11 @@ class TopicBoard extends LitElement {
   }
 
   static styles = css`
-    :host { display: block; max-width: 760px; margin: 0 auto; padding: 0 16px 70vh; }
+    :host { display: block; max-width: 760px; margin: 0 auto; padding: 0 30px 70vh; } /* room for the focus teeth */
     /* Wider than the cards, so a focused card's side marks (just outside its edges) scroll under
        the bar instead of showing beside it. */
     .bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 8px;
-      margin: 0 -16px; padding: 12px 16px; background: var(--bg); border-bottom: 1px solid var(--line); }
+      margin: 0 -30px; padding: 12px 30px; background: var(--bg); border-bottom: 1px solid var(--line); }
     h1 { font-size: 18px; margin: 0; }
     .spacer { flex: 1; }
     .pill.stale { background: #d1209a; }
@@ -469,14 +485,15 @@ class TopicBoard extends LitElement {
        colour — faint under the mouse, solid when clicked or typed in. */
     .card { position: relative; }
     .card.selected::before, .card.selected::after {
-      content: ''; position: absolute; top: 4px; bottom: 4px; width: 8px; background: var(--agent-line, var(--muted));
-      -webkit-mask-size: 8px 12px; mask-size: 8px 12px; -webkit-mask-repeat: repeat-y; mask-repeat: repeat-y; opacity: .45; }
-    .card.selected::before { left: -13px;
-      -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='12'%3E%3Cpolygon points='0,1 8,6 0,11'/%3E%3C/svg%3E");
-      mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='12'%3E%3Cpolygon points='0,1 8,6 0,11'/%3E%3C/svg%3E"); }
-    .card.selected::after { right: -13px;
-      -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='12'%3E%3Cpolygon points='8,1 0,6 8,11'/%3E%3C/svg%3E");
-      mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='12'%3E%3Cpolygon points='8,1 0,6 8,11'/%3E%3C/svg%3E"); }
+      content: ''; position: absolute; top: 50%; height: var(--teeth-h, 0px); transform: translateY(-50%); width: 16px;
+      background: light-dark(#8a8a90, #dcdce0);
+      -webkit-mask-size: 16px 24px; mask-size: 16px 24px; -webkit-mask-repeat: repeat-y; mask-repeat: repeat-y; opacity: .45; }
+    .card.selected::before { left: -26px;
+      -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='24'%3E%3Cpolygon points='0,2 16,12 0,22'/%3E%3C/svg%3E");
+      mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='24'%3E%3Cpolygon points='0,2 16,12 0,22'/%3E%3C/svg%3E"); }
+    .card.selected::after { right: -26px;
+      -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='24'%3E%3Cpolygon points='16,2 0,12 16,22'/%3E%3C/svg%3E");
+      mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='24'%3E%3Cpolygon points='16,2 0,12 16,22'/%3E%3C/svg%3E"); }
     .card.selected.sticky::before, .card.selected.sticky::after { opacity: 1; }
     .gone { margin-top: 18px; display: flex; flex-direction: column; gap: 10px; }
     .gone .fold { align-self: flex-start; font-size: 13px; color: var(--muted); }

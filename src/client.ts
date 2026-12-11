@@ -125,10 +125,36 @@ function snoozeLabel(s: { until: string; relative: boolean }) {
   return days >= 7 ? `snoozed until ${t.toLocaleDateString([], { month: 'short', day: 'numeric' })}` : `snoozed until ${day}${time}`;
 }
 
-// When the card last saw activity: its newest message, or when it was made.
+// How long ago something was said, as a quiet suffix on it: " (5m)", the full time on hover. Each one
+// keeps itself current: it wakes exactly when its label would change, and redraws only itself.
+const when = (iso?: string) => (iso ? html`<rel-time class="when" at=${iso} data-tip=${new Date(iso).toLocaleString()}></rel-time>` : nothing);
+
+// Seconds until a duration of `s` seconds next changes its label (<1m, 5m, 3h, 2d).
+function untilNextLabel(s: number) {
+  if (s < 60) return 60 - s;
+  if (s < 3600) return 60 - (s % 60);
+  if (s < 86400) return 3600 - (s % 3600);
+  return 86400 - (s % 86400);
+}
+
+class RelTime extends HTMLElement {
+  static observedAttributes = ['at'];
+  private timer?: number;
+  connectedCallback() { this.tick(); }
+  disconnectedCallback() { clearTimeout(this.timer); }
+  attributeChangedCallback() { if (this.isConnected) this.tick(); }
+  private tick() {
+    clearTimeout(this.timer);
+    const at = this.getAttribute('at');
+    if (!at) return;
+    this.textContent = ` (${age(at)})`;
+    const s = Math.max(0, (Date.now() - Date.parse(at)) / 1000);
+    this.timer = window.setTimeout(() => this.tick(), untilNextLabel(s) * 1000 + 50);
+  }
+}
+customElements.define('rel-time', RelTime);
+
 // How long ago, in the single coarsest unit: <1m, 5m, 3h, 2d, 1y.
-// How long ago something was said, as a quiet suffix on it: " (5m)", the full time on hover.
-const when = (iso?: string) => (iso ? html`<span class="when" data-tip=${new Date(iso).toLocaleString()}> (${age(iso)})</span>` : nothing);
 
 function age(iso: string) {
   const s = (Date.now() - Date.parse(iso)) / 1000;
@@ -216,7 +242,6 @@ class TopicBoard extends LitElement {
     this.settingsOpen = null;
     this.starterAgent = null;
     this.pickerOpen = false;
-    setInterval(() => this.requestUpdate(), 30_000); // ages tick over
     try { this.hideWorking = !!localStorage.getItem('hideWorking'); } catch { this.hideWorking = false; }
     try { this.projectFilter = localStorage.getItem('projectFilter') || null; } catch { this.projectFilter = null; }
     try { this.agentFilter = localStorage.getItem('agentFilter') || null; } catch { this.agentFilter = null; }
@@ -369,7 +394,28 @@ class TopicBoard extends LitElement {
     }
     if (Math.abs(delta) > 0.5) scrollBy(0, delta);
   }
+  // Snoozes are the board's only other clock: redraw when one ends, or when a label on one changes
+  // ("snoozed for 14m" counting down; "until tmrw 9am" at midnight). One timer, set for the soonest.
+  private clock?: number;
+  private setClock() {
+    clearTimeout(this.clock);
+    const now = Date.now();
+    let next = Infinity;
+    for (const c of this.state.cards) {
+      if (!snoozed(c)) continue;
+      const until = Date.parse(c.snooze!.until);
+      next = Math.min(next, until);
+      if (c.snooze!.relative) { // counting down: the label drops when the time left crosses a whole unit
+        const r = (until - now) / 1000;
+        const unit = r < 3600 ? 60 : r < 86400 ? 3600 : 86400;
+        next = Math.min(next, now + ((r % unit) || unit) * 1000);
+      }
+      else { const midnight = new Date(); midnight.setHours(24, 0, 0, 0); next = Math.min(next, midnight.getTime()); }
+    }
+    if (next < Infinity) this.clock = window.setTimeout(() => this.requestUpdate(), Math.max(0, next - now) + 50);
+  }
   updated() {
+    this.setClock();
     this.watchTeeth();
     const spacer = this.shadowRoot!.getElementById('top-space');
     if (this.anchor && spacer) {

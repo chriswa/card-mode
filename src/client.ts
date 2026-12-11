@@ -372,7 +372,7 @@ class TopicBoard extends LitElement {
         @pointermove=${(e: PointerEvent) => this.hoverSection(c.id, e)}
         @pointerdown=${(e: PointerEvent) => this.clickLock(c.id, e)}
         class="card ${this.selected === c.id ? 'selected' : ''} ${this.selected === c.id && this.sticky ? 'sticky' : ''} ${this.collapsed.has(c.id) ? 'collapsed' : ''} ${gone ? 'dismissed' : ''} ${proposing ? 'proposed' : ''} ${!gone && yourTurn(c) ? 'turn' : ''} ${c.working || c.waiting ? 'busy' : ''}" data-kind=${c.kind} style=${themeStyle(this.state.agents?.[c.agent ?? ''])}>
-        <button class="fold" title=${this.collapsed.has(c.id) ? 'Expand' : 'Collapse'} aria-expanded=${!this.collapsed.has(c.id)}
+        <button class="card-fold" title=${this.collapsed.has(c.id) ? 'Expand' : 'Collapse'} aria-expanded=${!this.collapsed.has(c.id)}
           @pointerdown=${(e: Event) => e.preventDefault() /* no focus: a focused button would count as typing in the card */}
           @click=${() => this.toggle(c.id)}></button>
         <div class="head" data-sec="head">
@@ -448,7 +448,7 @@ class TopicBoard extends LitElement {
   }
 
   clickLock(cardId: string, e: PointerEvent) {
-    if ((e.target as Element).closest?.('.fold')) return; // folding isn't looking at it
+    if ((e.target as Element).closest?.('.card-fold')) return; // folding isn't looking at it
     const part = (e.target as Element).closest?.('[data-sec]') as HTMLElement | null;
     this.locked_ = { card: cardId, key: part?.dataset.sec ?? null };
     this.refocus();
@@ -665,14 +665,14 @@ class TopicBoard extends LitElement {
     @keyframes bite-left { from { transform: translateX(-4px); } }
     @keyframes bite-right { from { transform: translateX(4px); } }
     /* Fold/unfold: a disclosure triangle outside the card's top-left corner, level with the title. */
-    .fold { position: absolute; left: -29px; top: 19px; width: 16px; height: 16px; padding: 0; border: 0; background: none;
+    .card-fold { position: absolute; left: -29px; top: 19px; width: 16px; height: 16px; padding: 0; border: 0; background: none;
       cursor: pointer; color: var(--muted); opacity: .6; }
-    .fold:hover { opacity: 1; color: var(--fg); }
-    .fold::before { content: ''; display: block; width: 0; height: 0; margin: 3px auto 0;
+    .card-fold:hover { opacity: 1; color: var(--fg); }
+    .card-fold::before { content: ''; display: block; width: 0; height: 0; margin: 3px auto 0;
       border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 8px solid currentColor;
       transition: transform .12s; }
-    .card.collapsed .fold { top: 11px; }
-    .card.collapsed .fold::before { transform: rotate(-90deg); }
+    .card.collapsed .card-fold { top: 11px; }
+    .card.collapsed .card-fold::before { transform: rotate(-90deg); }
     .card.selected::after { right: -12px;
       -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='12'%3E%3Cpolygon points='7,0 0,6 7,12'/%3E%3C/svg%3E");
       mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='12'%3E%3Cpolygon points='7,0 0,6 7,12'/%3E%3C/svg%3E"); }

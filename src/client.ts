@@ -434,11 +434,11 @@ class TopicBoard extends LitElement {
         @pointermove=${(e: PointerEvent) => this.hoverSection(c.id, e)}
         @pointerdown=${(e: PointerEvent) => this.clickLock(c.id, e)}
         class="card ${this.selected === c.id ? 'selected' : ''} ${this.selected === c.id && this.sticky ? 'sticky' : ''} ${this.collapsed.has(c.id) ? 'collapsed' : ''} ${gone ? 'dismissed' : ''} ${proposing ? 'proposed' : ''} ${!gone && yourTurn(c) ? 'turn' : ''} ${c.working || c.waiting ? 'busy' : ''}" data-kind=${c.kind} style=${themeStyle(this.state.agents?.[c.agent ?? ''])}>
+        ${this.stamp(c, gone)}
         <div class="head" data-sec="head">
           <h2><span class="title-hit" @click=${(e: MouseEvent) => this.titleClick(c.id, e)}>${snoozed(c) ? html`<span class="snooze" data-tip=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</span>` : nothing}${c.priority !== 5 ? html`<span class="prio" data-tip="Priority: lower comes first">P${c.priority}</span>` : nothing}${this.projectBadge(c)}${only ? nothing : this.agentBadge(c.agent)}${c.title || html`<span class="untitled"><span class="dots"></span> Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></h2>
           <span class="age" data-tip=${new Date(lastActivity(c)).toLocaleString()}>${age(lastActivity(c))}</span>
           <span class="slot">${corner}</span>
-          ${this.stamp(c, gone)}
         </div>
         ${this.collapsed.has(c.id) ? nothing : this.cardBody(c, gone, proposing, surface)}
       </article>`;
@@ -791,13 +791,20 @@ class TopicBoard extends LitElement {
     .quiet-pill.inverted { background: var(--fg); color: var(--bg); border-color: var(--fg); }
     .settings .row { display: flex; align-items: center; gap: 8px; font-size: 14px; }
     /* A card's stamp (setting cardIcons): top-right, in one ink whatever colours the SVG has. */
-    .stamp-btn { flex: none; display: flex; align-items: center; justify-content: center; width: 40px; height: 32px; padding: 0;
+    .stamp-btn { flex: none; display: flex; align-items: center; justify-content: center; padding: 0;
       border: 0; border-radius: 6px; background: none; cursor: pointer; color: var(--muted); }
     .stamp-btn:hover .stamp { background: var(--fg); }
     .stamp-spin.still { animation: none; }
     .stamp-spin { display: flex; width: 20px; height: 20px; animation: stamp-spin 1s linear infinite; }
     .stamp-spin svg { width: 20px; height: 20px; }
     @keyframes stamp-spin { to { transform: rotate(360deg); } }
+    /* The stamp floats at the card's top right, so the title row and the body flow beside it: 80px while
+       the card is open, 40px (no taller than the title row) while folded. */
+    .card { display: flow-root; }
+    .card > .stamp-btn, .card > .stamp { float: right; margin: -4px -4px 4px 10px; width: 80px; height: 80px; }
+    .card > .stamp-btn .stamp { width: 80px; height: 80px; }
+    .card.collapsed > .stamp-btn, .card.collapsed > .stamp { width: 40px; height: 40px; margin: -4px -4px -8px 10px; }
+    .card.collapsed > .stamp-btn .stamp { width: 40px; height: 40px; }
     .stamp { flex: none; width: 40px; height: 40px; margin: -4px 0; background: var(--muted);
       -webkit-mask: var(--stamp) center / contain no-repeat; mask: var(--stamp) center / contain no-repeat; }
     .locked, .sheet { margin: 12px 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }

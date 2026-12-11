@@ -49,7 +49,8 @@ function setTeeth(card: HTMLElement, part?: HTMLElement | null) {
 }
 
 // A circle-arrow: spinning, it means "being worked on" (a card, a stamp being drawn).
-const refreshIcon = svg`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg>`;
+// Material Symbols' own "refresh" glyph (the font is already loaded for A2UI's icons): a well-drawn arrow.
+const refreshIcon = html`<span class="msym" aria-hidden="true">refresh</span>`;
 
 // A funnel, for the project filter.
 const funnelIcon = svg`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round">
@@ -940,12 +941,17 @@ class TopicBoard extends LitElement {
     .stamp-btn:hover .stamp { background: var(--fg); }
     .stamp-spin.still { animation: none; }
     .stamp-spin { display: flex; width: 20px; height: 20px; animation: stamp-spin 1s linear infinite; }
-    .stamp-spin svg { width: 20px; height: 20px; }
     @keyframes stamp-spin { to { transform: rotate(360deg); } }
-    /* Before the title while the agent has the card: a small spinning arrow in the agent's colour. */
-    .working-spin { display: inline-flex; width: 15px; height: 15px; margin-right: 7px; vertical-align: -2px; color: var(--accent);
+    /* Before the title while the agent has the card: a small spinning arrow, in the title's colour (white in the dark theme). */
+    .working-spin { display: inline-flex; width: 22px; height: 22px; margin-right: 6px; vertical-align: -5px; color: var(--fg);
       animation: stamp-spin 1.2s linear infinite; }
-    .working-spin svg { width: 15px; height: 15px; }
+    .msym { font-family: 'Material Symbols Outlined'; font-weight: 500; font-style: normal; line-height: 1; letter-spacing: normal;
+      text-transform: none; white-space: nowrap; direction: ltr; font-feature-settings: 'liga'; -webkit-font-smoothing: antialiased;
+      display: inline-block; }
+    .working-spin { align-items: center; justify-content: center; }
+    .working-spin .msym { font-size: 25px; }
+    .stamp-spin { align-items: center; justify-content: center; }
+    .stamp-spin .msym { font-size: 22px; }
     /* The stamp floats at the card's top right, so the title row and the body flow beside it: 60px while
        the card is open, 40px (no taller than the title row) while folded. It may overlap the ready strip. */
     .card { display: flow-root; }

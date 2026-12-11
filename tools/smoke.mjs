@@ -5,8 +5,9 @@ import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const ROOT = path.join(path.dirname(new URL(import.meta.url).pathname), '..');
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = 48299;
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'card-mode-smoke-'));
 const env = { ...process.env, BOARD_PORT: String(PORT), BOARD_DATA: DATA };
@@ -17,18 +18,30 @@ const board = (agent, ...args) => {
   try { return execFileSync(process.execPath, [path.join(ROOT, 'tools/board.mjs'), ...args], { env: { ...env, BOARD_AGENT: agent ?? '' }, encoding: 'utf8' }).trim(); }
   catch (e) { return { failed: true, err: String(e.stderr || e.message) }; }
 };
-const post = (p, b) => fetch(base + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
-const card = async (id) => (await (await fetch(base + '/api/agent/cards')).json()).find((c) => c.id === id);
-const state = async () => (await fetch(base + '/api/state')).json();
+const token = () => fs.readFileSync(path.join(DATA, 'token'), 'utf8').trim();
+const authed = (init = {}) => ({ ...init, headers: { ...(init.headers || {}), 'x-card-mode-token': token() } });
+const post = (p, b) => fetch(base + p, authed({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }));
+const card = async (id) => (await (await fetch(base + '/api/agent/cards', authed())).json()).find((c) => c.id === id);
+const state = async () => (await fetch(base + '/api/state', authed())).json();
 
 const server = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], { env, stdio: 'ignore' });
 try {
-  for (let i = 0; i < 50; i++) { try { await fetch(base + '/api/state'); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+  for (let i = 0; i < 50; i++) { try { await fetch(base + '/'); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+
+  // The token: nothing on the API without it, so a web page can't post as the user or read the board
+  ok((fs.statSync(path.join(DATA, 'token')).mode & 0o777) === 0o600, 'the token file is private (600)');
+  ok((await fetch(base + '/api/state')).status === 401, 'the API refuses a request without the token');
+  ok((await fetch(base + '/api/user/new', { method: 'POST', body: '{"text":"x","agent":"a"}' })).status === 401, '…including posting as the user');
+  ok((await fetch(base + '/api/state?t=wrong')).status === 401, '…and with a wrong one');
+  ok((await fetch(`${base}/api/state?t=${token()}`)).status === 200, 'the token works as ?t= (for the event stream)');
+  ok((await fetch(base + '/')).status === 200, 'the page itself needs no token');
+  ok((await post('/api/agent/__proto__/c1', {})).status === 404, 'no prototype lookups as actions');
+  ok(String(board(null, 'url', '--agent', 'alice')).startsWith(`${base}/?t=${token()}&agent=alice`), 'board url gives the link with the token');
 
   // Agents
   ok(board(null, 'register', '--name', 'Alice', '--color', 'green', '--icon', path.join(ROOT, 'samples/juniper.png')) === 'alice', 'register Alice with an icon');
   ok(board(null, 'register', '--name', 'Bob', '--color', 'purple') === 'bob', 'register Bob without one');
-  ok((await fetch(base + '/icons/alice.png')).status === 200, "Alice's icon is served");
+  ok((await fetch(`${base}/icons/alice.png?t=${token()}`)).status === 200, "Alice's icon is served (with the token)");
   ok(board(null, 'create', '--title', 'x').failed, 'create without an agent is refused');
 
   // Cards and replies

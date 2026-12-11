@@ -11,13 +11,30 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 
 export const PORT = Number(process.env.BOARD_PORT || 48231);
-const ROOT = path.dirname(new URL(import.meta.url).pathname);
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
 // The board's data lives outside the code, so updating or reinstalling the plugin keeps it.
 // BOARD_DATA: another data folder (the smoke test runs a private board this way).
 const DATA_DIR = process.env.BOARD_DATA || path.join(os.homedir(), '.card-mode');
 const DATA = path.join(DATA_DIR, 'board.json');
+fs.mkdirSync(DATA_DIR, { recursive: true });
+
+// Every API call carries this token (header `x-card-mode-token`, or `?t=` where a header can't go:
+// the event stream, images). A web page you visit can reach 127.0.0.1 too, but can't know the token,
+// so it can neither post as you nor read the board. Made once; delete the file to change it.
+const TOKEN_FILE = path.join(DATA_DIR, 'token');
+if (!fs.existsSync(TOKEN_FILE)) fs.writeFileSync(TOKEN_FILE, crypto.randomBytes(24).toString('hex') + '\n', { mode: 0o600 });
+const TOKEN = fs.readFileSync(TOKEN_FILE, 'utf8').trim();
+
+// Settings (`board config`): `lan: true` also listens on the local network, for a phone.
+const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
+const config = (() => { try { return JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')); } catch { return {}; } })();
+const LAN = process.env.BOARD_LAN === '1' || config.lan === true;
+const lanAddresses = () => Object.values(os.networkInterfaces()).flat()
+  .filter((a) => a && a.family === 'IPv4' && !a.internal).map((a) => a.address);
 
 // ---------- state ----------
 let state = load();
@@ -221,20 +238,35 @@ function retarget(message, surfaceId) {
 
 // ---------- HTTP ----------
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.map': 'application/json', '.svg': 'image/svg+xml' };
+const MAX_BODY = 2 * 1024 * 1024; // icons are the largest thing posted
 function body(req) {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     let s = '';
-    req.on('data', (d) => (s += d));
+    req.on('data', (d) => {
+      s += d;
+      if (s.length > MAX_BODY) { reject(Object.assign(new Error('too large'), { status: 413 })); req.destroy(); }
+    });
     req.on('end', () => { try { resolve(s ? JSON.parse(s) : {}); } catch { resolve({}); } });
   });
 }
+const authorized = (req, url) => {
+  const given = String(req.headers['x-card-mode-token'] || url.searchParams.get('t') || '');
+  return given.length === TOKEN.length && crypto.timingSafeEqual(Buffer.from(given), Buffer.from(TOKEN));
+};
+const own = (obj, key) => Object.hasOwn(obj, key) && typeof obj[key] === 'function';
 const json = (res, code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   const parts = url.pathname.split('/').filter(Boolean);
   try {
+    // The page itself (no data in it) is open; the board's data and actions need the token.
+    if ((parts[0] === 'api' || parts[0] === 'icons') && !authorized(req, url)) return json(res, 401, { error: 'token required' });
     if (url.pathname === '/api/state') return json(res, 200, publicState());
+    if (url.pathname === '/api/connect') {
+      // For the page's phone QR code: this board's addresses on the local network, when it listens there.
+      return json(res, 200, { lan: LAN, urls: LAN ? lanAddresses().map((ip) => `http://${ip}:${PORT}/?t=${TOKEN}`) : [] });
+    }
     if (url.pathname === '/api/events') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
       res.write(`event: boot\ndata: ${BOOT}\n\n`);
@@ -275,7 +307,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (parts[2] === 'reorder') { sortOrder(true); changed(); return json(res, 200, {}); }
       const c = card(parts[3]);
-      if (!c || !user[parts[2]]) return json(res, 404, { error: 'unknown' });
+      if (!c || !own(user, parts[2])) return json(res, 404, { error: 'unknown' });
       user[parts[2]](c, b);
       changed();
       return json(res, 200, {});
@@ -319,7 +351,7 @@ const server = http.createServer(async (req, res) => {
       const b = await body(req);
       if (parts[2] === 'create') { const c = agent.create(b); changed(); return json(res, 200, { id: c.id }); }
       const c = card(parts[3]);
-      if (!c || !agent[parts[2]]) return json(res, 404, { error: 'unknown' });
+      if (!c || !own(agent, parts[2])) return json(res, 404, { error: 'unknown' });
       agent[parts[2]](c, b);
       changed();
       return json(res, 200, {});
@@ -331,7 +363,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream' });
     fs.createReadStream(file).pipe(res);
   } catch (e) {
-    json(res, 500, { error: String(e?.message || e) });
+    json(res, e?.status || 500, { error: String(e?.message || e) });
   }
 });
 
@@ -346,4 +378,5 @@ function sortOrder(byPriority) {
   }
 }
 
-server.listen(PORT, '127.0.0.1', () => console.log(`topic board on http://127.0.0.1:${PORT}`));
+server.listen(PORT, LAN ? '0.0.0.0' : '127.0.0.1', () =>
+  console.log(`card mode on http://127.0.0.1:${PORT}/${LAN ? ` (and on the local network: ${lanAddresses().join(', ')})` : ''}`));

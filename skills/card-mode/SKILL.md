@@ -48,7 +48,7 @@ Use the name the user already knows you by:
   `eval "$TERMINAL_CLI set-agent-name \"$TERMINAL_ID\" <Name> --gender feminine|masculine"`.
 - On voice (`/voice`): the same name as there.
 - Otherwise a distinctive two- or three-syllable name not already on the board
-  (`curl -s 127.0.0.1:48231/api/state | jq '.agents'`).
+  (`board cards` lists every card with its `agent`).
 
 ```bash
 board register --name <Name> --color blue|green|purple|orange|pink|teal [--icon <64x64.png>]
@@ -57,14 +57,17 @@ board register --name <Name> --color blue|green|purple|orange|pink|teal [--icon 
 (No `--agent` on this one: it prints your key — the name, lowercased.) Pick a colour no other agent on the
 board has. The icon is optional; without one the board shows your initial.
 
-Then give the user **http://127.0.0.1:48231/?agent=<key>** (just your cards;
-without `?agent` they see everyone's).
+Then give the user the link `board url --agent <key>` prints. It carries the
+board's token (the board refuses everything without it, so other web pages
+can't post as the user or read the cards); the page remembers it in that
+browser and drops it from the address bar. `?agent=<key>` shows just your
+cards; without it the user sees everyone's.
 
 **Then mute the terminal.** Right after giving the link, call the plugin's
 `mcp__card-mode__mute_text_output` tool (load it with ToolSearch if it's
 deferred) with
-- `url`: your board link, http://127.0.0.1:48231/?agent=<key> — the user's
-  status line shows it for the rest of the session, with how to unmute;
+- `url`: the same link — the user's status line shows it for the rest of the
+  session, with how to unmute;
 - `channel`: "Card Mode at <link>: reply on the card with board reply; start a
   card with board create".
 

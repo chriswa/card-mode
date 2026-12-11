@@ -1,10 +1,9 @@
 {
   "name": "card-mode",
-  "version": "1.0.0",
+  "version": "0.2.0",
   "description": "",
-  "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "node tools/smoke.mjs",
     "build": "esbuild src/client.ts --bundle --minify --format=esm --outfile=public/app.js",
     "start": "node server.mjs",
     "dev": "esbuild src/client.ts --bundle --format=esm --outfile=public/app.js --watch=forever & node --watch server.mjs"
@@ -17,7 +16,8 @@
     "@a2ui/lit": "^0.17.0",
     "@a2ui/markdown-it": "^0.2.5",
     "@a2ui/web_core": "^0.17.0",
-    "lit": "^3.3.3"
+    "lit": "^3.3.3",
+    "qrcode-generator": "^1.4.4"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",

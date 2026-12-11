@@ -1,5 +1,7 @@
 // The topic board in the browser: hand-written Lit, with A2UI only inside each card's "ask" slot.
 import { LitElement, html, css, nothing } from 'lit';
+import { unsafeSVG } from 'lit/directives/unsafe-svg.js';
+import qrcode from 'qrcode-generator';
 import { MessageProcessor } from '@a2ui/web_core';
 import { basicCatalog, setMarkdownRenderer } from '@a2ui/web_core/catalogs/basic/v1';
 import { renderMarkdown } from '@a2ui/markdown-it';
@@ -34,14 +36,29 @@ function setTeeth(el: HTMLElement) {
 
 // An agent's icon, or its initial on a dot of its colour when it registered none.
 const agentIcon = (a?: Agent) => (a?.icon
-  ? html`<img src="/icons/${a.key}.png" alt="">`
+  ? html`<img src=${withToken(`/icons/${a.key}.png`)} alt="">`
   : html`<span class="initial" style="background: ${theme(a).line}">${(a?.name ?? '?')[0].toUpperCase()}</span>`);
 
 // ?agent=juniper shows one agent's cards; without it, everyone's.
 const only = new URLSearchParams(location.search).get('agent');
 
+// The board's token: from the link an agent gave (?t=…), then remembered in this browser. Every API
+// call carries it; the link is cleaned of it so it doesn't linger in history or get copied around.
+const TOKEN = (() => {
+  const params = new URLSearchParams(location.search);
+  const fromLink = params.get('t');
+  if (fromLink) {
+    try { localStorage.setItem('cardModeToken', fromLink); } catch {}
+    params.delete('t');
+    history.replaceState(null, '', location.pathname + (params.size ? `?${params}` : '') + location.hash);
+    return fromLink;
+  }
+  try { return localStorage.getItem('cardModeToken') ?? ''; } catch { return ''; }
+})();
+const withToken = (url: string) => `${url}${url.includes('?') ? '&' : '?'}t=${encodeURIComponent(TOKEN)}`;
+
 const post = (url: string, body: unknown = {}) =>
-  fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-card-mode-token': TOKEN }, body: JSON.stringify(body) });
 
 // A2UI Text is markdown; without a renderer it shows the raw ** and _.
 setMarkdownRenderer(renderMarkdown);
@@ -134,7 +151,7 @@ function fit(ta: HTMLTextAreaElement) {
 }
 
 class TopicBoard extends LitElement {
-  static properties = { state: { state: true }, stale: { state: true }, showGone: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, hideWorking: { state: true } };
+  static properties = { state: { state: true }, stale: { state: true }, showGone: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, hideWorking: { state: true }, locked: { state: true }, phone: { state: true } };
   // `declare`, not initialized fields: a class field would shadow Lit's reactive accessor.
   declare state: State;
   declare shown: Map<string, number>; // how many folded messages each card is showing
@@ -143,6 +160,8 @@ class TopicBoard extends LitElement {
   declare collapsed: Set<string>; // cards shown as just their title row
   declare selected: string | null; // the card under the mouse, or being typed in: it doesn't move
   declare hideWorking: boolean;
+  declare locked: boolean; // the token is missing or wrong
+  declare phone: { lan: boolean; urls: string[] } | null; // the phone sheet, when open
   private frozenPriority?: number;
   private hovered: string | null = null; // the card under the mouse
   declare sticky: boolean;
@@ -162,6 +181,8 @@ class TopicBoard extends LitElement {
     this.collapsed = new Set(saved);
     this.selected = null;
     this.sticky = false;
+    this.locked = false;
+    this.phone = null;
     this.starterAgent = null;
     this.pickerOpen = false;
     setInterval(() => this.requestUpdate(), 30_000); // ages tick over
@@ -177,7 +198,13 @@ class TopicBoard extends LitElement {
   connectedCallback() {
     super.connectedCallback();
     board = this;
-    const es = new EventSource('/api/events');
+    const es = new EventSource(withToken('/api/events'));
+    // A wrong or missing token: the stream can't open, and the board says how to get in.
+    es.onerror = async () => {
+      if (es.readyState !== EventSource.CLOSED) return;
+      const r = await fetch('/api/state', { headers: { 'x-card-mode-token': TOKEN } }).catch(() => null);
+      if (r?.status === 401) this.locked = true;
+    };
     // Development: a new build or a restarted server lights a Reload button; the user reloads when
     // they're ready (drafts and scroll are kept).
     let boot: string | undefined;
@@ -265,10 +292,14 @@ class TopicBoard extends LitElement {
         <span class="spacer"></span>
         <button class="quiet-pill" @click=${() => this.setCollapsed(shown, true)}>Collapse all</button>
         <button class="quiet-pill" @click=${() => this.setCollapsed(shown, false)}>Expand all</button>
+        <button class="quiet-pill" title="Open this board on your phone" @click=${() => this.showPhone()}>Phone</button>
         <button class="quiet-pill ${this.hideWorking ? 'on' : ''}" title="Hide cards an agent is working on"
           @click=${() => { this.hideWorking = !this.hideWorking; try { localStorage.setItem('hideWorking', this.hideWorking ? '1' : ''); } catch {} }}>Hide working</button>
         ${this.stale ? html`<button class="pill stale" title="This page has changed: reload when ready (drafts are kept)" @click=${reloadPage}>Reload</button>` : nothing}
       </header>
+      ${this.locked ? html`<p class="locked">This board needs its link with the token. Open the link your agent gave you,
+        or run <code>board url</code> (in the card-mode plugin's <code>tools/board.mjs</code>).</p>` : nothing}
+      ${this.phone ? this.phoneSheet() : nothing}
       <main>
         <div id="top-space"></div>
         ${this.starter()}
@@ -345,6 +376,30 @@ class TopicBoard extends LitElement {
     const realFormCard = formCard && formCard !== '' && this.state.cards.some((c) => c.id === formCard) ? formCard : null;
     this.selected = realFormCard ?? this.hovered;
     this.sticky = !!realFormCard;
+  }
+
+  async showPhone() {
+    const r = await fetch('/api/connect', { headers: { 'x-card-mode-token': TOKEN } });
+    this.phone = r.ok ? await r.json() : { lan: false, urls: [] };
+  }
+
+  // Open the board on a phone on the same network: a QR code of its address, token included.
+  phoneSheet() {
+    const close = html`<button class="quiet-pill" @click=${() => { this.phone = null; }}>Close</button>`;
+    if (!this.phone!.lan || !this.phone!.urls.length) {
+      return html`<div class="sheet"><p>The board only listens on this computer. To open it on your phone (same
+        Wi-Fi), ask an agent to run <code>board config lan true</code> and <code>board restart</code>, then press
+        Phone again. Anyone on your network still needs the token, which is in the QR code.</p>${close}</div>`;
+    }
+    const url = this.phone!.urls[0]!;
+    const qr = qrcode(0, 'M');
+    qr.addData(url);
+    qr.make();
+    return html`<div class="sheet">
+      <div class="qr">${unsafeSVG(qr.createSvgTag({ cellSize: 5, margin: 2, scalable: true }))}</div>
+      <p>Scan with your phone's camera (same Wi-Fi). The code carries the board's token: treat it like a password.</p>
+      ${this.phone!.urls.length > 1 ? html`<p class="muted">Other addresses: ${this.phone!.urls.slice(1).map((u) => new URL(u).host).join(', ')}</p>` : nothing}
+      ${close}</div>`;
   }
 
   // Collapsed cards are just their title row; remembered in this browser.
@@ -489,6 +544,11 @@ class TopicBoard extends LitElement {
     .gone { margin-top: 18px; display: flex; flex-direction: column; gap: 10px; }
     .gone .fold { align-self: flex-start; font-size: 13px; color: var(--muted); }
     .card.dismissed { opacity: .6; }
+    .locked, .sheet { margin: 12px 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+    .sheet { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+    .qr { width: 220px; height: 220px; background: #fff; border-radius: 8px; padding: 6px; }
+    .qr svg { width: 100%; height: 100%; }
+    .muted { color: var(--muted); font-size: 13px; margin: 0; }
     .quiet-pill.on { color: var(--fg); border-color: var(--fg); }
     .quiet-pill { border-radius: 999px; padding: 4px 10px; background: none; color: var(--muted); border: 1px solid var(--line); cursor: pointer; font: inherit; font-size: 12px; }
     .head { cursor: pointer; }

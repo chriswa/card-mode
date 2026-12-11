@@ -32,10 +32,20 @@
 //   board register --name N [--color blue|green|purple|orange|pink|teal] [--icon file.png]   → prints your key;
 //        set BOARD_AGENT to it (or pass --agent) for everything else
 //   board serve | restart                             start the board server detached if it isn't running / restart it
+//   board url [--agent K]                            the link to give the user (it carries the board's token)
+//   board config [key [value]]                       list or set settings (lan true: reachable from a phone)
 //   board next                                       wait for the user's next events, print them, exit
 //   board watch                                      the same, forever (for a Monitor)
 const PORT = Number(process.env.BOARD_PORT || 48231);
 const base = `http://127.0.0.1:${PORT}`;
+// The board's data folder, and the token every API call carries (the server makes it on first start).
+import os from 'node:os';
+import fsSync from 'node:fs';
+import pathMod from 'node:path';
+import { fileURLToPath } from 'node:url';
+const DATA_DIR = process.env.BOARD_DATA || pathMod.join(os.homedir(), '.card-mode');
+const token = () => { try { return fsSync.readFileSync(pathMod.join(DATA_DIR, 'token'), 'utf8').trim(); } catch { return ''; } };
+const api = (p, init = {}) => fetch(base + p, { ...init, headers: { ...(init.headers || {}), 'x-card-mode-token': token() } });
 const [cmd, ...args] = process.argv.slice(2);
 // Which agent you are: --agent or $BOARD_AGENT (the key 'board register' printed).
 const me = () => { const [o] = opts(args); return o.agent ?? process.env.BOARD_AGENT; };
@@ -52,7 +62,7 @@ function opts(list) {
   return [o, rest];
 }
 const post = async (p, b) => {
-  const r = await fetch(base + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
+  const r = await api(p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
   const j = await r.json();
   if (!r.ok) throw new Error(JSON.stringify(j));
   return j;
@@ -110,9 +120,37 @@ switch (cmd) {
       until = t.toISOString();
     } else if (!o.wake) { console.error('board snooze: --for, --until or --wake'); process.exit(2); }
     await post(`/api/agent/snooze/${rest[0]}`, { until, relative });
-    // In the user's local time, from the OS (Node's own zone data can be stale).
-    const local = until ? (await import('node:child_process')).execSync(`date -r ${Math.floor(Date.parse(until) / 1000)} '+%a %b %-d, %-I:%M %p'`).toString().trim() : '';
+    // In the user's local time, using the OS's UTC offset (Node's own zone data can be stale);
+    // `date +%z` works on macOS and Linux alike.
+    let local = '';
+    if (until) {
+      const off = (await import('node:child_process')).execSync('date +%z').toString().trim(); // e.g. -0700
+      const mins = (off[0] === '-' ? -1 : 1) * (Number(off.slice(1, 3)) * 60 + Number(off.slice(3, 5)));
+      const t = new Date(Date.parse(until) + mins * 60e3); // read with getUTC* below: local wall time
+      const day = t.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+      const h = t.getUTCHours(), m = t.getUTCMinutes();
+      local = `${day}, ${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+    }
     console.log(until ? `snoozed until ${local}` : 'awake');
+    break;
+  }
+  // The link to give the user: opens the board (and saves the token in that browser).
+  case 'url': {
+    if (!token()) { console.error('board url: no token yet — run board serve first'); process.exit(2); }
+    console.log(`${base}/?t=${token()}${o.agent || me() ? `&agent=${o.agent ?? me()}` : ''}`);
+    break;
+  }
+  // Settings, in <data>/config.json: `board config` lists them, `board config lan true` sets one.
+  // lan: also listen on the local network (for a phone; scan the QR code on the board). Restarts the server.
+  case 'config': {
+    const file = pathMod.join(DATA_DIR, 'config.json');
+    const cfg = (() => { try { return JSON.parse(fsSync.readFileSync(file, 'utf8')); } catch { return {}; } })();
+    if (rest[0] === undefined) { console.log(JSON.stringify(cfg, null, 1)); break; }
+    const value = rest[1] === 'true' ? true : rest[1] === 'false' ? false : rest[1];
+    if (value === undefined) delete cfg[rest[0]]; else cfg[rest[0]] = value;
+    fsSync.mkdirSync(DATA_DIR, { recursive: true });
+    fsSync.writeFileSync(file, JSON.stringify(cfg, null, 1) + '\n');
+    console.log(`${rest[0]} = ${JSON.stringify(cfg[rest[0]])} (run board restart for the server to pick it up)`);
     break;
   }
   case 'revive': await post(`/api/agent/revive/${rest[0]}`, {}); break;
@@ -137,8 +175,8 @@ switch (cmd) {
     break;
   }
   case 'summarized': await post(`/api/agent/summarized/${rest[0]}`, { body: rest.slice(1).join(' '), through: o.through, title: o.title }); break;
-  case 'cards': console.log(JSON.stringify(await (await fetch(base + '/api/agent/cards')).json(), null, 1)); break;
-  case 'inbox': console.log(JSON.stringify(await (await fetch(`${base}/api/agent/inbox?wait=${o.wait ?? 0}${me() ? `&agent=${me()}` : ''}`)).json(), null, 1)); break;
+  case 'cards': console.log(JSON.stringify(await (await api('/api/agent/cards')).json(), null, 1)); break;
+  case 'inbox': console.log(JSON.stringify(await (await api(`/api/agent/inbox?wait=${o.wait ?? 0}${me() ? `&agent=${me()}` : ''}`)).json(), null, 1)); break;
   case 'register': {
     const fs = await import('node:fs');
     const icon = o.icon ? fs.readFileSync(o.icon).toString('base64') : undefined;
@@ -152,14 +190,14 @@ switch (cmd) {
     const fs = await import('node:fs');
     const path = await import('node:path');
     const { spawn, execSync } = await import('node:child_process');
-    const root = path.join(path.dirname(new URL(import.meta.url).pathname), '..');
-    const up = async () => { try { await fetch(base + '/api/state'); return true; } catch { return false; } };
+    const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const up = async () => { try { await fetch(base + '/'); return true; } catch { return false; } };
     if (cmd === 'restart') {
       try { execSync(`lsof -ti tcp:${PORT} -sTCP:LISTEN | xargs kill`); } catch {}
       for (let i = 0; i < 20 && (await up()); i++) await new Promise((r) => setTimeout(r, 100));
     }
     if (await up()) { console.log(`running: ${base}/`); break; }
-    const dataDir = process.env.BOARD_DATA || path.join((await import('node:os')).homedir(), '.card-mode');
+    const dataDir = DATA_DIR;
     fs.mkdirSync(dataDir, { recursive: true });
     const log = fs.openSync(path.join(dataDir, 'server.log'), 'a');
     spawn(process.execPath, [path.join(root, 'server.mjs')], { cwd: root, detached: true, stdio: ['ignore', log, log] }).unref();
@@ -172,7 +210,7 @@ switch (cmd) {
   case 'watch':
     for (;;) {
       try {
-        const { events } = await (await fetch(`${base}/api/agent/inbox?wait=50${me() ? `&agent=${me()}` : ''}`)).json();
+        const { events } = await (await api(`/api/agent/inbox?wait=50${me() ? `&agent=${me()}` : ''}`)).json();
         for (const e of events) {
           const what = e.type === 'answer' ? `${e.action?.name ?? 'action'} ${JSON.stringify(e.action?.context ?? {})}`
             : e.type === 'summarize' ? `through ${e.through}` : e.text ?? '';

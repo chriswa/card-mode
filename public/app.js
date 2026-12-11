@@ -1160,9 +1160,9 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
           <button class="fold-all-btn filter-btn ${this.filterOpen?"inverted":this.projectFilter||this.agentFilter?"active":""}"
             data-tip=${this.projectFilter||this.agentFilter?`Showing ${[this.projectFilter,this.state.agents?.[this.agentFilter??""]?.name].filter(Boolean).join(" \xB7 ")} only`:"Filter by project or agent"} aria-label="Filter by project or agent"
             @pointerdown=${r=>r.preventDefault()} @click=${()=>{this.filterOpen=!this.filterOpen}}>${u4}</button>
-          <span class="fold-all"><button class="fold-all-btn" data-tip="Collapse all" aria-label="Collapse all" @pointerdown=${r=>r.preventDefault()}
+          <span class="fold-all"><button class="fold-all-btn ${n.length&&n.every(r=>this.collapsed.has(r.id))?"inverted":""}" data-tip="Collapse all" aria-label="Collapse all" @pointerdown=${r=>r.preventDefault()}
             @click=${()=>this.setCollapsed(n,!0)}>${Yv(!1)}</button>
-          <button class="fold-all-btn" data-tip="Expand all" aria-label="Expand all" @pointerdown=${r=>r.preventDefault()}
+          <button class="fold-all-btn ${n.length&&!n.some(r=>this.collapsed.has(r.id))?"inverted":""}" data-tip="Expand all" aria-label="Expand all" @pointerdown=${r=>r.preventDefault()}
             @click=${()=>this.setCollapsed(n,!1)}>${Yv(!0)}</button></span>
           <button class="quiet-pill ${this.hideWorking?"inverted":""}" data-tip="Hide cards an agent is working on"
             @click=${()=>{this.hideWorking=!this.hideWorking;try{localStorage.setItem("hideWorking",this.hideWorking?"1":"")}catch{}}}>Hide working</button>

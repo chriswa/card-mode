@@ -466,9 +466,9 @@ class TopicBoard extends LitElement {
           <button class="fold-all-btn filter-btn ${this.filterOpen ? 'inverted' : this.projectFilter || this.agentFilter ? 'active' : ''}"
             data-tip=${this.projectFilter || this.agentFilter ? `Showing ${[this.projectFilter, this.state.agents?.[this.agentFilter ?? '']?.name].filter(Boolean).join(' · ')} only` : 'Filter by project or agent'} aria-label="Filter by project or agent"
             @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => { this.filterOpen = !this.filterOpen; }}>${funnelIcon}</button>
-          <span class="fold-all"><button class="fold-all-btn" data-tip="Collapse all" aria-label="Collapse all" @pointerdown=${(e: Event) => e.preventDefault()}
+          <span class="fold-all"><button class="fold-all-btn ${shown.length && shown.every((c) => this.collapsed.has(c.id)) ? 'inverted' : ''}" data-tip="Collapse all" aria-label="Collapse all" @pointerdown=${(e: Event) => e.preventDefault()}
             @click=${() => this.setCollapsed(shown, true)}>${foldAllIcon(false)}</button>
-          <button class="fold-all-btn" data-tip="Expand all" aria-label="Expand all" @pointerdown=${(e: Event) => e.preventDefault()}
+          <button class="fold-all-btn ${shown.length && !shown.some((c) => this.collapsed.has(c.id)) ? 'inverted' : ''}" data-tip="Expand all" aria-label="Expand all" @pointerdown=${(e: Event) => e.preventDefault()}
             @click=${() => this.setCollapsed(shown, false)}>${foldAllIcon(true)}</button></span>
           <button class="quiet-pill ${this.hideWorking ? 'inverted' : ''}" data-tip="Hide cards an agent is working on"
             @click=${() => { this.hideWorking = !this.hideWorking; try { localStorage.setItem('hideWorking', this.hideWorking ? '1' : ''); } catch {} }}>Hide working</button>

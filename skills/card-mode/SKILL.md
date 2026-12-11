@@ -51,7 +51,7 @@ Use the name the user already knows you by:
   (`board cards` lists every card with its `agent`).
 
 ```bash
-board register --name <Name> --color blue|green|purple|orange|pink|teal [--icon <64x64.png>]
+board register --name <Name> --color blue|green|purple|orange|pink|teal [--icon <64x64.png>] [--project <project>]
 ```
 
 (No `--agent` on this one: it prints your key — the name, lowercased.) Pick a colour no other agent on the

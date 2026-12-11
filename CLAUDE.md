@@ -37,9 +37,12 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   `?t=`; the page stores it in localStorage and strips it from the URL). Static
   files are public. LAN binding is opt-in (`lan` setting), plain HTTP.
 - **Settings** live in `config.json`; the server's `SETTINGS` table is the list
-  the page shows. `lan` restarts the server; `cardIcons` (off by default; the
-  owner wants it off at home) draws an SVG per card via `claude-print-daemon`
-  or `claude -p --model haiku`, sanitised (no script/on*/external href).
+  the page shows. `lan` restarts the server; `cardIcons` (off by default)
+  draws a **stamp** per card: a monochrome pictogram of the title, via
+  `claude-print-daemon` or `claude -p --model haiku`, sanitised (no
+  script/on*/external href). The page draws it as a CSS mask in its own ink
+  (so it's monochrome whatever the SVG says), at the title row's far right.
+  `STAMP_VERSION` in server.mjs: bump it to redraw all stamps.
   `devWatch` (CLI only) runs the service under `node --watch`.
 - **Hacking flow**: the plugin cache is a snapshot, so developers symlink a
   clone into `~/.claude/skills/card-mode` (Claude Code loads a plugin from a
@@ -67,16 +70,20 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   it, the *section* under the mouse (`data-sec`: head, ready, body, body-ui,
   ask, waiting, reply, `m:<msgId>`) is the scroll anchor; a spacer above the
   list absorbs upward shifts. Typing anchors the reply box's bottom.
-- **Sawtooth teeth** (small, dim) beside the anchored section: whole 12px
+- **Sawtooth teeth** (dim) beside the anchored section: whole 16px
   teeth, min 1, centred on it. Hover = 4px gap; click-lock or typing =
   touching the card, with a short no-overshoot "bite" on every click. Click
   outside cards unlocks. The gaps between cards belong to the nearer card.
 - Folding is a disclosure triangle, the first item in the title row
-  (`.card-fold`; `.fold` is the older text-link class). Clicking the rest of
-  the title row doesn't fold. The triangle must not take focus: a focused
-  control counts as typing in the card.
-- Collapse all / Expand all are symbol buttons (▸▸ and stacked ▾▾) between the
-  new-topic box and the first card, in the cards' triangle column.
+  (`.card-fold`; `.fold` is the older text-link class). Clicking the title
+  (badges included) folds too, and doesn't click-lock. The triangle must not
+  take focus: a focused control counts as typing in the card.
+- Collapse all / Expand all are VS Code-style icons (stacked boxes with − / +)
+  between the new-topic box and the first card, in the triangle column.
+- Title row order: fold triangle, project badge (optional: the card's
+  `project`, else its agent's, set by `board register --project`), agent
+  badge (hidden under `?agent=`), title, age, P-badge (not P5) … buttons,
+  stamp.
 - **Settings is its own view** (cards hidden, button inverted, click again to
   close); the phone QR code lives there (no Phone button any more).
 - Top bar: logo + "Card Mode", magenta Reload (when `app.js` changed), spacer,

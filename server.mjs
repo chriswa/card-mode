@@ -169,8 +169,8 @@ const user = {
 const agent = {
   // Priorities are integers, lower first: P1 is the most urgent, P5 the default (not shown). Agents pick P4–P10 themselves
   // (tools/board.mjs enforces it); anything else is the user's call.
-  create({ kind = 'update', title, body = '', priority = 5, agent }) {
-    const c = { id: id('c'), agent, kind, title, body, priority, proposedPriority: null, thread: [], history: [],
+  create({ kind = 'update', title, body = '', priority = 5, agent, project }) {
+    const c = { id: id('c'), agent, ...(project ? { project: String(project) } : {}), kind, title, body, priority, proposedPriority: null, thread: [], history: [],
       waiting: false, summarizing: false, dismissProposal: null, pendingEdit: null, ask: null,
       dismissed: false, created: now() };
     state.cards.push(c);
@@ -444,7 +444,9 @@ const server = http.createServer(async (req, res) => {
       const key = String(b.name || '').toLowerCase().replace(/[^a-z0-9-]/g, '');
       if (!key) return json(res, 400, { error: 'name required' });
       if (b.icon) { fs.mkdirSync(ICONS, { recursive: true }); fs.writeFileSync(path.join(ICONS, `${key}.png`), Buffer.from(b.icon, 'base64')); }
-      state.agents[key] = { key, name: b.name, color: b.color || 'blue', icon: !!b.icon || !!state.agents[key]?.icon };
+      // project: optional, what the agent is working on (a repo name); shown on its cards before the agent.
+      const project = b.project === undefined ? state.agents[key]?.project : String(b.project || '') || undefined;
+      state.agents[key] = { key, name: b.name, color: b.color || 'blue', icon: !!b.icon || !!state.agents[key]?.icon, ...(project ? { project } : {}) };
       changed();
       return json(res, 200, { key });
     }

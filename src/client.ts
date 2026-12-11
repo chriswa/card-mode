@@ -1,5 +1,5 @@
 // The topic board in the browser: hand-written Lit, with A2UI only inside each card's "ask" slot.
-import { LitElement, html, css, nothing } from 'lit';
+import { LitElement, html, svg, css, nothing } from 'lit';
 import { unsafeSVG } from 'lit/directives/unsafe-svg.js';
 import qrcode from 'qrcode-generator';
 import { MessageProcessor } from '@a2ui/web_core';
@@ -9,7 +9,7 @@ import '@a2ui/lit';
 
 type Msg = { id: string; role: 'user' | 'agent'; text: string; at: string; structured?: unknown };
 type Card = {
-  id: string; agent?: string; kind: string; title: string; body: string; priority: number; proposedPriority: number | null; created?: string;
+  id: string; agent?: string; project?: string; kind: string; title: string; body: string; priority: number; proposedPriority: number | null; created?: string;
   thread: Msg[]; history: Msg[]; waiting: boolean; summarizing: boolean; working?: string | null;
   dismissProposal: { reason: string } | null; pendingEdit: Partial<Card> | null;
   ask: { surfaceId: string; messages: unknown[]; answered: unknown } | null;
@@ -17,7 +17,7 @@ type Card = {
   snooze?: { until: string; relative: boolean } | null;
   icon?: string; // the card's stamp: an SVG Claude drew from the title (setting cardIcons)
 };
-type Agent = { key: string; name: string; color: string; icon: boolean };
+type Agent = { key: string; name: string; color: string; icon: boolean; project?: string };
 type Settings = { settings: { key: string; label: string; restart: boolean; value: boolean }[]; service: boolean; serviceInstalled: boolean;
   platform: string; connect: { lan: boolean; urls: string[] } | null };
 type State = { cards: Card[]; order: string[]; dismissed?: Card[]; agents?: Record<string, Agent> };
@@ -33,16 +33,21 @@ const THEMES: Record<string, { bg: string; line: string }> = {
 };
 const theme = (a?: Agent) => THEMES[a?.color ?? 'blue'] ?? THEMES.blue;
 const themeStyle = (a?: Agent) => (a ? `--agent-bg: ${theme(a).bg}; --agent-line: ${theme(a).line};` : '');
-// The focus teeth (12px each) beside the part of the card the user is on: a section inside it (a
+// The focus teeth (16px each) beside the part of the card the user is on: a section inside it (a
 // message, the body, the reply box…) or the whole card. As many whole teeth as fit that part's
 // height, at least one, centred on it.
 function setTeeth(card: HTMLElement, part?: HTMLElement | null) {
   const top = part ? part.getBoundingClientRect().top - card.getBoundingClientRect().top : 4;
   const height = part ? part.offsetHeight : card.offsetHeight - 8;
-  const teeth = Math.max(1, Math.floor(height / 12)) * 12;
+  const teeth = Math.max(1, Math.floor(height / 16)) * 16;
   card.style.setProperty('--teeth-top', `${top + (height - teeth) / 2}px`);
   card.style.setProperty('--teeth-h', `${teeth}px`);
 }
+
+// Collapse all / expand all, the way VS Code draws them: a stack of boxes with a minus or a plus.
+const foldAllIcon = (expand: boolean) => svg`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3">
+  <path d="M4.5 2.5h8a1 1 0 0 1 1 1v8"/><rect x="2.5" y="4.5" width="9" height="9" rx="1"/>
+  <path d="M4.8 9h4.4${expand ? 'M7 6.8v4.4' : ''}"/></svg>`;
 
 // An agent's icon, or its initial on a dot of its colour when it registered none.
 const agentIcon = (a?: Agent) => (a?.icon
@@ -244,7 +249,7 @@ class TopicBoard extends LitElement {
 
   private restored = false;
   private taking = new Set<string>();
-  // The focus teeth (12px each) fill the largest whole number of teeth the card's height allows,
+  // The focus teeth (16px each) fill the largest whole number of teeth the card's height allows,
   // centred, so none is cut off; kept up to date as the card grows or shrinks.
   private teethFor?: Element;
   private teethWatch = new ResizeObserver((entries) => { for (const e of entries) setTeeth(e.target as HTMLElement, this.focusPart(e.target as HTMLElement)); });
@@ -343,10 +348,10 @@ class TopicBoard extends LitElement {
         <div id="top-space"></div>
         ${this.starter()}
         ${shown.length ? html`<div class="fold-all">
-          <button class="fold-all-btn across" title="Collapse all" aria-label="Collapse all" @pointerdown=${(e: Event) => e.preventDefault()}
-            @click=${() => this.setCollapsed(shown, true)}><i class="right"></i><i class="right"></i></button>
+          <button class="fold-all-btn" title="Collapse all" aria-label="Collapse all" @pointerdown=${(e: Event) => e.preventDefault()}
+            @click=${() => this.setCollapsed(shown, true)}>${foldAllIcon(false)}</button>
           <button class="fold-all-btn" title="Expand all" aria-label="Expand all" @pointerdown=${(e: Event) => e.preventDefault()}
-            @click=${() => this.setCollapsed(shown, false)}><i></i><i></i></button>
+            @click=${() => this.setCollapsed(shown, false)}>${foldAllIcon(true)}</button>
         </div>` : nothing}
         ${shown.filter((c) => !snoozed(c)).map((c) => this.card(c))}
         ${shown.some(snoozed) ? html`<h3 class="section">Snoozed</h3>${shown.filter(snoozed).map((c) => this.card(c))}` : nothing}
@@ -381,7 +386,7 @@ class TopicBoard extends LitElement {
           <button class="card-fold" title=${this.collapsed.has(c.id) ? 'Expand' : 'Collapse'} aria-expanded=${!this.collapsed.has(c.id)}
             @pointerdown=${(e: Event) => e.preventDefault() /* no focus: a focused button would count as typing in the card */}
             @click=${() => this.toggle(c.id)}></button>
-          <h2>${snoozed(c) ? html`<span class="snooze" title=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</span>` : nothing}${only ? nothing : this.agentBadge(c.agent)}${c.title || html`<span class="untitled"><span class="dots"></span> Choosing a title…</span>`}<span class="age"
+          <h2 @click=${() => this.toggle(c.id)}>${snoozed(c) ? html`<span class="snooze" title=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</span>` : nothing}${this.projectBadge(c)}${only ? nothing : this.agentBadge(c.agent)}${c.title || html`<span class="untitled"><span class="dots"></span> Choosing a title…</span>`}<span class="age"
             title=${new Date(lastActivity(c)).toLocaleString()}>(${age(lastActivity(c))})</span>${
             c.priority !== 5 ? html`<span class="prio" title="Priority: lower comes first">P${c.priority}</span>` : nothing}</h2>
           <span class="slot">${corner}</span>
@@ -454,7 +459,7 @@ class TopicBoard extends LitElement {
   }
 
   clickLock(cardId: string, e: PointerEvent) {
-    if ((e.target as Element).closest?.('.card-fold')) return; // folding isn't looking at it
+    if ((e.target as Element).closest?.('.card-fold, .head h2')) return; // folding isn't looking at it
     const part = (e.target as Element).closest?.('[data-sec]') as HTMLElement | null;
     this.locked_ = { card: cardId, key: part?.dataset.sec ?? null };
     this.refocus();
@@ -533,6 +538,11 @@ class TopicBoard extends LitElement {
     this.requestUpdate();
   }
 
+  // The card's project (its own, else its agent's), when there is one: before the agent badge.
+  projectBadge(c: Card) {
+    const p = c.project ?? this.state.agents?.[c.agent ?? '']?.project;
+    return p ? html`<span class="project-badge" title="Project">${p}</span>` : nothing;
+  }
   agentBadge(key?: string) {
     const a = this.state.agents?.[key ?? ''];
     return html`<span class="agent-badge" style=${themeStyle(a)}>${agentIcon(a)}${a?.name ?? key ?? '?'}</span>`;
@@ -656,15 +666,15 @@ class TopicBoard extends LitElement {
     /* Focused (hovered or typed in): a column of triangles down each side, pointing in. */
     .card { position: relative; }
     .card.selected::before, .card.selected::after {
-      content: ''; position: absolute; top: var(--teeth-top, 4px); height: var(--teeth-h, 0px); width: 7px;
-      background: light-dark(#8a8a90, #dcdce0); opacity: .45;
-      -webkit-mask-size: 7px 12px; mask-size: 7px 12px; -webkit-mask-repeat: repeat-y; mask-repeat: repeat-y; }
+      content: ''; position: absolute; top: var(--teeth-top, 4px); height: var(--teeth-h, 0px); width: 10px;
+      background: light-dark(#8a8a90, #dcdce0); opacity: .28;
+      -webkit-mask-size: 10px 16px; mask-size: 10px 16px; -webkit-mask-repeat: repeat-y; mask-repeat: repeat-y; }
     /* Small, dim teeth: under the mouse they sit 4px off the card; locked (a click, or typing) they touch it. */
-    .card.selected::before { left: -12px;
-      -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='12'%3E%3Cpolygon points='0,0 7,6 0,12'/%3E%3C/svg%3E");
-      mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='12'%3E%3Cpolygon points='0,0 7,6 0,12'/%3E%3C/svg%3E"); }
-    .card.selected.sticky::before { left: -8.5px; opacity: .7; }
-    .card.selected.sticky::after { right: -8.5px; opacity: .7; }
+    .card.selected::before { left: -15px;
+      -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='16'%3E%3Cpolygon points='0,0 10,8 0,16'/%3E%3C/svg%3E");
+      mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='16'%3E%3Cpolygon points='0,0 10,8 0,16'/%3E%3C/svg%3E"); }
+    .card.selected.sticky::before { left: -11.5px; opacity: .45; }
+    .card.selected.sticky::after { right: -11.5px; opacity: .45; }
     /* The bite: the teeth close straight in from where they hovered and stop at the card. No overshoot. */
     .card[data-bite].selected.sticky::before { animation: bite-left .14s ease-in; }
     .card[data-bite].selected.sticky::after { animation: bite-right .14s ease-in; }
@@ -681,17 +691,12 @@ class TopicBoard extends LitElement {
     /* Collapse all / expand all: double triangles in the cards' triangle column, just above the cards. */
     .fold-all { display: flex; gap: 2px; margin: -8px 0 -8px 12px; }
     .fold-all-btn { width: 26px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; cursor: pointer;
-      color: var(--muted); display: flex; align-items: center; justify-content: center; gap: 1px; }
+      color: var(--muted); display: flex; align-items: center; justify-content: center; }
     .fold-all-btn:hover { color: var(--fg); background: var(--card); }
-    .fold-all-btn i { width: 0; height: 0; border-left: 5px solid transparent; border-right: 5px solid transparent;
-      border-top: 7px solid currentColor; }
-    .fold-all-btn { flex-direction: column; }
-    .fold-all-btn i.right { border: 0; border-top: 5px solid transparent; border-bottom: 5px solid transparent;
-      border-left: 7px solid currentColor; }
-    .fold-all-btn.across { flex-direction: row; }
-    .card.selected::after { right: -12px;
-      -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='12'%3E%3Cpolygon points='7,0 0,6 7,12'/%3E%3C/svg%3E");
-      mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='12'%3E%3Cpolygon points='7,0 0,6 7,12'/%3E%3C/svg%3E"); }
+    .fold-all-btn svg { width: 16px; height: 16px; }
+    .card.selected::after { right: -15px;
+      -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='16'%3E%3Cpolygon points='10,0 0,8 10,16'/%3E%3C/svg%3E");
+      mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='16'%3E%3Cpolygon points='10,0 0,8 10,16'/%3E%3C/svg%3E"); }
     .gone { margin-top: 18px; display: flex; flex-direction: column; gap: 10px; }
     .gone .fold { align-self: flex-start; font-size: 13px; color: var(--muted); }
     .card.dismissed { opacity: .6; }
@@ -726,6 +731,9 @@ class TopicBoard extends LitElement {
     /* inline-block, not flex: its baseline is then its text's, so "Juniper" sits on the title's baseline. */
     .agent-badge { display: inline-block; line-height: 20px; height: 22px; box-sizing: border-box; font-size: 12px; font-weight: 600;
       padding: 0 7px 0 3px; border-radius: 5px; background: var(--agent-bg); color: var(--fg); border: 1px solid var(--agent-line); margin-right: 7px; }
+    .project-badge { display: inline-block; line-height: 20px; height: 22px; box-sizing: border-box; font-size: 12px; font-weight: 600;
+      padding: 0 7px; border-radius: 5px; color: var(--muted); border: 1px solid var(--line); margin-right: 7px; }
+    .head h2 { cursor: pointer; }
     .agent-badge img { width: 18px; height: 18px; vertical-align: middle; margin: -2px 4px 0 0; }
     .pick img, .menu img { width: 20px; height: 20px; }
     .initial { display: inline-block; width: 16px; height: 16px; border-radius: 50%; color: #fff; font-size: 10px; font-weight: 700;

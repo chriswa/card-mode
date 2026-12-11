@@ -91,9 +91,10 @@ leave this off (the board speaks plain HTTP).
 (agents use `board config`):
 
 - **Reachable from my phone** (`lan`): above.
-- **Draw an icon for each card** (`cardIcons`): Claude draws a small SVG icon
-  from each card's title, using `claude-print-daemon` if you have it, else
-  `claude -p` with Haiku. Off by default; each icon costs a short model call.
+- **Stamp each card** (`cardIcons`): Claude draws a small one-colour
+  pictogram of each card's title, shown at the card's top right, using
+  `claude-print-daemon` if you have it, else `claude -p` with Haiku. Off by
+  default; each stamp costs a short model call.
 - **Run at login** (macOS): the launchd service above.
 - `devWatch` (`board config devWatch true`, then `board service install`): the
   login service runs the server with `node --watch`, so it restarts on every

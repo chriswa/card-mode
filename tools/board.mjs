@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // The agent's side of Card Mode (the topic board).
 //
-//   board create --kind decision|question|update|concern --title T [--body B] [--priority N]   → prints the card id
+//   board create --kind decision|question|update|concern --title T [--body B] [--priority N] [--project P]   → prints the card id
+//        (--project overrides your registered project for this card)
 //        Priority: an integer, lower first (P1 most urgent). Pick P4–P10 yourself (default P5, which isn't shown); anything
 //        else only when the user asks for it, with --user-asked.
 //   board reply <card> <text> (--done [R] | --needs-you | --working W)
@@ -29,7 +30,8 @@
 //        collapse the thread into the body without losing details; the thread up to MSG folds away.
 //   board cards                                      every card, as JSON
 //   board inbox [--wait S]                           the user's events since last read (long-polls)
-//   board register --name N [--color blue|green|purple|orange|pink|teal] [--icon file.png]   → prints your key;
+//   board register --name N [--color blue|green|purple|orange|pink|teal] [--icon file.png] [--project P]   → prints your key;
+//        --project (optional) badges your cards with the project you're working in; --project "" clears it.
 //        set BOARD_AGENT to it (or pass --agent) for everything else
 //   board serve | restart                             start the board server detached if it isn't running / restart it
 //   board service [install|uninstall]               macOS: run the board at login under launchd (status without an argument)
@@ -138,7 +140,7 @@ const [o, rest] = opts(args);
 switch (cmd) {
   case 'create': {
     if (!me()) { console.error('board create: say which agent you are (--agent or $BOARD_AGENT)'); process.exit(2); }
-    const r = await post('/api/agent/create', { kind: o.kind, title: o.title, body: o.body ?? '', priority: priority(o) ?? 5, agent: me() });
+    const r = await post('/api/agent/create', { kind: o.kind, title: o.title, body: o.body ?? '', priority: priority(o) ?? 5, agent: me(), project: o.project });
     console.log(r.id);
     break;
   }
@@ -233,7 +235,7 @@ switch (cmd) {
   case 'register': {
     const fs = await import('node:fs');
     const icon = o.icon ? fs.readFileSync(o.icon).toString('base64') : undefined;
-    const r = await post('/api/agent/register', { name: o.name, color: o.color, icon });
+    const r = await post('/api/agent/register', { name: o.name, color: o.color, icon, project: o.project });
     console.log(r.key);
     break;
   }

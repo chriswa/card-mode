@@ -315,6 +315,36 @@ class TopicBoard extends LitElement {
     root.addEventListener('pointerdown', outside);
     root.addEventListener('focusin', outside);
     addEventListener('keydown', (e) => { if (e.key === 'Escape') this.pickerOpen = false; });
+    // The mouse in the side gutters (or the gaps between cards) hovers whatever is at the same height in the
+    // middle of the column, as if the pointer were centred: the section there, else the nearest card. Only
+    // for hovering: clicks in the gutter still let go of everything, and a lock or typing wins.
+    addEventListener('pointermove', (e) => {
+      if (this.locked_ || this.typing() || this.settingsOpen) return;
+      const path = e.composedPath();
+      if (path.some((n) => n instanceof HTMLElement && (n.tagName === 'ARTICLE' || n.tagName === 'HEADER' || n.classList.contains('filter-bar')))) return;
+      const main = this.shadowRoot?.querySelector('main');
+      if (!main) return;
+      const m = main.getBoundingClientRect();
+      if (e.clientY < m.top || e.clientY > m.bottom) return;
+      const hit = this.shadowRoot!.elementFromPoint(m.left + m.width / 2, e.clientY);
+      let card = hit?.closest<HTMLElement>('article.card[id]') ?? null;
+      let key: string | null = null;
+      if (card) key = hit?.closest<HTMLElement>('[data-sec]')?.dataset.sec ?? null;
+      else { // a gap: the nearer card, whole
+        let best = Infinity;
+        for (const c of main.querySelectorAll<HTMLElement>(':scope > article.card[id]')) {
+          const r = c.getBoundingClientRect();
+          const d = e.clientY < r.top ? r.top - e.clientY : e.clientY > r.bottom ? e.clientY - r.bottom : 0;
+          if (d < best) { best = d; card = c; }
+        }
+      }
+      const id = card ? card.id.slice(5) : null;
+      if (id === this.hovered && (key ?? null) === (this.section?.card === id ? this.section.key : null)) return;
+      this.hovered = id;
+      this.section = id && key ? { card: id, key } : null;
+      this.refocus();
+      if (card && this.selected === id) setTeeth(card, this.focusPart(card));
+    }, { passive: true });
     // ⌥F (Option-F; Alt-F elsewhere): the collapse/expand-all button, from anywhere, even while typing or
     // with a card locked, so folding can be tried against the scroll lock.
     addEventListener('keydown', (e) => {

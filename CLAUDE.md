@@ -72,6 +72,8 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   it, the *section* under the mouse (`data-sec`: head, ready, body, body-ui,
   ask, waiting, reply, `m:<msgId>`) is the scroll anchor; a spacer above the
   list absorbs upward shifts. Typing anchors the reply box's bottom.
+- With nothing focused, the page still holds still: `midAnchor()` anchors whatever
+  section/card is at the middle of the window (no teeth).
 - **Sawtooth teeth** (dim) beside the anchored section: whole 12px
   teeth, min 1, centred on it. Hover = 4px gap; click-lock or typing =
   touching the card, with a short no-overshoot "bite" on every click. Click

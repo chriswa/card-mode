@@ -343,7 +343,7 @@ class TopicBoard extends LitElement {
     if (changed.has('selected') && this.pinned && changed.get('selected') === this.pinned && this.selected !== this.pinned) this.pinned = null;
     if (changed.has('selected')) this.frozenPriority = this.state.cards.find((c) => c.id === this.selected)?.priority;
     const el = this.selected ? this.shadowRoot?.getElementById(`card-${this.selected}`) : null;
-    if (!el) { this.anchor = undefined; return; }
+    if (!el) { this.anchor = this.midAnchor(); return; }
     // Hold still the part the user is on (see focusPart); while typing, the reply box's bottom.
     const part = this.focusPart(el);
     const typing = part?.dataset.sec === 'reply' && !!(this.shadowRoot!.activeElement && el.contains(this.shadowRoot!.activeElement));
@@ -420,6 +420,27 @@ class TopicBoard extends LitElement {
     }
     if (next < Infinity) this.clock = window.setTimeout(() => this.requestUpdate(), Math.max(0, next - now) + 50);
   }
+  // With nothing held, the view still shouldn't jump: hold whatever is at the middle of the window (the
+  // section under that point, else its card). Not while the spacer above is borrowed (it is being given back).
+  private midAnchor(): typeof this.anchor {
+    if (this.topSpace || !this.shadowRoot) return undefined;
+    const y = innerHeight / 2;
+    let hit = this.shadowRoot.elementFromPoint(innerWidth / 2, y);
+    let card = hit?.closest<HTMLElement>('article.card[id]');
+    if (!card) { // the middle falls in a gap or margin: the card nearest it
+      let best = Infinity;
+      for (const c of this.shadowRoot.querySelectorAll<HTMLElement>('main article.card[id]')) {
+        const r = c.getBoundingClientRect();
+        const d = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
+        if (d < best) { best = d; card = c; hit = c; }
+      }
+    }
+    if (!card) return undefined;
+    const part = hit?.closest<HTMLElement>('[data-sec]');
+    const at = (part && card.contains(part) ? part : card).getBoundingClientRect().top;
+    return { id: card.id.slice(5), key: part && card.contains(part) ? part.dataset.sec : undefined, edge: 'top', at };
+  }
+
   // Hold the anchored part where it was (see willUpdate). Run after every render, and every frame while
   // card heights animate.
   private hold() {

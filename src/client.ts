@@ -47,6 +47,10 @@ function setTeeth(card: HTMLElement, part?: HTMLElement | null) {
   card.style.setProperty('--teeth-h', `${teeth}px`);
 }
 
+// A funnel, for the project filter.
+const funnelIcon = svg`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round">
+  <path d="M2 3h12l-4.6 5.4v4.1l-2.8 1.4V8.4z"/></svg>`;
+
 // Collapse all / expand all, the way VS Code draws them: a stack of boxes with a minus or a plus.
 const foldAllIcon = (expand: boolean) => svg`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3">
   <path d="M4.5 2.5h8a1 1 0 0 1 1 1v8"/><rect x="2.5" y="4.5" width="9" height="9" rx="1"/>
@@ -169,7 +173,7 @@ function fit(ta: HTMLTextAreaElement) {
 }
 
 class TopicBoard extends LitElement {
-  static properties = { state: { state: true }, stale: { state: true }, showGone: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, hideWorking: { state: true }, locked: { state: true }, settingsOpen: { state: true } };
+  static properties = { state: { state: true }, stale: { state: true }, showGone: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, hideWorking: { state: true }, projectFilter: { state: true }, filterOpen: { state: true }, locked: { state: true }, settingsOpen: { state: true } };
   // `declare`, not initialized fields: a class field would shadow Lit's reactive accessor.
   declare state: State;
   declare shown: Map<string, number>; // how many folded messages each card is showing
@@ -184,6 +188,8 @@ class TopicBoard extends LitElement {
   private hovered: string | null = null; // the card under the mouse
   declare sticky: boolean;
   declare starterAgent: string | null; // who the next new topic goes to
+  declare projectFilter: string | null; // show only this project's cards (null: all)
+  declare filterOpen: boolean; // the project filter row is showing
   declare pickerOpen: boolean; // the focus came from a click or a form control, not just the mouse passing
   private pinned: string | null = null; // a topic the user just started: on top until focus leaves it
   private topSpace = 0; // room borrowed above the board so the selected card needn't move up
@@ -205,6 +211,8 @@ class TopicBoard extends LitElement {
     this.pickerOpen = false;
     setInterval(() => this.requestUpdate(), 30_000); // ages tick over
     try { this.hideWorking = !!localStorage.getItem('hideWorking'); } catch { this.hideWorking = false; }
+    try { this.projectFilter = localStorage.getItem('projectFilter') || null; } catch { this.projectFilter = null; }
+    this.filterOpen = false;
     // A click outside every card takes the cursor out of any reply box (which held its card).
     addEventListener('pointerdown', (e) => {
       if (e.composedPath().some((n) => n instanceof HTMLElement && n.tagName === 'ARTICLE' && n.id)) return;
@@ -383,6 +391,7 @@ class TopicBoard extends LitElement {
     const prio = (c: Card) => (c.id === this.pinned ? -Infinity : c.id === this.selected ? this.frozenPriority ?? c.priority : c.priority);
     const shown = this.state.cards
       .filter((c) => !only || c.agent === only)
+      .filter((c) => !this.projectFilter || this.cardProject(c) === this.projectFilter || c.id === this.selected)
       .filter((c) => !this.hideWorking || !(c.working || c.waiting) || c.id === this.selected)
       .sort((a, b) => prio(a) - prio(b) || (b.created ?? '').localeCompare(a.created ?? ''));
     shown.forEach(feed);
@@ -393,6 +402,9 @@ class TopicBoard extends LitElement {
         ${this.stale ? html`<button class="pill stale" data-tip="This page has changed: reload when ready (drafts are kept)" @click=${reloadPage}>Reload</button>` : nothing}
         <span class="spacer"></span>
         ${this.settingsOpen ? nothing : html`
+          <button class="fold-all-btn filter-btn ${this.filterOpen ? 'inverted' : this.projectFilter ? 'active' : ''}"
+            data-tip=${this.projectFilter ? `Showing ${this.projectFilter} only` : 'Filter by project'} aria-label="Filter by project"
+            @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => { this.filterOpen = !this.filterOpen; }}>${funnelIcon}</button>
           <span class="fold-all"><button class="fold-all-btn" data-tip="Collapse all" aria-label="Collapse all" @pointerdown=${(e: Event) => e.preventDefault()}
             @click=${() => this.setCollapsed(shown, true)}>${foldAllIcon(false)}</button>
           <button class="fold-all-btn" data-tip="Expand all" aria-label="Expand all" @pointerdown=${(e: Event) => e.preventDefault()}
@@ -406,6 +418,7 @@ class TopicBoard extends LitElement {
       ${this.locked ? html`<p class="locked">This browser doesn't have the board's key yet. Ask any Claude session in Card
         Mode for the board's link (or type <code>/card-mode</code> in one), and open that once: this browser remembers it.</p>` : nothing}
       ${this.settingsOpen ? this.settingsSheet() : html`
+      ${this.filterOpen ? this.filterBar() : nothing}
       <main @pointermove=${(e: PointerEvent) => this.gapMove(e)}
         @pointerleave=${() => { if (!this.locked_) { this.hovered = null; this.section = null; this.refocus(); } }}>
         <div id="top-space"></div>
@@ -630,8 +643,25 @@ class TopicBoard extends LitElement {
       : svg`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 6.5a1.5 1.5 0 0 1 1.5-1.5h4.6l2 2.2h8.4A1.5 1.5 0 0 1 21 8.7v9.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/></svg>`}</span>`;
   }
 
+  // Which project's cards to show: all, or one. A row of choices under the top bar, opened by the funnel.
+  cardProject(c: Card) { return c.project ?? this.state.agents?.[c.agent ?? '']?.project; }
+  filterBar() {
+    const names = new Set<string>(Object.keys(this.state.projects ?? {}));
+    for (const a of Object.values(this.state.agents ?? {})) if (a.project) names.add(a.project);
+    for (const c of this.state.cards) { const p = this.cardProject(c); if (p) names.add(p); }
+    const pick = (p: string | null) => {
+      this.projectFilter = p;
+      try { localStorage.setItem('projectFilter', p ?? ''); } catch {}
+    };
+    return html`<nav class="filter-bar">
+      <button class="chip ${this.projectFilter ? '' : 'on'}" @click=${() => pick(null)}>All projects</button>
+      ${[...names].sort().map((p) => html`<button class="chip ${this.projectFilter === p ? 'on' : ''}" @click=${() => pick(p)}>
+        ${this.projectMark(p)}${p}</button>`)}
+    </nav>`;
+  }
+
   // The card's project (its own, else its agent's), when there is one: before the agent badge.
-  projectBadge(c: Card) { return this.projectMark(c.project ?? this.state.agents?.[c.agent ?? '']?.project); }
+  projectBadge(c: Card) { return this.projectMark(this.cardProject(c)); }
   agentBadge(key?: string) {
     const a = this.state.agents?.[key ?? ''];
     return html`<span class="agent-badge" style=${themeStyle(a)}>${agentIcon(a)}${a?.name ?? key ?? '?'}</span>`;
@@ -793,6 +823,15 @@ class TopicBoard extends LitElement {
       color: var(--muted); display: flex; align-items: center; justify-content: center; }
     .fold-all-btn:hover { color: var(--fg); background: var(--card); }
     .fold-all-btn svg { width: 16px; height: 16px; }
+    .fold-all-btn.inverted { background: var(--fg); color: var(--bg); }
+    .fold-all-btn.active { color: var(--accent); } /* a project filter is on (row closed) */
+    .filter-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+    .chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 15px; font-size: 13px;
+      border: 1px solid var(--line); background: none; color: var(--fg); cursor: pointer; }
+    .chip:hover { border-color: var(--muted); }
+    .chip.on { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+    .chip .project-badge { margin: 0; width: 18px; height: 18px; vertical-align: 0; }
+    .chip .project-badge img, .chip .project-badge svg { width: 18px; height: 18px; }
     .card.selected::after { right: -15px;
       -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='16'%3E%3Cpolygon points='10,0 0,8 10,16'/%3E%3C/svg%3E");
       mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='16'%3E%3Cpolygon points='10,0 0,8 10,16'/%3E%3C/svg%3E"); }

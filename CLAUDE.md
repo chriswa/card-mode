@@ -80,7 +80,10 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   not when the click is selecting text). A small dim triangle after the title (`.fold-mark`) shows the state (the old
   big triangle was removed for space). `.fold` is the class of the small text links in threads.
 - Collapse all / Expand all are VS Code-style icons (stacked boxes with − / +)
-  in the top bar, left of Hide working.
+  in the top bar, left of Hide working. Left of them, a funnel opens a row of
+  project chips (All projects, or one: icon + name); the choice is kept per
+  browser (localStorage `projectFilter`), and the funnel turns accent-coloured
+  while a filter is on with the row closed.
 - Title row order: P-badge (not P5), project badge, agent badge
   (hidden under `?agent=`), title … age (right-aligned), buttons, stamp.
 - Project badges are icon-only (any colours), the name in the tooltip. The

@@ -547,9 +547,8 @@ class TopicBoard extends LitElement {
   card(c: Card, gone = false) {
     const proposing = !gone && !!c.dismissProposal;
     // One reserved corner, in order of what matters most: Dismiss, Update, Summarize.
-    const lastFromAgent = c.thread.at(-1)?.role === 'agent';
     // The corner: Dismiss or Update (whichever applies, Dismiss first), and Summarize beside it
-    // whenever there's a thread to fold and the agent had the last word.
+    // whenever there's a thread to fold.
     const primary = gone ? nothing : proposing
       ? html`<button class="corner" @click=${() => post(`/api/user/dismiss/${c.id}`)}>Dismiss</button>`
       : c.pendingEdit

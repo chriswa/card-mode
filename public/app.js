@@ -1181,19 +1181,19 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
         ${n.filter(r=>!gu(r)).map(r=>this.card(r))}
         ${n.some(gu)?O`<h3 class="section">Snoozed</h3>${n.filter(gu).map(r=>this.card(r))}`:k}
         ${this.graveyard()}
-      </main>`}`}card(e,n=!1){let r=!n&&!!e.dismissProposal,i=e.thread.at(-1)?.role==="agent",o=n?k:r?O`<button class="corner" @click=${()=>Ai(`/api/user/dismiss/${e.id}`)}>Dismiss</button>`:e.pendingEdit?O`<button class="corner update" data-tip="The agent has rewritten this card: take it" @click=${()=>Ai(`/api/user/takeEdit/${e.id}`)}>Update</button>`:k,s=!n&&e.thread.length&&!e.summarizing?O`<button class="corner quiet" data-tip="Fold this thread into the card" @click=${()=>Ai(`/api/user/summarize/${e.id}`)}>Summarize</button>`:k,a=O`${s}${o}`,u=e.ask?ql.get(e.ask.surfaceId):void 0;return O`
+      </main>`}`}card(e,n=!1){let r=!n&&!!e.dismissProposal,i=n?k:r?O`<button class="corner" @click=${()=>Ai(`/api/user/dismiss/${e.id}`)}>Dismiss</button>`:e.pendingEdit?O`<button class="corner update" data-tip="The agent has rewritten this card: take it" @click=${()=>Ai(`/api/user/takeEdit/${e.id}`)}>Update</button>`:k,o=!n&&e.thread.length&&!e.summarizing?O`<button class="corner quiet" data-tip="Fold this thread into the card" @click=${()=>Ai(`/api/user/summarize/${e.id}`)}>Summarize</button>`:k,s=O`${o}${i}`,a=e.ask?ql.get(e.ask.surfaceId):void 0;return O`
       <article id="card-${e.id}" @focusin=${()=>this.refocus()} @focusout=${()=>setTimeout(()=>this.refocus())}
         @pointerenter=${()=>{this.hovered=e.id,this.refocus()}}
-        @pointerleave=${c=>{this.hovered=this.cardNear(c),this.section=null,this.refocus()}}
-        @pointermove=${c=>this.hoverSection(e.id,c)}
-        @pointerdown=${c=>this.clickLock(e.id,c)}
+        @pointerleave=${u=>{this.hovered=this.cardNear(u),this.section=null,this.refocus()}}
+        @pointermove=${u=>this.hoverSection(e.id,u)}
+        @pointerdown=${u=>this.clickLock(e.id,u)}
         class="card ${this.selected===e.id?"selected":""} ${this.selected===e.id&&this.sticky?"sticky":""} ${this.collapsed.has(e.id)?"collapsed":""} ${n?"dismissed":""} ${r?"proposed":""} ${!n&&Qv(e)?"turn":""} ${e.working||e.waiting?"busy":""}" data-kind=${e.kind} style=${zs(this.state.agents?.[e.agent??""])}>
         ${this.stamp(e,n)}
         <div class="head" data-sec="head">
-          <h2><span class="title-hit" @click=${c=>this.titleClick(e.id,c)}>${gu(e)?O`<span class="snooze" data-tip=${new Date(e.snooze.until).toLocaleString()}>${d4(e.snooze)}</span>`:k}${e.priority!==5?O`<span class="prio" data-tip="Priority: lower comes first">P${e.priority}</span>`:k}${this.projectBadge(e)}${this.onlyAgent?k:this.agentBadge(e.agent)}${(e.working||e.waiting)&&!n?O`<span class="working-spin" data-tip=${e.working?`Working: ${e.working}`:"Waiting for the agent"}>${s0}</span>`:k}${e.title||O`<span class="untitled">Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></h2>
-          <span class="slot">${a}</span>
+          <h2><span class="title-hit" @click=${u=>this.titleClick(e.id,u)}>${gu(e)?O`<span class="snooze" data-tip=${new Date(e.snooze.until).toLocaleString()}>${d4(e.snooze)}</span>`:k}${e.priority!==5?O`<span class="prio" data-tip="Priority: lower comes first">P${e.priority}</span>`:k}${this.projectBadge(e)}${this.onlyAgent?k:this.agentBadge(e.agent)}${(e.working||e.waiting)&&!n?O`<span class="working-spin" data-tip=${e.working?`Working: ${e.working}`:"Waiting for the agent"}>${s0}</span>`:k}${e.title||O`<span class="untitled">Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></h2>
+          <span class="slot">${s}</span>
         </div>
-        ${this.collapsed.has(e.id)?k:this.cardBody(e,n,r,u)}
+        ${this.collapsed.has(e.id)?k:this.cardBody(e,n,r,a)}
       </article>`}cardBody(e,n,r,i){return O`
         ${r?O`<div class="ready" data-sec="ready"><span class="ready-tag">✓ Ready to dismiss</span>${e.dismissProposal.reason?O`<span class="ready-why">${e.dismissProposal.reason}</span>`:k}</div>`:k}
         ${e.body?O`<p class="body" data-sec="body">${e.body}${u0(e.created)}</p>`:k}

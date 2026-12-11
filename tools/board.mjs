@@ -32,6 +32,7 @@
 //   board register --name N [--color blue|green|purple|orange|pink|teal] [--icon file.png]   → prints your key;
 //        set BOARD_AGENT to it (or pass --agent) for everything else
 //   board serve | restart                             start the board server detached if it isn't running / restart it
+//   board service [install|uninstall]               macOS: run the board at login under launchd (status without an argument)
 //   board url [--agent K]                            the link to give the user (it carries the board's token)
 //   board config [key [value]]                       list or set settings (lan true: reachable from a phone)
 //   board next                                       wait for the user's next events, print them, exit
@@ -80,6 +81,57 @@ function priority(o) {
   return n;
 }
 const readStdin = async () => { let s = ''; for await (const c of process.stdin) s += c; return s; };
+
+
+// ---------- the login service (macOS launchd) ----------
+const LABEL = 'com.card-mode.board';
+const PLIST = pathMod.join(os.homedir(), 'Library', 'LaunchAgents', `${LABEL}.plist`);
+const xml = (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+function serviceState() {
+  if (!fsSync.existsSync(PLIST)) return { installed: false };
+  const text = fsSync.readFileSync(PLIST, 'utf8');
+  const strings = [...text.matchAll(/<string>([^<]*)<\/string>/g)].map((m) => m[1].replace(/&lt;/g, '<').replace(/&amp;/g, '&'));
+  return { installed: true, plist: PLIST, serverPath: strings.find((x) => x.endsWith('server.mjs')) };
+}
+async function serviceInstall(root) {
+  const { execSync } = await import('node:child_process');
+  const uid = process.getuid();
+  const settings = (() => { try { return JSON.parse(fsSync.readFileSync(pathMod.join(DATA_DIR, 'config.json'), 'utf8')); } catch { return {}; } })();
+  // devWatch: the service runs `node --watch`, restarting the server on every save (for hacking on it).
+  const args = [process.execPath, ...(settings.devWatch ? ['--watch'] : []), pathMod.join(root, 'server.mjs')];
+  const env = { CARD_MODE_SERVICE: '1', HOME: os.homedir(), SHELL: process.env.SHELL || '/bin/zsh', PATH: process.env.PATH || '/usr/bin:/bin',
+    ...(process.env.BOARD_DATA && { BOARD_DATA: process.env.BOARD_DATA }), ...(process.env.BOARD_PORT && { BOARD_PORT: process.env.BOARD_PORT }) };
+  const log = pathMod.join(DATA_DIR, 'server.log');
+  fsSync.mkdirSync(pathMod.dirname(PLIST), { recursive: true });
+  fsSync.mkdirSync(DATA_DIR, { recursive: true });
+  fsSync.writeFileSync(PLIST, `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+ <key>Label</key><string>${LABEL}</string>
+ <key>ProgramArguments</key><array>${args.map((a) => `<string>${xml(a)}</string>`).join('')}</array>
+ <key>WorkingDirectory</key><string>${xml(root)}</string>
+ <key>EnvironmentVariables</key><dict>${Object.entries(env).map(([k, v]) => `<key>${k}</key><string>${xml(v)}</string>`).join('')}</dict>
+ <key>RunAtLoad</key><true/>
+ <key>KeepAlive</key><true/>
+ <key>StandardOutPath</key><string>${xml(log)}</string>
+ <key>StandardErrorPath</key><string>${xml(log)}</string>
+</dict></plist>
+`);
+  try { execSync(`launchctl bootout gui/${uid}/${LABEL}`, { stdio: 'ignore' }); } catch {}
+  // A board running detached gives way to the service.
+  try { execSync(`lsof -ti tcp:${PORT} -sTCP:LISTEN | xargs kill`, { stdio: 'ignore' }); } catch {}
+  await new Promise((r) => setTimeout(r, 500));
+  execSync(`launchctl bootstrap gui/${uid} ${JSON.stringify(PLIST)}`);
+}
+async function serviceUninstall(root) {
+  const { execSync, spawn } = await import('node:child_process');
+  try { execSync(`launchctl bootout gui/${process.getuid()}/${LABEL}`, { stdio: 'ignore' }); } catch {}
+  fsSync.rmSync(PLIST, { force: true });
+  await new Promise((r) => setTimeout(r, 500));
+  // Keep the board up, detached, so open pages and agents carry on.
+  const log = fsSync.openSync(pathMod.join(DATA_DIR, 'server.log'), 'a');
+  spawn(process.execPath, [pathMod.join(root, 'server.mjs')], { cwd: root, detached: true, stdio: ['ignore', log, log], env: { ...process.env, CARD_MODE_SERVICE: '' } }).unref();
+}
 
 const [o, rest] = opts(args);
 switch (cmd) {
@@ -185,6 +237,9 @@ switch (cmd) {
     break;
   }
   // The board server runs detached, owned by no session; any agent can (re)start it.
+  // The board server. With the login service installed (macOS, `board service install`) launchd owns
+  // it; otherwise it runs detached, owned by no session. Either way `serve` makes sure the one running
+  // is this code (after a plugin update it restarts the old one), and `restart` restarts it.
   case 'serve':
   case 'restart': {
     const fs = await import('node:fs');
@@ -192,17 +247,40 @@ switch (cmd) {
     const { spawn, execSync } = await import('node:child_process');
     const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
     const up = async () => { try { await fetch(base + '/'); return true; } catch { return false; } };
-    if (cmd === 'restart') {
-      try { execSync(`lsof -ti tcp:${PORT} -sTCP:LISTEN | xargs kill`); } catch {}
-      for (let i = 0; i < 20 && (await up()); i++) await new Promise((r) => setTimeout(r, 100));
+    const info = async () => { try { return await (await api('/api/info')).json(); } catch { return null; } };
+    const service = serviceState();
+    if (service.installed && service.serverPath !== path.join(root, 'server.mjs')) {
+      console.log(`the login service ran ${service.serverPath}; pointing it at this copy`);
+      await serviceInstall(root);
+    } else if (service.installed) {
+      if (cmd === 'restart' || !(await up())) execSync(`launchctl kickstart -k gui/${process.getuid()}/${LABEL}`);
+    } else {
+      const running = await info();
+      const stale = running && running.root !== root;
+      if (stale) console.log(`the running board is from ${running.root}; restarting it from this copy`);
+      if (cmd === 'restart' || stale) {
+        try { execSync(`lsof -ti tcp:${PORT} -sTCP:LISTEN | xargs kill`); } catch {}
+        for (let i = 0; i < 20 && (await up()); i++) await new Promise((r) => setTimeout(r, 100));
+      }
+      if (!(await up())) {
+        fs.mkdirSync(DATA_DIR, { recursive: true });
+        const log = fs.openSync(path.join(DATA_DIR, 'server.log'), 'a');
+        spawn(process.execPath, [path.join(root, 'server.mjs')], { cwd: root, detached: true, stdio: ['ignore', log, log] }).unref();
+      }
     }
-    if (await up()) { console.log(`running: ${base}/`); break; }
-    const dataDir = DATA_DIR;
-    fs.mkdirSync(dataDir, { recursive: true });
-    const log = fs.openSync(path.join(dataDir, 'server.log'), 'a');
-    spawn(process.execPath, [path.join(root, 'server.mjs')], { cwd: root, detached: true, stdio: ['ignore', log, log] }).unref();
     for (let i = 0; i < 50 && !(await up()); i++) await new Promise((r) => setTimeout(r, 100));
-    console.log((await up()) ? `started: ${base}/` : `failed to start: see ${path.join(dataDir, 'server.log')}`);
+    console.log((await up()) ? `running: ${base}/${serviceState().installed ? ' (login service)' : ''}` : `failed to start: see ${path.join(DATA_DIR, 'server.log')}`);
+    break;
+  }
+  // The login service (macOS): launchd starts the board at login and keeps it running, so no Claude
+  // session has to. `install` points it at this copy of the code; `uninstall` removes it and leaves the
+  // board running detached; `status` says whether it's installed.
+  case 'service': {
+    const root = pathMod.join(pathMod.dirname(fileURLToPath(import.meta.url)), '..');
+    if (process.platform !== 'darwin') { console.error('board service: macOS only (elsewhere, board serve)'); process.exit(2); }
+    if (rest[0] === 'install') { await serviceInstall(root); console.log(`installed: ${PLIST} (the board starts at login)`); }
+    else if (rest[0] === 'uninstall') { await serviceUninstall(root); console.log('removed the login service; the board keeps running until you log out'); }
+    else console.log(JSON.stringify(serviceState(), null, 1));
     break;
   }
   // Wait for the user's next events, print them, exit: run in the background, its exit wakes the agent.

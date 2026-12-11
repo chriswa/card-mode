@@ -13,6 +13,7 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 
 export const PORT = Number(process.env.BOARD_PORT || 48231);
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -32,6 +33,15 @@ const TOKEN = fs.readFileSync(TOKEN_FILE, 'utf8').trim();
 // Settings (`board config`): `lan: true` also listens on the local network, for a phone.
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 const config = (() => { try { return JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')); } catch { return {}; } })();
+// The settings the Settings panel shows. `restart`: the server must restart to take it up.
+const SETTINGS = {
+  lan: { label: 'Reachable from my phone (local network)', restart: true },
+  cardIcons: { label: 'Draw an icon for each card (uses Claude)', restart: false },
+};
+const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude-plugin', 'plugin.json'), 'utf8')).version;
+// Running as the login service (launchd sets this in the service's environment).
+const AS_SERVICE = process.env.CARD_MODE_SERVICE === '1';
+const PLIST = path.join(os.homedir(), 'Library', 'LaunchAgents', 'com.card-mode.board.plist');
 const LAN = process.env.BOARD_LAN === '1' || config.lan === true;
 const lanAddresses = () => Object.values(os.networkInterfaces()).flat()
   .filter((a) => a && a.family === 'IPv4' && !a.internal).map((a) => a.address);
@@ -75,7 +85,8 @@ function publicState() {
   const agents = state.agents;
   // The last 10 dismissed, newest first: shown collapsed at the bottom, revived by a reply.
   const dismissed = state.cards.filter((c) => c.dismissed).sort((a, b) => (b.dismissedAt ?? '').localeCompare(a.dismissedAt ?? '')).slice(0, 10);
-  return { cards: state.cards.filter((c) => !c.dismissed), order: state.order, dismissed, agents };
+  return { cards: state.cards.filter((c) => !c.dismissed), order: state.order, dismissed, agents,
+    settings: { cardIcons: config.cardIcons === true } };
 }
 
 // ---------- live updates ----------
@@ -91,6 +102,7 @@ for (const f of ['app.js', 'index.html']) {
 }
 function changed() {
   save();
+  drawIcons();
   const data = `data: ${JSON.stringify(publicState())}\n\n`;
   for (const res of streams) res.write(data);
 }
@@ -236,8 +248,73 @@ function retarget(message, surfaceId) {
   return m;
 }
 
+// ---------- card icons (setting cardIcons) ----------
+// Each card gets a small SVG icon drawn by Claude from its title, redrawn when the title changes.
+// Shown through <img src="data:…">, where an SVG can't run script or load anything.
+const drawing = new Set();
+let claudeCmd; // found once: claude-print-daemon (fast, keeps Claude warm), else claude
+function findClaude() {
+  if (claudeCmd !== undefined) return claudeCmd;
+  try {
+    const shell = process.env.SHELL || '/bin/zsh';
+    const out = execFileSync(shell, ['-ilc', 'command -v claude-print-daemon || command -v claude'], { encoding: 'utf8', timeout: 10000 });
+    claudeCmd = out.trim().split('\n').pop() || null;
+  } catch { claudeCmd = null; }
+  return claudeCmd;
+}
+function drawIcons() {
+  if (config.cardIcons !== true) return;
+  for (const c of state.cards) {
+    if (c.dismissed || !c.title || c.iconFor === c.title || drawing.has(c.id)) continue;
+    drawing.add(c.id);
+    drawIcon(c.title).then((svg) => {
+      drawing.delete(c.id);
+      if (!svg) { c.iconFor = c.title; return; } // don't retry this title
+      c.icon = svg; c.iconFor = c.title;
+      changed();
+    });
+  }
+}
+function drawIcon(title) {
+  const cmd = findClaude();
+  if (!cmd) return Promise.resolve(null);
+  const prompt = 'Draw a small, simple, flat icon for a card titled: ' + JSON.stringify(title) +
+    '. Reply with only one <svg> element (viewBox="0 0 24 24", at most 6 shapes, no text, no script, no external ' +
+    'references), using a few bold colours that read on light and dark backgrounds.';
+  const file = path.join(os.tmpdir(), `card-mode-icon-${crypto.randomUUID()}.txt`);
+  fs.writeFileSync(file, prompt);
+  const args = cmd.endsWith('claude-print-daemon')
+    ? ['ask', '--tag', 'card-mode-icon', '-m', 'haiku', '--no-thinking', file]
+    : ['-p', '--model', 'haiku', '--output-format', 'json', fs.readFileSync(file, 'utf8')];
+  return new Promise((resolve) => {
+    execFile(cmd, args, { timeout: 60000, maxBuffer: 1 << 20 }, (err, stdout) => {
+      fs.rmSync(file, { force: true });
+      if (err) return resolve(null);
+      let text = stdout;
+      try { text = JSON.parse(stdout).result ?? stdout; } catch {}
+      const svg = /<svg[\s\S]*?<\/svg>/i.exec(text)?.[0];
+      resolve(svg && svg.length < 20000 && !/<script|\son\w+=|href=["']?https?:/i.test(svg) ? svg : null);
+    });
+  });
+}
+
+// ---------- restarting itself ----------
+// After a setting that needs it: under launchd, exiting is enough (it starts us again); otherwise
+// start a fresh copy once this one has let go of the port.
+function restartSoon() {
+  setTimeout(() => {
+    if (!AS_SERVICE) {
+      const log = fs.openSync(path.join(DATA_DIR, 'server.log'), 'a');
+      spawn(process.execPath, ['-e', `setTimeout(()=>require('child_process').spawn(process.argv[1],[process.argv[2]],{detached:true,stdio:'ignore',env:process.env}).unref(),800)`,
+        process.execPath, path.join(ROOT, 'server.mjs')], { detached: true, stdio: ['ignore', log, log], env: process.env }).unref();
+    }
+    server.close();
+    process.exit(0);
+  }, 200);
+}
+
 // ---------- HTTP ----------
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.map': 'application/json', '.svg': 'image/svg+xml' };
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.map': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 const MAX_BODY = 2 * 1024 * 1024; // icons are the largest thing posted
 function body(req) {
   return new Promise((resolve, reject) => {
@@ -263,6 +340,32 @@ const server = http.createServer(async (req, res) => {
     // The page itself (no data in it) is open; the board's data and actions need the token.
     if ((parts[0] === 'api' || parts[0] === 'icons') && !authorized(req, url)) return json(res, 401, { error: 'token required' });
     if (url.pathname === '/api/state') return json(res, 200, publicState());
+    // Which server this is: `board serve` restarts one started from other code (an older plugin version).
+    if (url.pathname === '/api/info') return json(res, 200, { root: ROOT, version: VERSION, service: AS_SERVICE, pid: process.pid });
+    // The Settings panel.
+    if (url.pathname === '/api/settings' && req.method === 'GET') {
+      return json(res, 200, { settings: Object.entries(SETTINGS).map(([key, s]) => ({ key, ...s, value: config[key] === true })),
+        service: AS_SERVICE, serviceInstalled: fs.existsSync(PLIST), platform: process.platform });
+    }
+    if (url.pathname === '/api/settings' && req.method === 'POST') {
+      const b = await body(req);
+      if (!Object.hasOwn(SETTINGS, b.key) || typeof b.value !== 'boolean') return json(res, 400, { error: 'unknown setting' });
+      config[b.key] = b.value;
+      fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 1) + '\n');
+      json(res, 200, { restarting: SETTINGS[b.key].restart });
+      if (SETTINGS[b.key].restart) restartSoon(); else changed();
+      return;
+    }
+    // Run at login (macOS): install or remove the launchd service. tools/board.mjs does the work from
+    // outside, since it has to stop this very process.
+    if (url.pathname === '/api/service' && req.method === 'POST') {
+      const b = await body(req);
+      if (process.platform !== 'darwin') return json(res, 400, { error: 'login service is macOS only' });
+      const log = fs.openSync(path.join(DATA_DIR, 'server.log'), 'a');
+      spawn(process.execPath, [path.join(ROOT, 'tools', 'board.mjs'), 'service', b.install ? 'install' : 'uninstall'],
+        { detached: true, stdio: ['ignore', log, log], env: { ...process.env, CARD_MODE_SERVICE: '' } }).unref();
+      return json(res, 202, { ok: true });
+    }
     if (url.pathname === '/api/connect') {
       // For the page's phone QR code: this board's addresses on the local network, when it listens there.
       return json(res, 200, { lan: LAN, urls: LAN ? lanAddresses().map((ip) => `http://${ip}:${PORT}/?t=${TOKEN}`) : [] });

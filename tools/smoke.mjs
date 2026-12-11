@@ -38,6 +38,15 @@ try {
   ok((await post('/api/agent/__proto__/c1', {})).status === 404, 'no prototype lookups as actions');
   ok(String(board(null, 'url', '--agent', 'alice')).startsWith(`${base}/?t=${token()}&agent=alice`), 'board url gives the link with the token');
 
+  // Settings and identity
+  const info = await (await fetch(base + '/api/info', authed())).json();
+  ok(info.root === ROOT && typeof info.version === 'string', '/api/info names the code the server runs');
+  ok((await post('/api/settings', { key: 'nope', value: true })).status === 400, 'unknown settings are refused');
+  ok((await post('/api/settings', { key: 'cardIcons', value: 'yes' })).status === 400, 'settings take true/false only');
+  const st = await (await fetch(base + '/api/settings', authed())).json();
+  ok(st.settings.some((x) => x.key === 'lan') && st.settings.some((x) => x.key === 'cardIcons'), 'the settings list lan and cardIcons');
+  ok((await fetch(base + '/manifest.webmanifest')).headers.get('content-type') === 'application/manifest+json', 'the web app manifest is served');
+
   // Agents
   ok(board(null, 'register', '--name', 'Alice', '--color', 'green', '--icon', path.join(ROOT, 'samples/juniper.png')) === 'alice', 'register Alice with an icon');
   ok(board(null, 'register', '--name', 'Bob', '--color', 'purple') === 'bob', 'register Bob without one');

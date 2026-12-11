@@ -22,6 +22,7 @@ type Agent = { key: string; name: string; color: string; icon: boolean; project?
 type Settings = { settings: { key: string; label: string; restart: boolean; value: boolean }[]; service: boolean; serviceInstalled: boolean;
   platform: string; connect: { lan: boolean; urls: string[] } | null };
 type State = { cards: Card[]; order: string[]; dismissed?: Card[]; agents?: Record<string, Agent>;
+  projects?: Record<string, { name: string; icon?: string }>;
   settings?: { cardIcons: boolean }; stamping?: string[] };
 
 // Each agent's colour theme: its messages' background, and its card outlines.
@@ -213,6 +214,48 @@ class TopicBoard extends LitElement {
     });
   }
 
+  // Tooltips: our own, for anything with data-tip. Shown after a short rest (at once when moving from
+  // one tip to the next), below the element (above it near the bottom), gone on click or scroll.
+  private tipFor?: Element;
+  private tipTimer?: number;
+  private tipShownAt = 0;
+  private setupTips() {
+    const root = this.shadowRoot!;
+    const hide = () => {
+      clearTimeout(this.tipTimer);
+      const tip = root.getElementById('tip');
+      if (tip?.classList.contains('on')) this.tipShownAt = Date.now();
+      tip?.classList.remove('on');
+      this.tipFor = undefined;
+    };
+    root.addEventListener('pointerover', (e) => {
+      const el = (e.target as Element).closest?.('[data-tip]');
+      if (el === this.tipFor) return;
+      hide();
+      const text = el?.getAttribute('data-tip');
+      if (!el || !text) return;
+      this.tipFor = el;
+      const show = () => {
+        const tip = root.getElementById('tip');
+        if (!tip || this.tipFor !== el || !el.isConnected) return;
+        tip.textContent = text;
+        const r = el.getBoundingClientRect(), t = tip.getBoundingClientRect();
+        const below = r.bottom + 6 + t.height < innerHeight;
+        tip.style.top = `${below ? r.bottom + 6 : r.top - 6 - t.height}px`;
+        tip.style.left = `${Math.max(6, Math.min(innerWidth - t.width - 6, r.left + r.width / 2 - t.width / 2))}px`;
+        tip.classList.add('on');
+      };
+      this.tipTimer = window.setTimeout(show, Date.now() - this.tipShownAt < 400 ? 0 : 450);
+    });
+    root.addEventListener('pointerout', (e) => {
+      const to = (e as PointerEvent).relatedTarget as Element | null;
+      if (this.tipFor && !(to && this.tipFor.contains(to))) hide();
+    });
+    root.addEventListener('pointerdown', hide);
+    addEventListener('scroll', hide, { passive: true });
+  }
+  firstUpdated() { this.setupTips(); }
+
   connectedCallback() {
     super.connectedCallback();
     board = this;
@@ -331,15 +374,16 @@ class TopicBoard extends LitElement {
       .sort((a, b) => prio(a) - prio(b) || (b.created ?? '').localeCompare(a.created ?? ''));
     shown.forEach(feed);
     return html`
+      <div class="tip" id="tip" role="tooltip"></div>
       <header class="bar">
         <h1><img class="logo" src="/favicon.svg" alt="">Card Mode</h1>
-        ${this.stale ? html`<button class="pill stale" title="This page has changed: reload when ready (drafts are kept)" @click=${reloadPage}>Reload</button>` : nothing}
+        ${this.stale ? html`<button class="pill stale" data-tip="This page has changed: reload when ready (drafts are kept)" @click=${reloadPage}>Reload</button>` : nothing}
         <span class="spacer"></span>
         ${this.settingsOpen ? nothing : html`
-          <button class="quiet-pill ${this.hideWorking ? 'inverted' : ''}" title="Hide cards an agent is working on"
+          <button class="quiet-pill ${this.hideWorking ? 'inverted' : ''}" data-tip="Hide cards an agent is working on"
             @click=${() => { this.hideWorking = !this.hideWorking; try { localStorage.setItem('hideWorking', this.hideWorking ? '1' : ''); } catch {} }}>Hide working</button>
 `}
-        <button class="quiet-pill ${this.settingsOpen ? 'inverted' : ''}" title="Settings"
+        <button class="quiet-pill ${this.settingsOpen ? 'inverted' : ''}" data-tip="Settings"
           @click=${() => (this.settingsOpen ? (this.settingsOpen = null) : this.showSettings())}>Settings</button>
       </header>
       ${this.locked ? html`<p class="locked">This browser doesn't have the board's key yet. Ask any Claude session in Card
@@ -350,9 +394,9 @@ class TopicBoard extends LitElement {
         <div id="top-space"></div>
         ${this.starter()}
         ${shown.length ? html`<div class="fold-all">
-          <button class="fold-all-btn" title="Collapse all" aria-label="Collapse all" @pointerdown=${(e: Event) => e.preventDefault()}
+          <button class="fold-all-btn" data-tip="Collapse all" aria-label="Collapse all" @pointerdown=${(e: Event) => e.preventDefault()}
             @click=${() => this.setCollapsed(shown, true)}>${foldAllIcon(false)}</button>
-          <button class="fold-all-btn" title="Expand all" aria-label="Expand all" @pointerdown=${(e: Event) => e.preventDefault()}
+          <button class="fold-all-btn" data-tip="Expand all" aria-label="Expand all" @pointerdown=${(e: Event) => e.preventDefault()}
             @click=${() => this.setCollapsed(shown, false)}>${foldAllIcon(true)}</button>
         </div>` : nothing}
         ${shown.filter((c) => !snoozed(c)).map((c) => this.card(c))}
@@ -370,10 +414,10 @@ class TopicBoard extends LitElement {
     const primary = gone ? nothing : proposing
       ? html`<button class="corner" @click=${() => post(`/api/user/dismiss/${c.id}`)}>Dismiss</button>`
       : c.pendingEdit
-        ? html`<button class="corner update" title="The agent has rewritten this card: take it" @click=${() => post(`/api/user/takeEdit/${c.id}`)}>Update</button>`
+        ? html`<button class="corner update" data-tip="The agent has rewritten this card: take it" @click=${() => post(`/api/user/takeEdit/${c.id}`)}>Update</button>`
         : nothing;
     const summarize = !gone && c.thread.length && lastFromAgent && !c.summarizing && !c.working
-      ? html`<button class="corner quiet" title="Fold this thread into the card" @click=${() => post(`/api/user/summarize/${c.id}`)}>Summarize</button>`
+      ? html`<button class="corner quiet" data-tip="Fold this thread into the card" @click=${() => post(`/api/user/summarize/${c.id}`)}>Summarize</button>`
       : nothing;
     const corner = html`${summarize}${primary}`;
     const surface = c.ask ? surfaces.get(c.ask.surfaceId) : undefined;
@@ -385,12 +429,12 @@ class TopicBoard extends LitElement {
         @pointerdown=${(e: PointerEvent) => this.clickLock(c.id, e)}
         class="card ${this.selected === c.id ? 'selected' : ''} ${this.selected === c.id && this.sticky ? 'sticky' : ''} ${this.collapsed.has(c.id) ? 'collapsed' : ''} ${gone ? 'dismissed' : ''} ${proposing ? 'proposed' : ''} ${!gone && yourTurn(c) ? 'turn' : ''} ${c.working || c.waiting ? 'busy' : ''}" data-kind=${c.kind} style=${themeStyle(this.state.agents?.[c.agent ?? ''])}>
         <div class="head" data-sec="head">
-          <button class="card-fold" title=${this.collapsed.has(c.id) ? 'Expand' : 'Collapse'} aria-expanded=${!this.collapsed.has(c.id)}
+          <button class="card-fold" data-tip=${this.collapsed.has(c.id) ? 'Expand' : 'Collapse'} aria-expanded=${!this.collapsed.has(c.id)}
             @pointerdown=${(e: Event) => e.preventDefault() /* no focus: a focused button would count as typing in the card */}
             @click=${() => this.toggle(c.id)}></button>
-          <h2 @click=${() => this.toggle(c.id)}>${snoozed(c) ? html`<span class="snooze" title=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</span>` : nothing}${this.projectBadge(c)}${only ? nothing : this.agentBadge(c.agent)}${c.title || html`<span class="untitled"><span class="dots"></span> Choosing a title…</span>`}<span class="age"
-            title=${new Date(lastActivity(c)).toLocaleString()}>(${age(lastActivity(c))})</span>${
-            c.priority !== 5 ? html`<span class="prio" title="Priority: lower comes first">P${c.priority}</span>` : nothing}</h2>
+          <h2><span class="title-hit" @click=${() => this.toggle(c.id)}>${snoozed(c) ? html`<span class="snooze" data-tip=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</span>` : nothing}${this.projectBadge(c)}${only ? nothing : this.agentBadge(c.agent)}${
+            c.priority !== 5 ? html`<span class="prio" data-tip="Priority: lower comes first">P${c.priority}</span>` : nothing}${c.title || html`<span class="untitled"><span class="dots"></span> Choosing a title…</span>`}</span></h2>
+          <span class="age" data-tip=${new Date(lastActivity(c)).toLocaleString()}>${age(lastActivity(c))}</span>
           <span class="slot">${corner}</span>
           ${this.stamp(c, gone)}
         </div>
@@ -460,7 +504,7 @@ class TopicBoard extends LitElement {
   }
 
   clickLock(cardId: string, e: PointerEvent) {
-    if ((e.target as Element).closest?.('.card-fold, .head h2')) return; // folding isn't looking at it
+    if ((e.target as Element).closest?.('.card-fold, .title-hit')) return; // folding isn't looking at it
     const part = (e.target as Element).closest?.('[data-sec]') as HTMLElement | null;
     this.locked_ = { card: cardId, key: part?.dataset.sec ?? null };
     this.refocus();
@@ -547,7 +591,7 @@ class TopicBoard extends LitElement {
     const busy = this.state.stamping?.includes(c.id) || (!c.icon && c.iconFor !== c.title);
     const arrow = svg`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg>`;
     const again = (e: Event) => { e.stopPropagation(); if (!busy) void post(`/api/user/restamp/${c.id}`); };
-    return html`<button class="stamp-btn" title=${busy ? 'Drawing a stamp…' : 'Draw a new stamp'}
+    return html`<button class="stamp-btn" data-tip=${busy ? 'Drawing a stamp…' : 'Draw a new stamp'}
       @pointerdown=${(e: Event) => e.preventDefault()} @click=${again}>${busy
         ? html`<span class="stamp-spin">${arrow}</span>`
         : c.icon ? this.stampMark(c) : html`<span class="stamp-spin still">${arrow}</span>`}</button>`;
@@ -560,7 +604,11 @@ class TopicBoard extends LitElement {
   // The card's project (its own, else its agent's), when there is one: before the agent badge.
   projectBadge(c: Card) {
     const p = c.project ?? this.state.agents?.[c.agent ?? '']?.project;
-    return p ? html`<span class="project-badge" title="Project">${p}</span>` : nothing;
+    if (!p) return nothing;
+    const icon = this.state.projects?.[p]?.icon;
+    return html`<span class="project-badge" data-tip=${p} aria-label=${`Project: ${p}`}>${icon
+      ? html`<img src=${icon} alt="">`
+      : svg`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 6.5a1.5 1.5 0 0 1 1.5-1.5h4.6l2 2.2h8.4A1.5 1.5 0 0 1 21 8.7v9.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/></svg>`}</span>`;
   }
   agentBadge(key?: string) {
     const a = this.state.agents?.[key ?? ''];
@@ -608,7 +656,7 @@ class TopicBoard extends LitElement {
           <textarea rows="1" data-key="new" placeholder="Start a new topic…"
             @input=${(e: Event) => fit(e.target as HTMLTextAreaElement)}
             @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(e); } }}></textarea>
-          <button type="submit" ?disabled=${!(only ?? this.starterAgent)} title=${only ?? this.starterAgent ? '' : 'Pick an agent first'}>Start</button>
+          <button type="submit" ?disabled=${!(only ?? this.starterAgent)} data-tip=${only ?? this.starterAgent ? '' : 'Pick an agent first'}>Start</button>
         </form>
       </article>`;
   }
@@ -752,14 +800,20 @@ class TopicBoard extends LitElement {
     .head h2 > * { vertical-align: baseline; }
     .head h2 .kind { margin-right: 6px; }
     .untitled { color: var(--muted); font-style: italic; font-weight: normal; }
-    .head h2 .prio { margin-left: 6px; }
+    .head h2 .prio { margin-right: 7px; }
     /* Not ".agent": the thread's agent messages already have that class. */
     /* inline-block, not flex: its baseline is then its text's, so "Juniper" sits on the title's baseline. */
     .agent-badge { display: inline-block; line-height: 20px; height: 22px; box-sizing: border-box; font-size: 12px; font-weight: 600;
       padding: 0 7px 0 3px; border-radius: 5px; background: var(--agent-bg); color: var(--fg); border: 1px solid var(--agent-line); margin-right: 7px; }
-    .project-badge { display: inline-block; line-height: 20px; height: 22px; box-sizing: border-box; font-size: 12px; font-weight: 600;
-      padding: 0 7px; border-radius: 5px; color: var(--muted); border: 1px solid var(--line); margin-right: 7px; }
-    .head h2 { cursor: pointer; }
+    /* A project: icon only (its name is the tooltip). Coloured icons welcome; without one, a folder. */
+    .project-badge { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px;
+      vertical-align: -5px; margin-right: 7px; color: var(--muted); }
+    .project-badge img, .project-badge svg { width: 22px; height: 22px; border-radius: 4px; }
+    /* Our own tooltips (no browser ones): any element with data-tip. */
+    .tip { position: fixed; z-index: 50; max-width: 320px; padding: 5px 9px; border-radius: 6px; font-size: 12px; line-height: 1.35;
+      background: var(--fg); color: var(--bg); pointer-events: none; opacity: 0; transition: opacity .1s; white-space: pre-line; }
+    .tip.on { opacity: 1; }
+    .title-hit { cursor: pointer; } /* the title and its badges fold the card; the blank rest of the row doesn't */
     .agent-badge img { width: 18px; height: 18px; vertical-align: middle; margin: -2px 4px 0 0; }
     .pick img, .menu img { width: 20px; height: 20px; }
     .initial { display: inline-block; width: 16px; height: 16px; border-radius: 50%; color: #fff; font-size: 10px; font-weight: 700;
@@ -776,7 +830,7 @@ class TopicBoard extends LitElement {
     .reply button:disabled { opacity: .4; cursor: not-allowed; }
     .snooze { font-size: 11px; padding: 2px 6px; border-radius: 4px; background: #fff; color: #000; border: 1px solid var(--line); margin-right: 6px; font-weight: 600; }
     .section { font-size: 13px; color: var(--muted); font-weight: 600; margin: 14px 0 0; }
-    .age { margin-left: 6px; font-weight: normal; font-size: 12px; color: var(--muted); }
+    .age { font-weight: normal; font-size: 12px; color: var(--muted); line-height: 32px; white-space: nowrap; }
     .prio { font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
     .kind { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; padding: 2px 6px; border-radius: 4px;
       background: var(--chip); color: var(--muted); }
@@ -784,7 +838,8 @@ class TopicBoard extends LitElement {
     .card[data-kind='concern'] .kind { background: var(--concern); color: var(--on-accent); }
     .prio { font-size: 12px; color: var(--muted); }
     /* Reserved so Dismiss / Summarize appear without moving anything. */
-    .slot { min-width: 112px; display: flex; justify-content: flex-end; gap: 6px; }
+    .slot { display: flex; justify-content: flex-end; gap: 6px; } /* the age sits right before the buttons */
+    .slot:empty { display: none; }
     /* Same size as the reply box's buttons. */
     .corner, .reply button { height: 32px; padding: 0 12px; font: inherit; font-size: 13px; border-radius: 6px; cursor: pointer; }
     .corner { border: 1px solid var(--line); background: var(--bg); color: var(--fg); }

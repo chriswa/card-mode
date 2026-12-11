@@ -32,6 +32,8 @@
 //   board inbox [--wait S]                           the user's events since last read (long-polls)
 //   board register --name N [--color blue|green|purple|orange|pink|teal] [--icon file.png] [--project P]   → prints your key;
 //        --project (optional) badges your cards with the project you're working in; --project "" clears it.
+//   board project <name> --icon <file.svg|file.png> | --clear   → the project's badge icon (any colours; only
+//        when the user asks: badges are icon-only, the name shows on hover)
 //        set BOARD_AGENT to it (or pass --agent) for everything else
 //   board serve | restart                             start the board server detached if it isn't running / restart it
 //   board service [install|uninstall]               macOS: run the board at login under launchd (status without an argument)
@@ -232,6 +234,15 @@ switch (cmd) {
   case 'summarized': await post(`/api/agent/summarized/${rest[0]}`, { body: rest.slice(1).join(' '), through: o.through, title: o.title }); break;
   case 'cards': console.log(JSON.stringify(await (await api('/api/agent/cards')).json(), null, 1)); break;
   case 'inbox': console.log(JSON.stringify(await (await api(`/api/agent/inbox?wait=${o.wait ?? 0}${me() ? `&agent=${me()}` : ''}`)).json(), null, 1)); break;
+  // A project's badge icon (coloured is fine): only when the user asks for one.
+  case 'project': {
+    const fs = await import('node:fs');
+    if (!rest[0] || !(o.icon || o.clear)) { console.error('board project <name> --icon <file.svg|file.png> | --clear'); process.exit(2); }
+    const f = o.icon && fs.readFileSync(o.icon);
+    await post('/api/agent/project', { name: rest[0], clear: !!o.clear,
+      ...(f ? (/\.svg$/i.test(o.icon) ? { svg: f.toString('utf8') } : { png: f.toString('base64') }) : {}) });
+    break;
+  }
   case 'register': {
     const fs = await import('node:fs');
     const icon = o.icon ? fs.readFileSync(o.icon).toString('base64') : undefined;

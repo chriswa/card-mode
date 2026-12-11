@@ -85,7 +85,7 @@ function publicState() {
   const agents = state.agents;
   // The last 10 dismissed, newest first: shown collapsed at the bottom, revived by a reply.
   const dismissed = state.cards.filter((c) => c.dismissed).sort((a, b) => (b.dismissedAt ?? '').localeCompare(a.dismissedAt ?? '')).slice(0, 10);
-  return { cards: state.cards.filter((c) => !c.dismissed), order: state.order, dismissed, agents,
+  return { cards: state.cards.filter((c) => !c.dismissed), order: state.order, dismissed, agents, projects: state.projects ?? {},
     settings: { cardIcons: config.cardIcons === true }, stamping: [...drawing] };
 }
 
@@ -302,10 +302,15 @@ function drawIcon(title) {
       if (err) return resolve(null);
       let text = stdout;
       try { text = JSON.parse(stdout).result ?? stdout; } catch {}
-      const svg = /<svg[\s\S]*?<\/svg>/i.exec(text)?.[0];
-      resolve(svg && svg.length < 20000 && !/<script|\son\w+=|href=["']?https?:/i.test(svg) ? svg : null);
+      resolve(safeSvg(text));
     });
   });
+}
+
+// The first <svg> in some text, if it's small and can't run or fetch anything; else null.
+function safeSvg(text) {
+  const svg = /<svg[\s\S]*?<\/svg>/i.exec(text)?.[0];
+  return svg && svg.length < 20000 && !/<script|<foreignObject|\son\w+=|href=["']?(https?:|\/\/)/i.test(svg) ? svg : null;
 }
 
 // ---------- restarting itself ----------
@@ -461,6 +466,26 @@ const server = http.createServer(async (req, res) => {
       state.agents[key] = { key, name: b.name, color: b.color || 'blue', icon: !!b.icon || !!state.agents[key]?.icon, ...(project ? { project } : {}) };
       changed();
       return json(res, 200, { key });
+    }
+    // A project's badge icon (any colours): an agent sets it when the user asks (`board project`).
+    if (url.pathname === '/api/agent/project' && req.method === 'POST') {
+      const b = await body(req);
+      const name = String(b.name || '').trim();
+      if (!name) return json(res, 400, { error: 'name required' });
+      let icon;
+      if (b.svg) {
+        const svg = safeSvg(String(b.svg));
+        if (!svg) return json(res, 400, { error: 'not a usable SVG (under 20 KB, no scripts, handlers or external links)' });
+        icon = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+      } else if (b.png) {
+        if (String(b.png).length > 300000) return json(res, 400, { error: 'PNG too big (keep it under 200 KB)' });
+        icon = `data:image/png;base64,${String(b.png).replace(/[^A-Za-z0-9+/=]/g, '')}`;
+      }
+      state.projects ??= {};
+      if (b.clear) delete state.projects[name];
+      else state.projects[name] = { name, ...(icon ? { icon } : state.projects[name]?.icon ? { icon: state.projects[name].icon } : {}) };
+      changed();
+      return json(res, 200, {});
     }
     if (parts[0] === 'icons' && parts[1]) {
       const f = path.join(ICONS, path.basename(parts[1]));

@@ -82,10 +82,15 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   take focus: a focused control counts as typing in the card.
 - Collapse all / Expand all are VS Code-style icons (stacked boxes with − / +)
   between the new-topic box and the first card, in the triangle column.
-- Title row order: fold triangle, project badge (optional: the card's
-  `project`, else its agent's, set by `board register --project`), agent
-  badge (hidden under `?agent=`), title, age, P-badge (not P5) … buttons,
-  stamp.
+- Title row order: fold triangle, project badge, agent badge (hidden under
+  `?agent=`), P-badge (not P5), title … age (right-aligned), buttons, stamp.
+  Only the title and its badges fold the card, not the blank rest of the row.
+- Project badges are icon-only (any colours), the name in the tooltip. The
+  project is the card's `project`, else its agent's (`board register
+  --project`); the icon is set only when the user asks (`board project <name>
+  --icon f.svg|f.png`, kept in `state.projects`); without one, a folder.
+- **No browser tooltips**: use `data-tip`, never `title=`; the page draws its
+  own (`setupTips`).
 - **Settings is its own view** (cards hidden, button inverted, click again to
   close); the phone QR code lives there (no Phone button any more).
 - Top bar: logo + "Card Mode", magenta Reload (when `app.js` changed), spacer,

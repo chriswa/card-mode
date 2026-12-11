@@ -47,6 +47,10 @@ try {
   ok(st.settings.some((x) => x.key === 'lan') && st.settings.some((x) => x.key === 'cardIcons'), 'the settings list lan and cardIcons');
   ok((await fetch(base + '/manifest.webmanifest')).headers.get('content-type') === 'application/manifest+json', 'the web app manifest is served');
 
+  // Projects
+  ok((await post('/api/agent/project', { name: 'demo', svg: '<svg onload="x()"></svg>' })).status === 400, 'a project icon with a script hook is refused');
+  ok((await post('/api/agent/project', { name: 'demo', svg: '<svg viewBox="0 0 24 24"><path d="M0 0h24v24z" fill="red"/></svg>' })).status === 200, 'a plain SVG project icon is taken');
+
   // Agents
   ok(board(null, 'register', '--name', 'Alice', '--color', 'green', '--icon', path.join(ROOT, 'samples/juniper.png')) === 'alice', 'register Alice with an icon');
   ok(board(null, 'register', '--name', 'Bob', '--color', 'purple') === 'bob', 'register Bob without one');

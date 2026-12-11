@@ -1096,7 +1096,9 @@ class TopicBoard extends LitElement {
     /* A plain block (not flex), so its stripes run the card's full width under a floating stamp; only its words wrap around it. */
     .ready { display: block; margin: 8px -14px 4px; padding: 7px 14px;
       border-block: 1px dashed var(--line); font-size: 13px;
-      background: repeating-linear-gradient(135deg, transparent 0 7px, color-mix(in srgb, var(--muted) 12%, transparent) 7px 14px); }
+      background: repeating-linear-gradient(135deg, transparent 0 7px, rgb(0 0 0 / .28) 7px 14px); }
+    /* Ready to dismiss: the whole card is striped light; its banner, the reverse (dark stripes). */
+    .card.proposed { background-image: repeating-linear-gradient(135deg, transparent 0 7px, rgb(255 255 255 / .045) 7px 14px); }
     .ready-tag { margin-right: 10px; font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--agent-line, var(--accent)); white-space: nowrap; }
     .ready-why { color: var(--fg); }
     .body { margin: 8px 0; white-space: pre-wrap; line-height: 1.45; }

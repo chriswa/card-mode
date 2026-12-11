@@ -482,6 +482,7 @@ class TopicBoard extends LitElement {
   // box rides the bottom edge, so a held reply box stays put while the card grows upward around it.
   // Set ANIMATE_HEIGHTS to false to switch it all off.
   private heights = new Map<string, number>(); // card id -> height before this render
+  private startedFrom?: { h: number; at: number }; // the new-topic box's height when you last started a topic
   // pFrom/pTo: the card's top and bottom padding, which also differs between open (12px) and folded (4px).
   private anims = new Map<HTMLElement, { from: number; to: number; start: number; done?: () => void; pFrom?: number; pTo?: number }>();
   private pads = new Map<string, number>(); // card id -> top padding before this render
@@ -497,7 +498,14 @@ class TopicBoard extends LitElement {
     const now = performance.now();
     for (const el of this.cardEls()) {
       if (this.anims.get(el)?.done) continue; // folding (see setCollapsed): leave it to finish
-      const before = this.heights.get(el.id) ?? 0;
+      // A brand-new card grows from nothing, except the one you just started from the new-topic box: that one
+      // grows from the box's height (it's your message, moving into a card of its own).
+      let before = this.heights.get(el.id);
+      if (before === undefined) {
+        const fromBox = this.startedFrom && performance.now() - this.startedFrom.at < 5000 ? this.startedFrom.h : 0;
+        if (fromBox) this.startedFrom = undefined;
+        before = fromBox;
+      }
       el.style.height = '';
       el.style.paddingTop = el.style.paddingBottom = '';
       const after = el.getBoundingClientRect().height;
@@ -957,6 +965,7 @@ class TopicBoard extends LitElement {
       // hold the box until the card is in, then hand the focus to the card's reply box.
       this.locked_ = { card: 'starter', key: null };
       this.refocus();
+      if (!dismiss) this.startedFrom = { h: this.shadowRoot!.getElementById('card-starter')!.getBoundingClientRect().height, at: performance.now() };
       const { id } = await (await post('/api/user/new', { text: ta.value, agent: to, dismiss })).json();
       this.starterAgent = null; // every new topic names its agent afresh
       ta.value = '';

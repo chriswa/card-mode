@@ -722,15 +722,15 @@ class TopicBoard extends LitElement {
         @pointerenter=${() => { this.hovered = 'starter'; this.refocus(); }}
         @pointerleave=${(e: PointerEvent) => { this.hovered = this.cardNear(e); this.section = null; this.refocus(); }}
         @pointerdown=${(e: PointerEvent) => this.clickLock('starter', e)}>
+        <div class="starter-head">${only ? nothing : this.agentPicker()}<h2>New Card</h2></div>
         <form class="reply" @submit=${(e: Event) => { e.preventDefault(); void send(e); }}>
-          ${only ? nothing : this.agentPicker()}
           <textarea rows="1" data-key="new" placeholder="Start a new topic…"
             @input=${(e: Event) => fit(e.target as HTMLTextAreaElement)}
             @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(e); } }}></textarea>
-          <button type="submit" ?disabled=${!(only ?? this.starterAgent)} data-tip=${only ?? this.starterAgent ? '' : 'Pick an agent first'}>Start</button>
+          <button type="submit" ?disabled=${!(only ?? this.starterAgent)} data-tip=${only ?? this.starterAgent ? '' : 'Pick an agent first'}>Send</button>
           <button type="button" class="quiet" ?disabled=${!(only ?? this.starterAgent)}
             data-tip=${only ?? this.starterAgent ? 'Send it to the agent and put the card away: for things it can just do' : 'Pick an agent first'}
-            @click=${(e: Event) => void send(e, true)}>Start & dismiss</button>
+            @click=${(e: Event) => void send(e, true)}>Send & dismiss</button>
         </form>
       </article>`;
   }
@@ -906,13 +906,15 @@ class TopicBoard extends LitElement {
     .initial { display: inline-block; width: 16px; height: 16px; border-radius: 50%; color: #fff; font-size: 10px; font-weight: 700;
       line-height: 16px; text-align: center; vertical-align: middle; margin: -2px 4px 0 0; }
     .picker { position: relative; }
-    .reply .pick { height: 32px; display: inline-flex; align-items: center; gap: 5px; border-radius: 6px; border: 1px solid var(--agent-line, var(--line));
+    .pick { height: 32px; display: inline-flex; align-items: center; gap: 5px; border-radius: 6px; border: 1px solid var(--agent-line, var(--line));
       background: var(--agent-bg, var(--bg)); color: var(--fg); font: inherit; font-size: 13px; padding: 0 10px; cursor: pointer; white-space: nowrap; }
-    .reply .pick.empty { border-style: dashed; border-color: var(--line); background: none; color: var(--muted); }
+    .pick.empty { border-style: dashed; border-color: var(--line); background: none; color: var(--muted); }
     .menu { position: absolute; z-index: 10; top: 36px; left: 0; list-style: none; margin: 0; padding: 4px; min-width: 160px;
       background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.3); }
     .menu li { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 6px; cursor: pointer; border-left: 3px solid var(--agent-line); }
     .menu li:hover { background: var(--agent-bg); }
+    .starter-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+    .starter-head h2 { font-size: 15px; margin: 0; }
     .menu .project-badge, .pick .project-badge { margin: 0; width: 20px; height: 20px; }
     .menu .project-badge img, .menu .project-badge svg, .pick .project-badge img, .pick .project-badge svg { width: 20px; height: 20px; }
     .card.starter { border-color: var(--agent-line, var(--line)); }

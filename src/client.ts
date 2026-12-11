@@ -432,7 +432,7 @@ class TopicBoard extends LitElement {
           <button class="card-fold" data-tip=${this.collapsed.has(c.id) ? 'Expand' : 'Collapse'} aria-expanded=${!this.collapsed.has(c.id)}
             @pointerdown=${(e: Event) => e.preventDefault() /* no focus: a focused button would count as typing in the card */}
             @click=${() => this.toggle(c.id)}></button>
-          <h2><span class="title-hit" @click=${() => this.toggle(c.id)}>${snoozed(c) ? html`<span class="snooze" data-tip=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</span>` : nothing}${this.projectBadge(c)}${only ? nothing : this.agentBadge(c.agent)}${
+          <h2><span class="title-hit" @click=${(e: MouseEvent) => this.titleClick(c.id, e)}>${snoozed(c) ? html`<span class="snooze" data-tip=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</span>` : nothing}${this.projectBadge(c)}${only ? nothing : this.agentBadge(c.agent)}${
             c.priority !== 5 ? html`<span class="prio" data-tip="Priority: lower comes first">P${c.priority}</span>` : nothing}${c.title || html`<span class="untitled"><span class="dots"></span> Choosing a title…</span>`}</span></h2>
           <span class="age" data-tip=${new Date(lastActivity(c)).toLocaleString()}>${age(lastActivity(c))}</span>
           <span class="slot">${corner}</span>
@@ -581,6 +581,20 @@ class TopicBoard extends LitElement {
     for (const c of cards) on ? this.collapsed.add(c.id) : this.collapsed.delete(c.id);
     try { localStorage.setItem('collapsed', JSON.stringify([...this.collapsed])); } catch {}
     this.requestUpdate();
+  }
+
+  // Clicking the title folds the card, unless the click is selecting text: the end of a drag, or a
+  // double/triple-click on words. A single click waits a moment to be sure no second one follows.
+  private foldTimer?: number;
+  titleClick(id: string, e: MouseEvent) {
+    clearTimeout(this.foldTimer);
+    if (e.detail > 1 || this.selectingText()) return;
+    this.foldTimer = window.setTimeout(() => { if (!this.selectingText()) this.toggle(id); }, 220);
+  }
+  // A click that ends a text selection (a drag, a double-click on a word) is selecting, not folding.
+  selectingText() {
+    const sel = (this.shadowRoot as ShadowRoot & { getSelection?: () => Selection | null }).getSelection?.() ?? getSelection();
+    return !!sel && !sel.isCollapsed && sel.toString().trim() !== '';
   }
 
   // The card's stamp (setting cardIcons), top-right. Click it for a new one. While one is being drawn

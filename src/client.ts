@@ -432,8 +432,7 @@ class TopicBoard extends LitElement {
           <button class="card-fold" data-tip=${this.collapsed.has(c.id) ? 'Expand' : 'Collapse'} aria-expanded=${!this.collapsed.has(c.id)}
             @pointerdown=${(e: Event) => e.preventDefault() /* no focus: a focused button would count as typing in the card */}
             @click=${() => this.toggle(c.id)}></button>
-          <h2><span class="title-hit" @click=${(e: MouseEvent) => this.titleClick(c.id, e)}>${snoozed(c) ? html`<span class="snooze" data-tip=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</span>` : nothing}${this.projectBadge(c)}${only ? nothing : this.agentBadge(c.agent)}${
-            c.priority !== 5 ? html`<span class="prio" data-tip="Priority: lower comes first">P${c.priority}</span>` : nothing}${c.title || html`<span class="untitled"><span class="dots"></span> Choosing a title…</span>`}</span></h2>
+          <h2><span class="title-hit" @click=${(e: MouseEvent) => this.titleClick(c.id, e)}>${snoozed(c) ? html`<span class="snooze" data-tip=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</span>` : nothing}${c.priority !== 5 ? html`<span class="prio" data-tip="Priority: lower comes first">P${c.priority}</span>` : nothing}${this.projectBadge(c)}${only ? nothing : this.agentBadge(c.agent)}${c.title || html`<span class="untitled"><span class="dots"></span> Choosing a title…</span>`}</span></h2>
           <span class="age" data-tip=${new Date(lastActivity(c)).toLocaleString()}>${age(lastActivity(c))}</span>
           <span class="slot">${corner}</span>
           ${this.stamp(c, gone)}

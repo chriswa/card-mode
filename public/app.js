@@ -1189,7 +1189,7 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
           <button class="card-fold" data-tip=${this.collapsed.has(e.id)?"Expand":"Collapse"} aria-expanded=${!this.collapsed.has(e.id)}
             @pointerdown=${c=>c.preventDefault()}
             @click=${()=>this.toggle(e.id)}></button>
-          <h2><span class="title-hit" @click=${c=>this.titleClick(e.id,c)}>${Bl(e)?O`<span class="snooze" data-tip=${new Date(e.snooze.until).toLocaleString()}>${a4(e.snooze)}</span>`:E}${this.projectBadge(e)}${Ai?E:this.agentBadge(e.agent)}${e.priority!==5?O`<span class="prio" data-tip="Priority: lower comes first">P${e.priority}</span>`:E}${e.title||O`<span class="untitled"><span class="dots"></span> Choosing a title…</span>`}</span></h2>
+          <h2><span class="title-hit" @click=${c=>this.titleClick(e.id,c)}>${Bl(e)?O`<span class="snooze" data-tip=${new Date(e.snooze.until).toLocaleString()}>${a4(e.snooze)}</span>`:E}${e.priority!==5?O`<span class="prio" data-tip="Priority: lower comes first">P${e.priority}</span>`:E}${this.projectBadge(e)}${Ai?E:this.agentBadge(e.agent)}${e.title||O`<span class="untitled"><span class="dots"></span> Choosing a title…</span>`}</span></h2>
           <span class="age" data-tip=${new Date(Gv(e)).toLocaleString()}>${eA(Gv(e))}</span>
           <span class="slot">${a}</span>
           ${this.stamp(e,n)}

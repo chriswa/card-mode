@@ -6,6 +6,7 @@ import { MessageProcessor } from '@a2ui/web_core';
 import { basicCatalog, setMarkdownRenderer } from '@a2ui/web_core/catalogs/basic/v1';
 import { renderMarkdown } from '@a2ui/markdown-it';
 import '@a2ui/lit';
+import { runAnimSelfTest } from './selftest';
 
 type Msg = { id: string; role: 'user' | 'agent'; text: string; at: string; structured?: unknown };
 type Card = {
@@ -50,7 +51,10 @@ function setTeeth(card: HTMLElement, part?: HTMLElement | null) {
 
 // Card heights ease when content comes and goes (see animateHeights); false switches it off.
 const ANIMATE_HEIGHTS = true;
-const HEIGHT_MS = 2000; // slowed down for testing; 200 is the intended speed
+// How long height animations take. ?animms=N in the URL overrides it (slow motion, for testing).
+const HEIGHT_MS = Number(new URLSearchParams(location.search).get('animms')) || 2000; // 2000 while testing; 200 intended
+// Linear while we test the animations (?ease=out for the ease-out curve, the intended feel).
+const EASE_OUT = new URLSearchParams(location.search).get('ease') === 'out';
 
 // A circle-arrow: spinning, it means "being worked on" (a card, a stamp being drawn).
 // Material Symbols' own "refresh" glyph (the font is already loaded for A2UI's icons): a well-drawn arrow.
@@ -352,9 +356,14 @@ class TopicBoard extends LitElement {
     this.heldAtY = scrollY; // the anchor below is measured now
     if (changed.has('selected') && this.pinned && changed.get('selected') === this.pinned && this.selected !== this.pinned) this.pinned = null;
     if (changed.has('selected')) this.frozenPriority = this.state.cards.find((c) => c.id === this.selected)?.priority;
+    this.takeAnchor();
+  }
+  // What to hold still through the coming change: the part the user is on (see focusPart; while typing,
+  // the reply box's bottom), or with nothing focused, whatever is at the middle of the window.
+  private takeAnchor() {
+    this.heldAtY = scrollY;
     const el = this.selected ? this.shadowRoot?.getElementById(`card-${this.selected}`) : null;
     if (!el) { this.anchor = this.midAnchor(); return; }
-    // Hold still the part the user is on (see focusPart); while typing, the reply box's bottom.
     const part = this.focusPart(el);
     const typing = part?.dataset.sec === 'reply' && !!(this.shadowRoot!.activeElement && el.contains(this.shadowRoot!.activeElement));
     const r = (part ?? el).getBoundingClientRect();
@@ -446,9 +455,11 @@ class TopicBoard extends LitElement {
       }
     }
     if (!card) return undefined;
-    const part = hit?.closest<HTMLElement>('[data-sec]');
-    const at = (part && card.contains(part) ? part : card).getBoundingClientRect().top;
-    return { id: card.id.slice(5), key: part && card.contains(part) ? part.dataset.sec : undefined, edge: 'top', at };
+    // The section there, else the card's title row (not the card's own edge: its padding changes as it folds).
+    const found = hit?.closest<HTMLElement>('[data-sec]');
+    const part = found && card.contains(found) ? found : card.querySelector<HTMLElement>('[data-sec="head"]');
+    const at = (part ?? card).getBoundingClientRect().top;
+    return { id: card.id.slice(5), key: part?.dataset.sec, edge: 'top', at };
   }
 
   // Hold the anchored part where it was (see willUpdate). Run after every render, and every frame while
@@ -469,7 +480,8 @@ class TopicBoard extends LitElement {
 
   // Card heights animate (200ms, our own frames rather than CSS, so the scroll lock can correct every
   // frame): a card that grows or shrinks is clipped to its old height and eased to the new one; a new
-  // card grows from nothing. The held card itself doesn't animate (what you're reading stays put).
+  // card grows from nothing. The held card animates too: clipping moves nothing inside it, and its reply
+  // box rides the bottom edge, so a held reply box stays put while the card grows upward around it.
   // Set ANIMATE_HEIGHTS to false to switch it all off.
   private heights = new Map<string, number>(); // card id -> height before this render
   // pFrom/pTo: the card's top and bottom padding, which also differs between open (12px) and folded (4px).
@@ -487,7 +499,6 @@ class TopicBoard extends LitElement {
     const now = performance.now();
     for (const el of this.cardEls()) {
       if (this.anims.get(el)?.done) continue; // folding (see setCollapsed): leave it to finish
-      if (this.anchor && el.id === `card-${this.anchor.id}`) { this.anims.delete(el); this.settle(el); continue; }
       const before = this.heights.get(el.id) ?? 0;
       el.style.height = '';
       el.style.paddingTop = el.style.paddingBottom = '';
@@ -519,8 +530,9 @@ class TopicBoard extends LitElement {
   private step(t: number) {
     this.frame = 0;
     for (const [el, a] of this.anims) {
-      const k = Math.min(1, (t - a.start) / HEIGHT_MS);
-      const e = 1 - (1 - k) ** 3; // ease out
+      // (a frame's timestamp can be a little before the moment the animation was set up: clamp at 0)
+      const k = Math.min(1, Math.max(0, (t - a.start) / HEIGHT_MS));
+      const e = EASE_OUT ? 1 - (1 - k) ** 3 : k;
       if (k >= 1) {
         this.anims.delete(el);
         if (a.done) { el.style.height = `${a.to}px`; if (a.pTo !== undefined) el.style.paddingTop = el.style.paddingBottom = `${a.pTo}px`; a.done(); }
@@ -557,7 +569,11 @@ class TopicBoard extends LitElement {
       this.taking.add(c.id);
       void Promise.all(kinds.map((k) => post(`/api/user/${k}/${c.id}`))).finally(() => this.taking.delete(c.id));
     }
-    if (!this.restored && this.state.cards.length) { this.restored = true; afterReload(this.shadowRoot!); }
+    if (!this.restored && this.state.cards.length) {
+      this.restored = true;
+      afterReload(this.shadowRoot!);
+      if (new URLSearchParams(location.search).get('selftest') === 'anim') setTimeout(() => void runAnimSelfTest(this as never, HEIGHT_MS), 500);
+    }
   }
 
   render() {
@@ -787,6 +803,11 @@ class TopicBoard extends LitElement {
     // Folding removes the card's content at once, which would leave nothing to animate: so first shrink
     // each open card (content still there, clipped) to its folded height, and fold it when that's done.
     if (on && ANIMATE_HEIGHTS) {
+      this.takeAnchor(); // no render until the folds land: hold from here
+      // Folding the held card itself: hold its title (which survives the fold), not a part that's going away.
+      const heldCard = this.anchor && cards.some((c) => c.id === this.anchor!.id) && this.shadowRoot?.getElementById(`card-${this.anchor.id}`);
+      const heldHead = heldCard ? heldCard.querySelector<HTMLElement>('.head') : null;
+      if (heldHead && this.anchor!.key !== 'head') this.anchor = { id: this.anchor!.id, key: 'head', edge: 'top', at: heldHead.getBoundingClientRect().top };
       const later: Card[] = [];
       for (const c of cards) {
         const el = this.shadowRoot?.getElementById(`card-${c.id}`);

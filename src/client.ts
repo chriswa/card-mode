@@ -15,7 +15,7 @@ type Card = {
   ask: { surfaceId: string; messages: unknown[]; answered: unknown } | null;
   bodyUi?: { surfaceId: string; messages: unknown[] } | null;
   snooze?: { until: string; relative: boolean } | null;
-  icon?: string; // an SVG Claude drew from the title (setting cardIcons)
+  icon?: string; // the card's stamp: an SVG Claude drew from the title (setting cardIcons)
 };
 type Agent = { key: string; name: string; color: string; icon: boolean };
 type Settings = { settings: { key: string; label: string; restart: boolean; value: boolean }[]; service: boolean; serviceInstalled: boolean;
@@ -381,11 +381,12 @@ class TopicBoard extends LitElement {
           <button class="card-fold" title=${this.collapsed.has(c.id) ? 'Expand' : 'Collapse'} aria-expanded=${!this.collapsed.has(c.id)}
             @pointerdown=${(e: Event) => e.preventDefault() /* no focus: a focused button would count as typing in the card */}
             @click=${() => this.toggle(c.id)}></button>
-          <h2>${snoozed(c) ? html`<span class="snooze" title=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</span>` : nothing}${only ? nothing : this.agentBadge(c.agent)}${c.icon
-            ? html`<img class="card-icon" alt="" src=${`data:image/svg+xml;charset=utf-8,${encodeURIComponent(c.icon)}`}>` : nothing}${c.title || html`<span class="untitled"><span class="dots"></span> Choosing a title…</span>`}<span class="age"
+          <h2>${snoozed(c) ? html`<span class="snooze" title=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</span>` : nothing}${only ? nothing : this.agentBadge(c.agent)}${c.title || html`<span class="untitled"><span class="dots"></span> Choosing a title…</span>`}<span class="age"
             title=${new Date(lastActivity(c)).toLocaleString()}>(${age(lastActivity(c))})</span>${
             c.priority !== 5 ? html`<span class="prio" title="Priority: lower comes first">P${c.priority}</span>` : nothing}</h2>
           <span class="slot">${corner}</span>
+          ${c.icon ? html`<span class="stamp" role="img" aria-label="stamp"
+            style="--stamp: url(&quot;data:image/svg+xml;charset=utf-8,${encodeURIComponent(c.icon)}&quot;)"></span>` : nothing}
         </div>
         ${this.collapsed.has(c.id) ? nothing : this.cardBody(c, gone, proposing, surface)}
       </article>`;
@@ -699,7 +700,9 @@ class TopicBoard extends LitElement {
     .settings h3:first-child { margin-top: 0; }
     .quiet-pill.inverted { background: var(--fg); color: var(--bg); border-color: var(--fg); }
     .settings .row { display: flex; align-items: center; gap: 8px; font-size: 14px; }
-    .card-icon { width: 20px; height: 20px; margin-right: 6px; vertical-align: -4px; }
+    /* A card's stamp (setting cardIcons): top-right, in one ink whatever colours the SVG has. */
+    .stamp { flex: none; width: 28px; height: 28px; margin-top: 2px; background: var(--muted);
+      -webkit-mask: var(--stamp) center / contain no-repeat; mask: var(--stamp) center / contain no-repeat; }
     .locked, .sheet { margin: 12px 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
     .sheet { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
     .qr { width: 220px; height: 220px; background: #fff; border-radius: 8px; padding: 6px; }

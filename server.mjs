@@ -36,7 +36,7 @@ const config = (() => { try { return JSON.parse(fs.readFileSync(CONFIG_FILE, 'ut
 // The settings the Settings panel shows. `restart`: the server must restart to take it up.
 const SETTINGS = {
   lan: { label: 'Reachable from my phone (local network)', restart: true },
-  cardIcons: { label: 'Draw an icon for each card (uses Claude)', restart: false },
+  cardIcons: { label: 'Stamp each card with a small symbol (uses Claude)', restart: false },
 };
 const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude-plugin', 'plugin.json'), 'utf8')).version;
 // Running as the login service (launchd sets this in the service's environment).
@@ -248,7 +248,10 @@ function retarget(message, surfaceId) {
   return m;
 }
 
-// ---------- card icons (setting cardIcons) ----------
+// ---------- card stamps (setting cardIcons) ----------
+// A stamp is a one-colour symbol for the card's title. The page draws it as a mask in its own ink, so
+// it is monochrome whatever the SVG's colours; the prompt asks for a silhouette so the mask reads.
+const STAMP_VERSION = 3; // bump to redraw every stamp (v1 were colourful; v2 drew rubber stamps)
 // Each card gets a small SVG icon drawn by Claude from its title, redrawn when the title changes.
 // Shown through <img src="data:…">, where an SVG can't run script or load anything.
 const drawing = new Set();
@@ -265,12 +268,13 @@ function findClaude() {
 function drawIcons() {
   if (config.cardIcons !== true) return;
   for (const c of state.cards) {
-    if (c.dismissed || !c.title || c.iconFor === c.title || drawing.has(c.id)) continue;
+    if (c.dismissed || !c.title || (c.iconFor === c.title && c.iconV === STAMP_VERSION) || drawing.has(c.id)) continue;
     drawing.add(c.id);
     drawIcon(c.title).then((svg) => {
       drawing.delete(c.id);
-      if (!svg) { c.iconFor = c.title; return; } // don't retry this title
-      c.icon = svg; c.iconFor = c.title;
+      c.iconFor = c.title; c.iconV = STAMP_VERSION; // a failure isn't retried for this title
+      if (!svg) return;
+      c.icon = svg;
       changed();
     });
   }
@@ -278,9 +282,10 @@ function drawIcons() {
 function drawIcon(title) {
   const cmd = findClaude();
   if (!cmd) return Promise.resolve(null);
-  const prompt = 'Draw a small, simple, flat icon for a card titled: ' + JSON.stringify(title) +
+  const prompt = 'Draw a small pictogram that depicts the subject of a card titled: ' + JSON.stringify(title) +
     '. Reply with only one <svg> element (viewBox="0 0 24 24", at most 6 shapes, no text, no script, no external ' +
-    'references), using a few bold colours that read on light and dark backgrounds.';
+    'references). Monochrome: every shape solid black (fill="#000" or stroke="#000"), on a transparent background, ' +
+    'one bold silhouette that reads at 24px; use gaps or strokes, not a second colour, for detail.';
   const file = path.join(os.tmpdir(), `card-mode-icon-${crypto.randomUUID()}.txt`);
   fs.writeFileSync(file, prompt);
   const args = cmd.endsWith('claude-print-daemon')
@@ -481,5 +486,7 @@ function sortOrder(byPriority) {
   }
 }
 
-server.listen(PORT, LAN ? '0.0.0.0' : '127.0.0.1', () =>
-  console.log(`card mode on http://127.0.0.1:${PORT}/${LAN ? ` (and on the local network: ${lanAddresses().join(', ')})` : ''}`));
+server.listen(PORT, LAN ? '0.0.0.0' : '127.0.0.1', () => {
+  console.log(`card mode on http://127.0.0.1:${PORT}/${LAN ? ` (and on the local network: ${lanAddresses().join(', ')})` : ''}`);
+  drawIcons(); // stamps missing or out of date (STAMP_VERSION)
+});

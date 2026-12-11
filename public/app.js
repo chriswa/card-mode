@@ -1186,9 +1186,11 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
           <button class="card-fold" title=${this.collapsed.has(e.id)?"Expand":"Collapse"} aria-expanded=${!this.collapsed.has(e.id)}
             @pointerdown=${c=>c.preventDefault()}
             @click=${()=>this.toggle(e.id)}></button>
-          <h2>${Vl(e)?O`<span class="snooze" title=${new Date(e.snooze.until).toLocaleString()}>${o4(e.snooze)}</span>`:E}${Ai?E:this.agentBadge(e.agent)}${e.icon?O`<img class="card-icon" alt="" src=${`data:image/svg+xml;charset=utf-8,${encodeURIComponent(e.icon)}`}>`:E}${e.title||O`<span class="untitled"><span class="dots"></span> Choosing a title…</span>`}<span class="age"
+          <h2>${Vl(e)?O`<span class="snooze" title=${new Date(e.snooze.until).toLocaleString()}>${o4(e.snooze)}</span>`:E}${Ai?E:this.agentBadge(e.agent)}${e.title||O`<span class="untitled"><span class="dots"></span> Choosing a title…</span>`}<span class="age"
             title=${new Date(Wv(e)).toLocaleString()}>(${Xv(Wv(e))})</span>${e.priority!==5?O`<span class="prio" title="Priority: lower comes first">P${e.priority}</span>`:E}</h2>
           <span class="slot">${a}</span>
+          ${e.icon?O`<span class="stamp" role="img" aria-label="stamp"
+            style="--stamp: url(&quot;data:image/svg+xml;charset=utf-8,${encodeURIComponent(e.icon)}&quot;)"></span>`:E}
         </div>
         ${this.collapsed.has(e.id)?E:this.cardBody(e,n,r,u)}
       </article>`}cardBody(e,n,r,i){return O`
@@ -1318,7 +1320,9 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
     .settings h3:first-child { margin-top: 0; }
     .quiet-pill.inverted { background: var(--fg); color: var(--bg); border-color: var(--fg); }
     .settings .row { display: flex; align-items: center; gap: 8px; font-size: 14px; }
-    .card-icon { width: 20px; height: 20px; margin-right: 6px; vertical-align: -4px; }
+    /* A card's stamp (setting cardIcons): top-right, in one ink whatever colours the SVG has. */
+    .stamp { flex: none; width: 28px; height: 28px; margin-top: 2px; background: var(--muted);
+      -webkit-mask: var(--stamp) center / contain no-repeat; mask: var(--stamp) center / contain no-repeat; }
     .locked, .sheet { margin: 12px 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
     .sheet { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
     .qr { width: 220px; height: 220px; background: #fff; border-radius: 8px; padding: 6px; }

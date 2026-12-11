@@ -60,6 +60,14 @@ board has. The icon is optional; without one the board shows your initial.
 Then give the user **http://127.0.0.1:48231/?agent=<key>** (just your cards;
 without `?agent` they see everyone's).
 
+**Mute the terminal, if mute-tui is installed.** If you have the
+`mcp__mute-tui__mute_text_output` tool (the mute-tui plugin), call it right
+after giving the link, with `channel`: "Card Mode at
+http://127.0.0.1:48231/?agent=<key>: reply on the card with board reply; start
+a card with board create". From then on your plain-text replies are discarded;
+end each turn with a contentless line such as "Ending turn.". Only the user can
+unmute. If the tool isn't there, skip this: rule 7 still applies.
+
 ## 3. Listen
 
 Bash, `run_in_background: true`, **not** a Monitor:
@@ -121,7 +129,7 @@ Rules:
    the user asks, with `--user-asked`.
 6. **Snooze and revive** when the user asks ("snooze this till tomorrow 9am",
    "bring this back after X"). `--until` without a zone is the user's local time.
-7. Don't reply in the terminal; the user is reading the board. Keep chat output
+7. Don't reply in the terminal (mute-tui enforces this when installed); the user is reading the board. Keep chat output
    to a line about what you did.
 
 ## A2UI on cards

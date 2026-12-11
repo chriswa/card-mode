@@ -502,8 +502,6 @@ class TopicBoard extends LitElement {
   }
 
   updated() {
-    // Tall cards repeat the ready banner above the reply box (see readyBanner).
-    for (const el of this.cardEls()) el.toggleAttribute('data-tall', el.getBoundingClientRect().height > 480);
     this.setClock();
     this.watchTeeth();
     this.animateHeights();
@@ -610,16 +608,14 @@ class TopicBoard extends LitElement {
       </article>`;
   }
 
-  // The ready-to-dismiss banner, with its Dismiss button. A tall card repeats it just above the reply box
-  // (shown by CSS when the card has data-tall, which updated() sets).
-  readyBanner(c: Card, where: 'top' | 'bottom') {
-    return html`<div class="ready ${where}" data-sec="ready-${where}"><button class="ready-dismiss"
+  // The ready-to-dismiss banner, with its Dismiss button: at the bottom of the card, just above the reply box.
+  readyBanner(c: Card, where: 'bottom') {
+    return html`<div class="ready ${where}" data-sec="ready"><button class="corner ready-dismiss"
       @click=${() => post(`/api/user/dismiss/${c.id}`)}>Dismiss</button><span class="ready-tag">✓ Ready to dismiss</span>${
       c.dismissProposal!.reason ? html`<span class="ready-why">${c.dismissProposal!.reason}</span>` : nothing}</div>`;
   }
   cardBody(c: Card, gone: boolean, proposing: boolean, surface: unknown) {
     return html`
-        ${proposing ? this.readyBanner(c, 'top') : nothing}
         ${c.body ? html`<p class="body" data-sec="body">${c.body}${when(c.created)}</p>` : nothing}
         ${c.bodyUi && surfaces.get(c.bodyUi.surfaceId) ? html`<div class="body-ui" data-sec="body-ui"><a2ui-surface .surface=${surfaces.get(c.bodyUi.surfaceId)}></a2ui-surface></div>` : nothing}
         ${this.history(c)}
@@ -1130,10 +1126,8 @@ class TopicBoard extends LitElement {
       background: repeating-linear-gradient(135deg, transparent 0 7px, color-mix(in srgb, var(--muted) 12%, transparent) 7px 14px); }
     .ready-tag { margin-right: 10px; font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--agent-line, var(--accent)); white-space: nowrap; }
     .ready-why { color: var(--fg); }
-    .ready-dismiss { float: right; margin: -3px 0 -3px 10px; height: 26px; padding: 0 12px; font: inherit; font-size: 13px; border-radius: 6px;
-      border: 0; background: var(--accent); color: var(--on-accent); cursor: pointer; }
-    .ready.bottom { display: none; margin: 10px -14px 0; }
-    .card[data-tall] .ready.bottom { display: block; }
+    .ready-dismiss { float: right; margin: -3px 0 -3px 10px; height: 26px; }
+    .ready.bottom { margin: 10px -14px 0; }
     .body { margin: 8px 0; white-space: pre-wrap; line-height: 1.45; }
     .edit, .fold { font-size: 12px; background: none; border: 0; color: var(--accent); cursor: pointer; padding: 0; }
     .fold-line { display: flex; gap: 14px; align-items: baseline; margin-top: 4px; }

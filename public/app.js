@@ -1234,8 +1234,8 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
     </nav>`}`}projectBadge(e){return this.projectMark(this.cardProject(e))}agentBadge(e){let n=this.state.agents?.[e??""];return D`<span class="agent-badge" style=${zs(n)}>${mu(n)}${n?.name??e??"?"}</span>`}agentPicker(){let e=Object.values(this.state.agents??{}),n=this.state.agents?.[this.starterAgent??""];return D`
       <div class="picker">
         <button type="button" class="pick ${n?"":"empty"}" @click=${()=>{this.pickerOpen=!this.pickerOpen}}>
-          ${n?D`${this.projectMark(n.project)}${mu(n)}${n.name}`:"To\u2026"} ▾</button>
-        ${this.pickerOpen?D`<ul class="menu">${e.map(r=>D`
+          ${n?D`${this.projectMark(n.project)}${mu(n)}${n.name}`:"Select agent"} ▾</button>
+        ${this.pickerOpen?D`<ul class="menu"><li class="none" @click=${()=>{this.starterAgent=null,this.pickerOpen=!1}}>Select agent</li>${e.map(r=>D`
           <li style=${zs(r)} @click=${()=>{this.starterAgent=r.key,this.pickerOpen=!1}}>
             ${this.projectMark(r.project)}${mu(r)}${r.name}</li>`)}</ul>`:k}
       </div>`}starter(){let e=async(n,r=!1)=>{let i=n.target.closest("form").querySelector("textarea");if(!i.value.trim())return;let o=this.onlyAgent??this.starterAgent;if(!o)return;this.locked_={card:"starter",key:null},this.refocus();let{id:s}=await(await Dr("/api/user/new",{text:i.value,agent:o,dismiss:r})).json();if(this.starterAgent=null,i.value="",yu(i),i.blur(),r){this.locked_=null,this.refocus();return}for(let u=0;u<20&&!this.shadowRoot.getElementById(`card-${s}`);u++)await new Promise(c=>setTimeout(c,50));this.pinned=s,await this.updateComplete,this.locked_=null;let a=this.shadowRoot.getElementById(`card-${s}`);if(!a){this.refocus();return}a.querySelector("textarea")?.focus({preventScroll:!0})};return D`
@@ -1416,6 +1416,8 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
       background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.3); }
     .menu li { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 6px; cursor: pointer; border-left: 3px solid var(--agent-line); }
     .menu li:hover { background: var(--agent-bg); }
+    .menu li.none { color: var(--muted); border-left-color: transparent; }
+    .menu li.none:hover { background: var(--chip); }
     .starter-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
     .starter-head h2 { font-size: 15px; margin: 0; }
     .menu .project-badge, .pick .project-badge { margin: 0; width: 20px; height: 20px; }

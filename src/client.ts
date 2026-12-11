@@ -903,8 +903,8 @@ class TopicBoard extends LitElement {
     return html`
       <div class="picker">
         <button type="button" class="pick ${chosen ? '' : 'empty'}" @click=${() => { this.pickerOpen = !this.pickerOpen; }}>
-          ${chosen ? html`${this.projectMark(chosen.project)}${agentIcon(chosen)}${chosen.name}` : 'To…'} ▾</button>
-        ${this.pickerOpen ? html`<ul class="menu">${agents.map((a) => html`
+          ${chosen ? html`${this.projectMark(chosen.project)}${agentIcon(chosen)}${chosen.name}` : 'Select agent'} ▾</button>
+        ${this.pickerOpen ? html`<ul class="menu"><li class="none" @click=${() => { this.starterAgent = null; this.pickerOpen = false; }}>Select agent</li>${agents.map((a) => html`
           <li style=${themeStyle(a)} @click=${() => { this.starterAgent = a.key; this.pickerOpen = false; }}>
             ${this.projectMark(a.project)}${agentIcon(a)}${a.name}</li>`)}</ul>` : nothing}
       </div>`;
@@ -1149,6 +1149,8 @@ class TopicBoard extends LitElement {
       background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.3); }
     .menu li { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 6px; cursor: pointer; border-left: 3px solid var(--agent-line); }
     .menu li:hover { background: var(--agent-bg); }
+    .menu li.none { color: var(--muted); border-left-color: transparent; }
+    .menu li.none:hover { background: var(--chip); }
     .starter-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
     .starter-head h2 { font-size: 15px; margin: 0; }
     .menu .project-badge, .pick .project-badge { margin: 0; width: 20px; height: 20px; }

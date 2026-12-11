@@ -159,7 +159,7 @@ switch (cmd) {
       for (let i = 0; i < 20 && (await up()); i++) await new Promise((r) => setTimeout(r, 100));
     }
     if (await up()) { console.log(`running: ${base}/`); break; }
-    const dataDir = process.env.BOARD_DATA || path.join(root, 'data');
+    const dataDir = process.env.BOARD_DATA || path.join((await import('node:os')).homedir(), '.card-mode');
     fs.mkdirSync(dataDir, { recursive: true });
     const log = fs.openSync(path.join(dataDir, 'server.log'), 'a');
     spawn(process.execPath, [path.join(root, 'server.mjs')], { cwd: root, detached: true, stdio: ['ignore', log, log] }).unref();

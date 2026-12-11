@@ -10,11 +10,13 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 
 export const PORT = Number(process.env.BOARD_PORT || 48231);
 const ROOT = path.dirname(new URL(import.meta.url).pathname);
+// The board's data lives outside the code, so updating or reinstalling the plugin keeps it.
 // BOARD_DATA: another data folder (the smoke test runs a private board this way).
-const DATA_DIR = process.env.BOARD_DATA || path.join(ROOT, 'data');
+const DATA_DIR = process.env.BOARD_DATA || path.join(os.homedir(), '.card-mode');
 const DATA = path.join(DATA_DIR, 'board.json');
 
 // ---------- state ----------

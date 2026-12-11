@@ -1,0 +1,14 @@
+{
+  "name": "card-mode",
+  "owner": {
+    "name": "chriswa",
+    "github": "chriswa"
+  },
+  "plugins": [
+    {
+      "name": "card-mode",
+      "source": "./"
+    }
+  ],
+  "description": "Card Mode: talk to Claude Code through a board of topic cards"
+}

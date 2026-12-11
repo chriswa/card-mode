@@ -5,9 +5,9 @@
   "main": "index.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
-    "build": "esbuild src/client.ts --bundle --format=esm --sourcemap --outfile=public/app.js",
+    "build": "esbuild src/client.ts --bundle --minify --format=esm --outfile=public/app.js",
     "start": "node server.mjs",
-    "dev": "esbuild src/client.ts --bundle --format=esm --sourcemap --outfile=public/app.js --watch=forever & node --watch server.mjs"
+    "dev": "esbuild src/client.ts --bundle --format=esm --outfile=public/app.js --watch=forever & node --watch server.mjs"
   },
   "keywords": [],
   "author": "",

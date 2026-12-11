@@ -1,0 +1,11 @@
+{
+  "name": "card-mode",
+  "version": "0.2.0",
+  "description": "Talk to Claude through a local board of topic cards instead of the terminal: one card per topic, each with its own thread",
+  "types": "./types/index.d.ts",
+  "author": {
+    "name": "chriswa",
+    "url": "https://github.com/chriswa"
+  },
+  "repository": "https://github.com/chriswa/card-mode"
+}

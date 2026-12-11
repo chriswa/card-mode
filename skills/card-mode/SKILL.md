@@ -12,12 +12,15 @@ a long tangled chat. You keep the cards curated. The board keeps the rules that
 protect the user's reading: the card they're focused on never moves or changes
 under them; everything else updates and re-sorts freely.
 
-Code: `~/research/card-mode` (`server.mjs`, `src/client.ts`, `tools/board.mjs`).
-Below, `board` is `node ~/research/card-mode/tools/board.mjs` — define it as a
-function in each shell command (a string in a variable won't word-split in zsh):
+This skill ships in the card-mode plugin. The plugin's root is two folders up
+from this skill's base directory (shown above as "Base directory for this
+skill"): `<base>/../..`, holding `server.mjs`, `public/` and `tools/board.mjs`.
+Below, `board` is that `tools/board.mjs` — define it as a function in each
+shell command (a string in a variable won't word-split in zsh), with the real
+path in place of `<base>`:
 
 ```bash
-board() { node ~/research/card-mode/tools/board.mjs "$@"; }
+board() { node "<base>/../../tools/board.mjs" "$@"; }
 ```
 
 After you register, every command carries `--agent <your key>` (or
@@ -28,16 +31,13 @@ leave them unset.
 ## 1. Start (or find) the board
 
 ```bash
-cd ~/research/card-mode && [ -d node_modules ] || npm install
-[ -f public/app.js ] || npm run build
-node tools/board.mjs serve          # starts it detached if it isn't running
+board serve          # starts it detached if it isn't running; needs only Node 18+
 ```
 
 It runs on http://127.0.0.1:48231 as a detached process no session owns: any
-agent may `board restart` it after changing its code, and none should stop it
-when leaving. Its log is `~/research/card-mode/data/server.log`. If you change the
-page or server, look at a whole card in Chrome, zoomed in, before calling it
-done.
+agent may `board restart` it, and none should stop it when leaving. The board's
+cards live in `~/.card-mode` (its log is `~/.card-mode/server.log`), so they
+survive plugin updates.
 
 ## 2. Register
 
@@ -60,20 +60,24 @@ board has. The icon is optional; without one the board shows your initial.
 Then give the user **http://127.0.0.1:48231/?agent=<key>** (just your cards;
 without `?agent` they see everyone's).
 
-**Mute the terminal, if mute-tui is installed.** If you have the
-`mcp__mute-tui__mute_text_output` tool (the mute-tui plugin), call it right
-after giving the link, with `channel`: "Card Mode at
-http://127.0.0.1:48231/?agent=<key>: reply on the card with board reply; start
-a card with board create". From then on your plain-text replies are discarded;
-end each turn with a contentless line such as "Ending turn.". Only the user can
-unmute. If the tool isn't there, skip this: rule 7 still applies.
+**Then mute the terminal.** Right after giving the link, call the plugin's
+`mcp__card-mode__mute_text_output` tool (load it with ToolSearch if it's
+deferred) with
+- `url`: your board link, http://127.0.0.1:48231/?agent=<key> — the user's
+  status line shows it for the rest of the session, with how to unmute;
+- `channel`: "Card Mode at <link>: reply on the card with board reply; start a
+  card with board create".
+
+From then on your plain-text replies are discarded before the user sees them;
+end each turn with nothing, or only "Ending turn.". Only the user can unmute
+(`/unmute-tui`).
 
 ## 3. Listen
 
 Bash, `run_in_background: true`, **not** a Monitor:
 
 ```bash
-node ~/research/card-mode/tools/board.mjs next --agent <key>
+board next --agent <key>
 ```
 
 It waits until the user does something on one of your cards, prints it, and
@@ -129,7 +133,7 @@ Rules:
    the user asks, with `--user-asked`.
 6. **Snooze and revive** when the user asks ("snooze this till tomorrow 9am",
    "bring this back after X"). `--until` without a zone is the user's local time.
-7. Don't reply in the terminal (mute-tui enforces this when installed); the user is reading the board. Keep chat output
+7. Don't reply in the terminal (the mute enforces it); the user is reading the board. Keep chat output
    to a line about what you did.
 
 ## A2UI on cards
@@ -141,7 +145,7 @@ the user, so it needs no extra `--needs-you`) and a **drawn body** in place
 of the text body (tables, checklists, a comparison). Both take a JSON array of
 A2UI messages: `createSurface`, `updateDataModel`, `updateComponents` (the
 server names the surface; use any `surfaceId`). Examples:
-`~/research/card-mode/samples/ask-decision.json`, `body-compare.json`,
+`<base>/../../samples/ask-decision.json`, `body-compare.json`,
 `showcase.json` (every control, in tabs).
 
 - Catalog: `https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json` —

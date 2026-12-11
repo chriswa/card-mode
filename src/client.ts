@@ -48,6 +48,9 @@ function setTeeth(card: HTMLElement, part?: HTMLElement | null) {
   card.style.setProperty('--teeth-h', `${teeth}px`);
 }
 
+// Card heights ease when content comes and goes (see animateHeights); false switches it off.
+const ANIMATE_HEIGHTS = true;
+
 // A circle-arrow: spinning, it means "being worked on" (a card, a stamp being drawn).
 // Material Symbols' own "refresh" glyph (the font is already loaded for A2UI's icons): a well-drawn arrow.
 const refreshIcon = html`<span class="msym" aria-hidden="true">refresh</span>`;
@@ -335,6 +338,7 @@ class TopicBoard extends LitElement {
   // Whatever changes above the selected card, it stays where it is on screen: its top, or its
   // bottom while the user is typing in it (so the reply box under their cursor never moves).
   willUpdate(changed: Map<string, unknown>) {
+    this.measureHeights();
     if (changed.has('selected') && this.pinned && changed.get('selected') === this.pinned && this.selected !== this.pinned) this.pinned = null;
     if (changed.has('selected')) this.frozenPriority = this.state.cards.find((c) => c.id === this.selected)?.priority;
     const el = this.selected ? this.shadowRoot?.getElementById(`card-${this.selected}`) : null;
@@ -415,18 +419,68 @@ class TopicBoard extends LitElement {
     }
     if (next < Infinity) this.clock = window.setTimeout(() => this.requestUpdate(), Math.max(0, next - now) + 50);
   }
+  // Hold the anchored part where it was (see willUpdate). Run after every render, and every frame while
+  // card heights animate.
+  private hold() {
+    if (!this.anchor) return;
+    const card = this.shadowRoot!.getElementById(`card-${this.anchor.id}`);
+    // The part that was held; if it has gone (a message folded away), the card itself.
+    const el = card && ((this.anchor.key && card.querySelector<HTMLElement>(`[data-sec="${CSS.escape(this.anchor.key)}"]`)) || card);
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    this.scrollToHold((this.anchor.edge === 'top' ? r.top : r.bottom) - this.anchor.at);
+  }
+
+  // Card heights animate (200ms, our own frames rather than CSS, so the scroll lock can correct every
+  // frame): a card that grows or shrinks is clipped to its old height and eased to the new one; a new
+  // card grows from nothing. The held card itself doesn't animate (what you're reading stays put).
+  // Set ANIMATE_HEIGHTS to false to switch it all off.
+  private heights = new Map<string, number>(); // card id -> height before this render
+  private anims = new Map<HTMLElement, { from: number; to: number; start: number }>();
+  private frame = 0;
+  private cardEls() { return [...this.shadowRoot?.querySelectorAll<HTMLElement>('main article.card[id]:not(#card-starter)') ?? []]; }
+  private measureHeights() {
+    if (!ANIMATE_HEIGHTS) return;
+    this.heights = new Map(this.cardEls().map((el) => [el.id, el.getBoundingClientRect().height]));
+  }
+  private animateHeights() {
+    if (!ANIMATE_HEIGHTS || !this.heights.size) return; // the first render just appears
+    const now = performance.now();
+    for (const el of this.cardEls()) {
+      if (this.anchor && el.id === `card-${this.anchor.id}`) { this.anims.delete(el); el.style.height = ''; el.style.overflow = ''; continue; }
+      const before = this.heights.get(el.id) ?? 0;
+      el.style.height = '';
+      const after = el.getBoundingClientRect().height;
+      const running = this.anims.get(el);
+      if (running && Math.abs(running.to - after) < 1) { el.style.height = `${before}px`; continue; } // same target: let it run on
+      if (Math.abs(after - before) < 1) { if (running) { this.anims.delete(el); el.style.overflow = ''; } continue; }
+      this.anims.set(el, { from: before, to: after, start: now });
+      el.style.overflow = 'clip';
+      el.style.boxSizing = 'border-box'; // heights here are measured border to border
+      el.style.height = `${before}px`;
+    }
+    for (const el of this.anims.keys()) if (!el.isConnected) this.anims.delete(el);
+    if (this.anims.size && !this.frame) this.frame = requestAnimationFrame((t) => this.step(t));
+  }
+  private step(t: number) {
+    this.frame = 0;
+    for (const [el, a] of this.anims) {
+      const k = Math.min(1, (t - a.start) / 200);
+      const e = 1 - (1 - k) ** 3; // ease out
+      if (k >= 1) { el.style.height = ''; el.style.overflow = ''; this.anims.delete(el); }
+      else el.style.height = `${a.from + (a.to - a.from) * e}px`;
+    }
+    this.hold();
+    if (this.anims.size) this.frame = requestAnimationFrame((t2) => this.step(t2));
+  }
+
   updated() {
     this.setClock();
     this.watchTeeth();
+    this.animateHeights();
     const spacer = this.shadowRoot!.getElementById('top-space');
     if (this.anchor && spacer) {
-      const card = this.shadowRoot!.getElementById(`card-${this.anchor.id}`);
-      // The part that was held; if it has gone (a message folded away), the card itself.
-      const el = card && ((this.anchor.key && card.querySelector<HTMLElement>(`[data-sec="${CSS.escape(this.anchor.key)}"]`)) || card);
-      if (el) {
-        const r = el.getBoundingClientRect();
-        this.scrollToHold((this.anchor.edge === 'top' ? r.top : r.bottom) - this.anchor.at);
-      }
+      this.hold();
     } else if (!this.selected && this.topSpace && spacer) {
       // Nothing to hold still any more: give the borrowed room back.
       const give = this.topSpace;
@@ -501,7 +555,8 @@ class TopicBoard extends LitElement {
       : c.pendingEdit
         ? html`<button class="corner update" data-tip="The agent has rewritten this card: take it" @click=${() => post(`/api/user/takeEdit/${c.id}`)}>Update</button>`
         : nothing;
-    const summarize = !gone && c.thread.length && lastFromAgent && !c.summarizing && !c.working
+    // Summarize whenever there's a thread to fold (even while the agent is busy with the card).
+    const summarize = !gone && c.thread.length && !c.summarizing
       ? html`<button class="corner quiet" data-tip="Fold this thread into the card" @click=${() => post(`/api/user/summarize/${c.id}`)}>Summarize</button>`
       : nothing;
     const corner = html`${summarize}${primary}`;

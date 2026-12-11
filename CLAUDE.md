@@ -96,6 +96,9 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
 - **No page colours**: every colour comes from an agent or a project. The
   page's `--accent` is a neutral grey; `themeStyle` sets each card's
   `--accent` to its agent's colour. (Exception kept: the magenta Reload pill.)
+- **Card heights animate** (200ms) in our own rAF loop (`animateHeights`/`step`), not CSS,
+  so `hold()` can re-correct the scroll lock every frame; the held card itself never
+  animates. Heights are border-box. Kill switch: `ANIMATE_HEIGHTS`.
 - **No browser tooltips**: use `data-tip`, never `title=`; the page draws its
   own (`setupTips`).
 - **Settings is its own view** (cards hidden, button inverted, click again to

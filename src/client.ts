@@ -35,7 +35,8 @@ const THEMES: Record<string, { bg: string; line: string }> = {
   teal: { bg: 'light-dark(#ddf0ef, #20363a)', line: '#3fb0aa' },
 };
 const theme = (a?: Agent) => THEMES[a?.color ?? 'blue'] ?? THEMES.blue;
-const themeStyle = (a?: Agent) => (a ? `--agent-bg: ${theme(a).bg}; --agent-line: ${theme(a).line};` : '');
+// The page has no colours of its own (its --accent is a neutral grey): inside a card, its agent's colour is the accent.
+const themeStyle = (a?: Agent) => (a ? `--agent-bg: ${theme(a).bg}; --agent-line: ${theme(a).line}; --accent: ${theme(a).line}; --on-accent: #fff;` : '');
 // The focus teeth (12px each) beside the part of the card the user is on: a section inside it (a
 // message, the body, the reply box…) or the whole card. As many whole teeth as fit that part's
 // height, at least one, centred on it.
@@ -955,8 +956,6 @@ class TopicBoard extends LitElement {
     .prio { font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
     .kind { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; padding: 2px 6px; border-radius: 4px;
       background: var(--chip); color: var(--muted); }
-    .card[data-kind='decision'] .kind { background: var(--decision); color: var(--on-accent); }
-    .card[data-kind='concern'] .kind { background: var(--concern); color: var(--on-accent); }
     .prio { font-size: 12px; color: var(--muted); }
     /* Reserved so Dismiss / Summarize appear without moving anything. */
     .slot { display: flex; justify-content: flex-end; gap: 6px; } /* the age sits right before the buttons */

@@ -93,6 +93,9 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   project is the card's `project`, else its agent's (`board register
   --project`); the icon is set only when the user asks (`board project <name>
   --icon f.svg|f.png`, kept in `state.projects`); without one, a folder.
+- **No page colours**: every colour comes from an agent or a project. The
+  page's `--accent` is a neutral grey; `themeStyle` sets each card's
+  `--accent` to its agent's colour. (Exception kept: the magenta Reload pill.)
 - **No browser tooltips**: use `data-tip`, never `title=`; the page draws its
   own (`setupTips`).
 - **Settings is its own view** (cards hidden, button inverted, click again to

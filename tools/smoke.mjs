@@ -123,6 +123,21 @@ try {
   board('bob', 'revive', b1);
   ok(!(await card(b1)).dismissed, 'an agent can revive it');
 
+  // Summarize clears a dismissal offer (the agent offers it again after, if it still fits)
+  board('bob', 'propose', n.id, '--dismiss', '--reason', 'done here');
+  ok((await card(n.id)).dismissProposal, 'a dismissal is on offer');
+  await post(`/api/user/summarize/${n.id}`, {});
+  ok(!(await card(n.id)).dismissProposal, 'Summarize takes the dismissal offer back');
+
+  // A summary that covers only part of the thread leaves the card waiting on what you said after it
+  const s1 = await (await post('/api/user/new', { text: 'first', agent: 'bob' })).json();
+  board('bob', 'reply', s1.id, 'ok', '--done', 'x');
+  await post(`/api/user/summarize/${s1.id}`, {});
+  const sumThrough = (await card(s1.id)).thread.at(-1).id;
+  await post(`/api/user/reply/${s1.id}`, { text: 'one more thing' });
+  board('bob', 'summarized', s1.id, 'summary', '--through', sumThrough);
+  ok((await card(s1.id)).waiting, 'a partial summary keeps the card waiting on your later message');
+
   // Start & dismiss
   board('bob', 'inbox');
   const sd = await (await post('/api/user/new', { text: 'just do it', agent: 'bob', dismiss: true })).json();

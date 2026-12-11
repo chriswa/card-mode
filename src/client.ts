@@ -249,7 +249,7 @@ class TopicBoard extends LitElement {
     this.sticky = false;
     this.locked = false;
     this.settingsOpen = null;
-    this.starterAgent = null;
+    try { this.starterAgent = localStorage.getItem('starterAgent') || null; } catch { this.starterAgent = null; } // survives a reload, like the draft
     this.pickerOpen = false;
     try { this.projectFilter = localStorage.getItem('projectFilter') || null; } catch { this.projectFilter = null; }
     try { this.agentFilter = localStorage.getItem('agentFilter') || null; } catch { this.agentFilter = null; }
@@ -512,7 +512,9 @@ class TopicBoard extends LitElement {
   // box rides the bottom edge, so a held reply box stays put while the card grows upward around it.
   // Set ANIMATE_HEIGHTS to false to switch it all off.
   private heights = new Map<string, number>(); // card id -> height before this render
-  private startedFrom?: { h: number; at: number }; // the new-topic box's height when you last started a topic
+  // When you last started a topic: the new-topic box's height, and where its reply bar's bottom was on screen.
+  private startedFrom?: { h: number; at: number; replyBottom: number };
+  private holdNew?: { id: string; at: number }; // the card just started: hold its reply bar there (see updated)
   // pFrom/pTo: the card's top and bottom padding, which also differs between open (12px) and folded (4px).
   private anims = new Map<HTMLElement, { from: number; to: number; start: number; done?: () => void; pFrom?: number; pTo?: number }>();
   private pads = new Map<string, number>(); // card id -> top padding before this render
@@ -532,9 +534,9 @@ class TopicBoard extends LitElement {
       // grows from the box's height (it's your message, moving into a card of its own).
       let before = this.heights.get(el.id);
       if (before === undefined) {
-        const fromBox = this.startedFrom && performance.now() - this.startedFrom.at < 5000 ? this.startedFrom.h : 0;
-        if (fromBox) this.startedFrom = undefined;
-        before = fromBox;
+        const from = this.startedFrom && performance.now() - this.startedFrom.at < 5000 ? this.startedFrom : undefined;
+        if (from) { this.startedFrom = undefined; this.holdNew = { id: el.id.slice(5), at: from.replyBottom }; }
+        before = from ? from.h : 0;
       }
       el.style.height = '';
       el.style.paddingTop = el.style.paddingBottom = '';
@@ -553,7 +555,9 @@ class TopicBoard extends LitElement {
       if (padBefore !== undefined && Math.abs(padBefore - padAfter) > 0.5) el.style.paddingTop = el.style.paddingBottom = `${padBefore}px`;
       el.style.overflowY = 'clip'; // vertical only: the teeth sit outside the card's sides
       el.style.boxSizing = 'border-box'; // heights here are measured border to border
-      el.classList.add('growing'); // the reply box rides the card's bottom edge (CSS)
+      // The reply box rides the card's bottom edge (CSS). An attribute, not a class: Lit rewrites the class
+      // attribute whenever the card re-renders, which would drop it mid-animation.
+      el.setAttribute('data-growing', '');
       el.style.height = `${before}px`;
     }
     for (const el of this.anims.keys()) if (!el.isConnected) this.anims.delete(el);
@@ -561,7 +565,7 @@ class TopicBoard extends LitElement {
   }
   private settle(el: HTMLElement) {
     el.style.height = ''; el.style.overflowY = ''; el.style.boxSizing = ''; el.style.paddingTop = el.style.paddingBottom = '';
-    el.classList.remove('growing');
+    el.removeAttribute('data-growing');
   }
   private step(t: number) {
     this.frame = 0;
@@ -596,6 +600,15 @@ class TopicBoard extends LitElement {
     this.setClock();
     this.watchTeeth();
     this.animateHeights();
+    // The card you just started appeared: from this very frame, its reply bar takes the new-topic box's
+    // reply bar's place (and stays held there), so it never jumps, however soon the server answered.
+    if (this.holdNew) {
+      const { id, at } = this.holdNew;
+      this.holdNew = undefined;
+      this.locked_ = { card: id, key: 'reply' };
+      this.anchor = { id, key: 'reply', edge: 'bottom', at };
+      this.heldAtY = scrollY;
+    }
     const spacer = this.shadowRoot!.getElementById('top-space');
     if (this.anchor && spacer) {
       this.hold();
@@ -970,6 +983,10 @@ class TopicBoard extends LitElement {
     return html`<span class="agent-badge" style=${themeStyle(a)}>${agentIcon(a)}${a?.name ?? key ?? '?'}</span>`;
   }
 
+  pickStarter(key: string | null) {
+    this.starterAgent = key;
+    try { localStorage.setItem('starterAgent', key ?? ''); } catch {}
+  }
   // Which agent a new topic goes to: always chosen, never defaulted.
   agentPicker() {
     const agents = Object.values(this.state.agents ?? {});
@@ -978,8 +995,8 @@ class TopicBoard extends LitElement {
       <div class="picker">
         <button type="button" class="pick ${chosen ? '' : 'empty'}" @click=${() => { this.pickerOpen = !this.pickerOpen; }}>
           ${chosen ? html`${this.projectMark(chosen.project)}${agentIcon(chosen)}${chosen.name}` : 'Select agent'} ▾</button>
-        ${this.pickerOpen ? html`<ul class="menu"><li class="none" @click=${() => { this.starterAgent = null; this.pickerOpen = false; }}>Select agent</li>${agents.map((a) => html`
-          <li style=${themeStyle(a)} @click=${() => { this.starterAgent = a.key; this.pickerOpen = false; }}>
+        ${this.pickerOpen ? html`<ul class="menu"><li class="none" @click=${() => { this.pickStarter(null); this.pickerOpen = false; }}>Select agent</li>${agents.map((a) => html`
+          <li style=${themeStyle(a)} @click=${() => { this.pickStarter(a.key); this.pickerOpen = false; }}>
             ${this.projectMark(a.project)}${agentIcon(a)}${a.name}</li>`)}</ul>` : nothing}
       </div>`;
   }
@@ -998,9 +1015,9 @@ class TopicBoard extends LitElement {
       const replyBottom = starterEl.querySelector('form.reply')!.getBoundingClientRect().bottom;
       this.locked_ = { card: 'starter', key: null };
       this.refocus();
-      if (!dismiss) this.startedFrom = { h: starterEl.getBoundingClientRect().height, at: performance.now() };
+      if (!dismiss) this.startedFrom = { h: starterEl.getBoundingClientRect().height, at: performance.now(), replyBottom };
       const { id } = await (await post('/api/user/new', { text: ta.value, agent: to, dismiss })).json();
-      this.starterAgent = null; // every new topic names its agent afresh
+      this.pickStarter(null); // every new topic names its agent afresh
       ta.value = '';
       fit(ta);
       ta.blur();
@@ -1292,7 +1309,7 @@ class TopicBoard extends LitElement {
     .reply { display: flex; gap: 6px; margin-top: 8px; }
     /* While a card's height animates, its reply box stays pinned to the card's bottom edge and the
        content above is revealed (or hidden) behind it. */
-    .card.growing > form.reply { position: absolute; left: 0; right: 0; bottom: 0; margin: 0; padding: 8px 14px 12px;
+    .card[data-growing] > form.reply { position: absolute; left: 0; right: 0; bottom: 0; margin: 0; padding: 8px 14px 12px;
       background: var(--card-tint, var(--card)); border-radius: 0 0 9px 9px; z-index: 1; } /* covers the whole strip to the card's edges */
     .reply { align-items: flex-end; }
     .reply button { height: 32px; }

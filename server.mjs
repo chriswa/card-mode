@@ -141,6 +141,7 @@ const user = {
   summarize(c) {
     c.waiting = true;
     c.summarizing = true;
+    c.dismissProposal = null; // like a reply: the agent offers dismissal again afterwards if it still fits
     toAgent({ type: 'summarize', card: c.id, title: c.title, through: c.thread.at(-1)?.id });
   },
   // The user takes the agent's proposed update: the card changes, and the thread it folded in
@@ -222,7 +223,8 @@ const agent = {
     c.body = body;
     if (title) c.title = title; // the user asked for this rewrite
     c.summarizing = false;
-    c.waiting = false;
+    // Still the agent's turn if you wrote again after the point the summary covers.
+    c.waiting = c.thread.at(-1)?.role === 'user';
   },
 };
 // Where a message sits in the card's whole conversation (history, then thread); -1 if absent.

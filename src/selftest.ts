@@ -170,6 +170,40 @@ export async function runAnimSelfTest(board: Board, ms: number) {
     await wait(300);
   }
 
+  // 6. Starting a card from the new-topic box: the new card's reply bar is visible and doesn't move.
+  {
+    release();
+    scrollTo(0, 0);
+    await wait(200);
+    const agents = Object.keys(board.state.agents ?? {});
+    if (agents.length) {
+      board.starterAgent = agents[0];
+      await board.updateComplete;
+      const starter = root.getElementById('card-starter')!;
+      const ta = starter.querySelector('textarea')!;
+      ta.focus();
+      ta.value = 'anim test: a new card';
+      const startBottom = starter.querySelector('form.reply')!.getBoundingClientRect().bottom;
+      const before = new Set(cards().map((c) => c.id));
+      ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, composed: true }));
+      const problems: string[] = [];
+      const t0 = performance.now();
+      let seen = 0;
+      while (performance.now() - t0 < ms + 1000) {
+        await frame();
+        const card = cards().find((c) => !before.has(c.id));
+        const form = card?.querySelector('form.reply');
+        if (!card || !form) continue;
+        seen++;
+        const f = form.getBoundingClientRect(), c = card.getBoundingClientRect();
+        if (f.bottom > c.bottom + 0.5 || f.top < c.top - 0.5) { problems.push(`reply bar outside its card (clipped) at ${Math.round(performance.now() - t0)}ms`); break; }
+        if (Math.abs(f.bottom - startBottom) > 1.5) { problems.push(`reply bar moved ${(f.bottom - startBottom).toFixed(1)}px`); break; }
+      }
+      if (!seen) problems.push('the new card never appeared');
+      record('starting a card keeps its reply bar visible and still', problems);
+    }
+  }
+
   await foldAll(false);
   const passed = results.filter((r) => r.pass).length;
   (window as any).__animTest = { done: true, passed, total: results.length, results };

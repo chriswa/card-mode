@@ -32,8 +32,15 @@ const THEMES: Record<string, { bg: string; line: string }> = {
 };
 const theme = (a?: Agent) => THEMES[a?.color ?? 'blue'] ?? THEMES.blue;
 const themeStyle = (a?: Agent) => (a ? `--agent-bg: ${theme(a).bg}; --agent-line: ${theme(a).line};` : '');
-function setTeeth(el: HTMLElement) {
-  el.style.setProperty('--teeth-h', `${Math.max(0, Math.floor((el.offsetHeight - 8) / 24)) * 24}px`);
+// The focus teeth (24px each) beside the part of the card the user is on: a section inside it (a
+// message, the body, the reply box…) or the whole card. As many whole teeth as fit that part's
+// height, at least one, centred on it.
+function setTeeth(card: HTMLElement, part?: HTMLElement | null) {
+  const top = part ? part.getBoundingClientRect().top - card.getBoundingClientRect().top : 4;
+  const height = part ? part.offsetHeight : card.offsetHeight - 8;
+  const teeth = Math.max(1, Math.floor(height / 24)) * 24;
+  card.style.setProperty('--teeth-top', `${top + (height - teeth) / 2}px`);
+  card.style.setProperty('--teeth-h', `${teeth}px`);
 }
 
 // An agent's icon, or its initial on a dot of its colour when it registered none.
@@ -172,7 +179,7 @@ class TopicBoard extends LitElement {
   declare pickerOpen: boolean; // the focus came from a click or a form control, not just the mouse passing
   private pinned: string | null = null; // a topic the user just started: on top until focus leaves it
   private topSpace = 0; // room borrowed above the board so the selected card needn't move up
-  private anchor?: { id: string; edge: 'top' | 'bottom'; at: number };
+  private anchor?: { id: string; key?: string; edge: 'top' | 'bottom'; at: number };
   constructor() {
     super();
     this.state = { cards: [], order: [] };
@@ -195,6 +202,7 @@ class TopicBoard extends LitElement {
     addEventListener('pointerdown', (e) => {
       if (e.composedPath().some((n) => n instanceof HTMLElement && n.tagName === 'ARTICLE' && n.id)) return;
       (this.shadowRoot?.activeElement as HTMLElement | null)?.blur();
+      this.locked_ = null;
       this.refocus();
     });
   }
@@ -228,9 +236,11 @@ class TopicBoard extends LitElement {
     if (changed.has('selected')) this.frozenPriority = this.state.cards.find((c) => c.id === this.selected)?.priority;
     const el = this.selected ? this.shadowRoot?.getElementById(`card-${this.selected}`) : null;
     if (!el) { this.anchor = undefined; return; }
+    // Hold still the part the user is on (see focusPart); while typing, the reply box's bottom.
+    const part = this.focusPart(el);
     const typing = !!(this.shadowRoot!.activeElement && el.contains(this.shadowRoot!.activeElement));
-    const r = el.getBoundingClientRect();
-    this.anchor = { id: this.selected!, edge: typing ? 'bottom' : 'top', at: typing ? r.bottom : r.top };
+    const r = (part ?? el).getBoundingClientRect();
+    this.anchor = { id: this.selected!, key: part?.dataset.sec, edge: typing ? 'bottom' : 'top', at: typing ? r.bottom : r.top };
   }
 
   private restored = false;
@@ -238,19 +248,43 @@ class TopicBoard extends LitElement {
   // The focus teeth (24px each) fill the largest whole number of teeth the card's height allows,
   // centred, so none is cut off; kept up to date as the card grows or shrinks.
   private teethFor?: Element;
-  private teethWatch = new ResizeObserver((entries) => { for (const e of entries) setTeeth(e.target as HTMLElement); });
+  private teethWatch = new ResizeObserver((entries) => { for (const e of entries) setTeeth(e.target as HTMLElement, this.focusPart(e.target as HTMLElement)); });
   private watchTeeth() {
     const el = this.selected ? this.shadowRoot!.getElementById(`card-${this.selected}`) : null;
-    if (el === this.teethFor) return;
-    if (this.teethFor) this.teethWatch.unobserve(this.teethFor);
-    this.teethFor = el ?? undefined;
-    if (el) { this.teethWatch.observe(el); setTeeth(el); }
+    if (el !== this.teethFor) {
+      if (this.teethFor) this.teethWatch.unobserve(this.teethFor);
+      this.teethFor = el ?? undefined;
+      if (el) this.teethWatch.observe(el);
+    }
+    if (el) setTeeth(el, this.focusPart(el));
+  }
+
+  // The part of the focused card that holds still: the reply box while typing, else the section
+  // under the mouse, else (null) the whole card.
+  private section: { card: string; key: string } | null = null;
+  private focusPart(card: HTMLElement): HTMLElement | null {
+    if (this.typing() && card.contains(this.shadowRoot!.activeElement)) return card.querySelector('[data-sec="reply"]');
+    if (this.locked_?.card === card.id.slice(5)) {
+      return this.locked_.key ? card.querySelector(`[data-sec="${CSS.escape(this.locked_.key)}"]`) : null;
+    }
+    if (this.section?.card !== card.id.slice(5)) return null;
+    return card.querySelector(`[data-sec="${CSS.escape(this.section.key)}"]`);
+  }
+  hoverSection(cardId: string, e: PointerEvent) {
+    const part = (e.target as Element).closest?.('[data-sec]') as HTMLElement | null;
+    const key = part?.dataset.sec ?? null;
+    if (key === (this.section?.card === cardId ? this.section.key : null)) return;
+    this.section = key ? { card: cardId, key } : null;
+    const card = this.shadowRoot!.getElementById(`card-${cardId}`);
+    if (card && this.selected === cardId && !this.locked_) setTeeth(card, this.focusPart(card));
   }
   updated() {
     this.watchTeeth();
     const spacer = this.shadowRoot!.getElementById('top-space');
     if (this.anchor && spacer) {
-      const el = this.shadowRoot!.getElementById(`card-${this.anchor.id}`);
+      const card = this.shadowRoot!.getElementById(`card-${this.anchor.id}`);
+      // The part that was held; if it has gone (a message folded away), the card itself.
+      const el = card && ((this.anchor.key && card.querySelector<HTMLElement>(`[data-sec="${CSS.escape(this.anchor.key)}"]`)) || card);
       if (el) {
         const r = el.getBoundingClientRect();
         let delta = (this.anchor.edge === 'top' ? r.top : r.bottom) - this.anchor.at;
@@ -334,9 +368,11 @@ class TopicBoard extends LitElement {
     return html`
       <article id="card-${c.id}" @focusin=${() => this.refocus()} @focusout=${() => setTimeout(() => this.refocus())}
         @pointerenter=${() => { this.hovered = c.id; this.refocus(); }}
-        @pointerleave=${() => { this.hovered = null; this.refocus(); }}
+        @pointerleave=${() => { this.hovered = null; this.section = null; this.refocus(); }}
+        @pointermove=${(e: PointerEvent) => this.hoverSection(c.id, e)}
+        @pointerdown=${(e: PointerEvent) => this.clickLock(c.id, e)}
         class="card ${this.selected === c.id ? 'selected' : ''} ${this.selected === c.id && this.sticky ? 'sticky' : ''} ${this.collapsed.has(c.id) ? 'collapsed' : ''} ${gone ? 'dismissed' : ''} ${proposing ? 'proposed' : ''} ${!gone && yourTurn(c) ? 'turn' : ''} ${c.working || c.waiting ? 'busy' : ''}" data-kind=${c.kind} style=${themeStyle(this.state.agents?.[c.agent ?? ''])}>
-        <div class="head" @click=${(e: Event) => { if (!(e.target as HTMLElement).closest('button')) this.toggle(c.id); }}>
+        <div class="head" data-sec="head" @click=${(e: Event) => { if (!(e.target as HTMLElement).closest('button')) this.toggle(c.id); }}>
           <h2>${snoozed(c) ? html`<span class="snooze" title=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</span>` : nothing}${only ? nothing : this.agentBadge(c.agent)}${c.icon
             ? html`<img class="card-icon" alt="" src=${`data:image/svg+xml;charset=utf-8,${encodeURIComponent(c.icon)}`}>` : nothing}${c.title || html`<span class="untitled"><span class="dots"></span> Choosing a title…</span>`}<span class="age"
             title=${new Date(lastActivity(c)).toLocaleString()}>(${age(lastActivity(c))})</span>${
@@ -349,14 +385,14 @@ class TopicBoard extends LitElement {
 
   cardBody(c: Card, gone: boolean, proposing: boolean, surface: unknown) {
     return html`
-        ${proposing ? html`<div class="ready"><span class="ready-tag">✓ Ready to dismiss</span>${
+        ${proposing ? html`<div class="ready" data-sec="ready"><span class="ready-tag">✓ Ready to dismiss</span>${
           c.dismissProposal!.reason ? html`<span class="ready-why">${c.dismissProposal!.reason}</span>` : nothing}</div>` : nothing}
-        ${c.body ? html`<p class="body">${c.body}</p>` : nothing}
-        ${c.bodyUi && surfaces.get(c.bodyUi.surfaceId) ? html`<div class="body-ui"><a2ui-surface .surface=${surfaces.get(c.bodyUi.surfaceId)}></a2ui-surface></div>` : nothing}
+        ${c.body ? html`<p class="body" data-sec="body">${c.body}</p>` : nothing}
+        ${c.bodyUi && surfaces.get(c.bodyUi.surfaceId) ? html`<div class="body-ui" data-sec="body-ui"><a2ui-surface .surface=${surfaces.get(c.bodyUi.surfaceId)}></a2ui-surface></div>` : nothing}
         ${this.history(c)}
         ${this.thread(c.thread)}
-        ${c.ask && !c.ask.answered && surface ? html`<div class="ask"><a2ui-surface .surface=${surface}></a2ui-surface></div>` : nothing}
-        ${c.waiting || c.working ? html`<p class="waiting"><span class="dots"></span> ${
+        ${c.ask && !c.ask.answered && surface ? html`<div class="ask" data-sec="ask"><a2ui-surface .surface=${surface}></a2ui-surface></div>` : nothing}
+        ${c.waiting || c.working ? html`<p class="waiting" data-sec="waiting"><span class="dots"></span> ${
           c.summarizing ? 'Summarizing…' : c.waiting ? 'Waiting for the agent…' : `Working: ${c.working}`}</p>` : nothing}
         ${this.composer(c, gone)}`;
   }
@@ -381,8 +417,25 @@ class TopicBoard extends LitElement {
     const active = this.shadowRoot?.activeElement;
     const formCard = active?.closest('article')?.id.replace(/^card-/, '') || null;
     const realFormCard = formCard && formCard !== '' && this.state.cards.some((c) => c.id === formCard) ? formCard : null;
-    this.selected = realFormCard ?? this.hovered;
-    this.sticky = !!realFormCard;
+    this.selected = realFormCard ?? this.locked_?.card ?? this.hovered;
+    this.sticky = !!(realFormCard || this.locked_);
+  }
+
+  // A click locks the part of the card under it (or the whole card) until a click outside the cards:
+  // the teeth close in and bite, every click, even on what's already locked.
+  private locked_: { card: string; key: string | null } | null = null;
+  clickLock(cardId: string, e: PointerEvent) {
+    const part = (e.target as Element).closest?.('[data-sec]') as HTMLElement | null;
+    this.locked_ = { card: cardId, key: part?.dataset.sec ?? null };
+    this.refocus();
+    void this.updateComplete.then(() => {
+      const card = this.shadowRoot!.getElementById(`card-${cardId}`);
+      if (!card) return;
+      setTeeth(card, this.focusPart(card));
+      card.removeAttribute('data-bite');
+      void card.offsetWidth; // restart the animation
+      card.setAttribute('data-bite', '');
+    });
   }
 
   async showSettings() {
@@ -515,13 +568,13 @@ class TopicBoard extends LitElement {
                           : html`<span class="fold-note">All ${total} earlier messages shown</span>`}
           ${shown ? html`<button class="fold" @click=${() => set(0)}>Hide them</button>` : nothing}
         </span>
-        ${shown ? html`<ol class="thread folded">${c.history.slice(total - shown).map((m) => html`<li class=${m.role}>${m.text}</li>`)}</ol>` : nothing}
+        ${shown ? html`<ol class="thread folded">${c.history.slice(total - shown).map((m) => html`<li class=${m.role} data-sec="m:${m.id}">${m.text}</li>`)}</ol>` : nothing}
       </div>`;
   }
 
   thread(msgs: Msg[]) {
     if (!msgs.length) return nothing;
-    return html`<ol class="thread">${msgs.map((m) => html`<li class=${m.role}>${m.text}</li>`)}</ol>`;
+    return html`<ol class="thread">${msgs.map((m) => html`<li class=${m.role} data-sec="m:${m.id}">${m.text}</li>`)}</ol>`;
   }
 
   composer(c: Card, gone = false) {
@@ -538,7 +591,7 @@ class TopicBoard extends LitElement {
       ta.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     };
     return html`
-      <form class="reply" @submit=${(e: Event) => { e.preventDefault(); void send(false, e); }}>
+      <form class="reply" data-sec="reply" @submit=${(e: Event) => { e.preventDefault(); void send(false, e); }}>
         <textarea rows="1" data-key=${c.id} placeholder=${gone ? 'Reply to bring this back…' : yourTurn(c) ? 'Your turn — reply…' : 'Reply about this topic…'}
           @input=${(e: Event) => fit(e.target as HTMLTextAreaElement)}
           @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(false, e); } }}></textarea>
@@ -573,12 +626,19 @@ class TopicBoard extends LitElement {
     /* Focused (hovered or typed in): a column of triangles down each side, pointing in. */
     .card { position: relative; }
     .card.selected::before, .card.selected::after {
-      content: ''; position: absolute; top: 50%; height: var(--teeth-h, 0px); transform: translateY(-50%); width: 16px;
+      content: ''; position: absolute; top: var(--teeth-top, 4px); height: var(--teeth-h, 0px); width: 16px;
       background: light-dark(#8a8a90, #dcdce0);
       -webkit-mask-size: 16px 24px; mask-size: 16px 24px; -webkit-mask-repeat: repeat-y; mask-repeat: repeat-y; }
+    /* Under the mouse the teeth hover 10px off the card; locked (a click, or typing) they touch it. */
     .card.selected::before { left: -26px;
       -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='24'%3E%3Cpolygon points='0,0 16,12 0,24'/%3E%3C/svg%3E");
       mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='24'%3E%3Cpolygon points='0,0 16,12 0,24'/%3E%3C/svg%3E"); }
+    .card.selected.sticky::before { left: -17px; }
+    .card.selected.sticky::after { right: -17px; }
+    .card[data-bite].selected.sticky::before { animation: bite-left .28s cubic-bezier(.3, 1.6, .5, 1); }
+    .card[data-bite].selected.sticky::after { animation: bite-right .28s cubic-bezier(.3, 1.6, .5, 1); }
+    @keyframes bite-left { from { transform: translateX(-12px) scaleY(1.08); } 60% { transform: translateX(2px) scaleY(.96); } to { transform: none; } }
+    @keyframes bite-right { from { transform: translateX(12px) scaleY(1.08); } 60% { transform: translateX(-2px) scaleY(.96); } to { transform: none; } }
     .card.selected::after { right: -26px;
       -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='24'%3E%3Cpolygon points='16,0 0,12 16,24'/%3E%3C/svg%3E");
       mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='24'%3E%3Cpolygon points='16,0 0,12 16,24'/%3E%3C/svg%3E"); }

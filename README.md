@@ -8,8 +8,11 @@ things can be in flight at once without one long, tangled chat:
 - Claude keeps the cards curated: it names them, folds long threads into the
   card ("Update", "Summarize"), marks finished ones ready to dismiss, sets
   priorities, and can draw structured questions with [A2UI](https://a2ui.org).
-- The card under your mouse, or the one you're typing in, never moves or
-  changes under you; everything else updates and re-sorts around it.
+- What you're looking at never moves or changes under you: the part of a card
+  under your mouse (a message, the body, the reply box), the part you clicked
+  (held until you click outside the cards), or the reply box you're typing in.
+  Everything else updates and re-sorts around it. Teeth beside the card mark
+  what's held.
 - Several Claude sessions can share one board, each with its own name, colour
   and icon. `?agent=<name>` in the URL shows just one of them. There is one
   board per computer: sessions from every project show up on it, told apart by

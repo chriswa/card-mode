@@ -228,6 +228,7 @@ class TopicBoard extends LitElement {
   declare projectFilter: string | null; // show only this project's cards (null: all)
   declare agentFilter: string | null; // show only this agent's cards, and send new ones to it (null: all)
   declare filterOpen: boolean; // the project filter row is showing
+  private shownCards: Card[] = []; // the cards on screen as of the last render (for the fold-all hotkey)
   declare pickerOpen: boolean; // the focus came from a click or a form control, not just the mouse passing
   private pinned: string | null = null; // a topic the user just started: on top until focus leaves it
   private topSpace = 0; // room borrowed above the board so the selected card needn't move up
@@ -312,6 +313,14 @@ class TopicBoard extends LitElement {
     root.addEventListener('pointerdown', outside);
     root.addEventListener('focusin', outside);
     addEventListener('keydown', (e) => { if (e.key === 'Escape') this.pickerOpen = false; });
+    // ⌥F (Option-F; Alt-F elsewhere): the collapse/expand-all button, from anywhere, even while typing or
+    // with a card locked, so folding can be tried against the scroll lock.
+    addEventListener('keydown', (e) => {
+      if (!e.altKey || e.metaKey || e.ctrlKey || e.code !== 'KeyF') return;
+      e.preventDefault();
+      const shown = this.shownCards;
+      this.setCollapsed(shown, !(shown.length > 0 && shown.every((c) => this.collapsed.has(c.id))));
+    });
   }
 
   connectedCallback() {
@@ -562,6 +571,7 @@ class TopicBoard extends LitElement {
       .filter((c) => !this.hideWorking || !(c.working || c.waiting) || c.id === this.selected)
       .sort((a, b) => prio(a) - prio(b) || (b.created ?? '').localeCompare(a.created ?? ''));
     shown.forEach(feed);
+    this.shownCards = shown;
     return html`
       <div class="tip" id="tip" role="tooltip"></div>
       <header class="bar">
@@ -575,7 +585,7 @@ class TopicBoard extends LitElement {
           ${(() => {
             // One button: "+" (expand all) while every card shown is folded; otherwise "−" (collapse all).
             const allFolded = shown.length > 0 && shown.every((c) => this.collapsed.has(c.id));
-            const label = allFolded ? 'Expand all' : 'Collapse all';
+            const label = allFolded ? 'Expand all (⌥F)' : 'Collapse all (⌥F)';
             return html`<button class="fold-all-btn" data-tip=${label} aria-label=${label} @pointerdown=${(e: Event) => e.preventDefault()}
               @click=${() => this.setCollapsed(shown, !allFolded)}>${foldAllIcon(allFolded)}</button>`;
           })()}

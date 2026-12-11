@@ -122,8 +122,10 @@ function snoozeLabel(s: { until: string; relative: boolean }) {
 }
 
 // When the card last saw activity: its newest message, or when it was made.
-const lastActivity = (c: Card) => c.thread.at(-1)?.at ?? c.history.at(-1)?.at ?? c.created ?? '';
 // How long ago, in the single coarsest unit: <1m, 5m, 3h, 2d, 1y.
+// How long ago something was said, as a quiet suffix on it: " (5m)", the full time on hover.
+const when = (iso?: string) => (iso ? html`<span class="when" data-tip=${new Date(iso).toLocaleString()}> (${age(iso)})</span>` : nothing);
+
 function age(iso: string) {
   const s = (Date.now() - Date.parse(iso)) / 1000;
   if (!(s >= 60)) return '<1m';
@@ -461,7 +463,6 @@ class TopicBoard extends LitElement {
         ${this.stamp(c, gone)}
         <div class="head" data-sec="head">
           <h2><span class="title-hit" @click=${(e: MouseEvent) => this.titleClick(c.id, e)}>${snoozed(c) ? html`<span class="snooze" data-tip=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</span>` : nothing}${c.priority !== 5 ? html`<span class="prio" data-tip="Priority: lower comes first">P${c.priority}</span>` : nothing}${this.projectBadge(c)}${only ? nothing : this.agentBadge(c.agent)}${c.title || html`<span class="untitled"><span class="dots"></span> Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></h2>
-          <span class="age" data-tip=${new Date(lastActivity(c)).toLocaleString()}>${age(lastActivity(c))}</span>
           <span class="slot">${corner}</span>
         </div>
         ${this.collapsed.has(c.id) ? nothing : this.cardBody(c, gone, proposing, surface)}
@@ -472,7 +473,7 @@ class TopicBoard extends LitElement {
     return html`
         ${proposing ? html`<div class="ready" data-sec="ready"><span class="ready-tag">✓ Ready to dismiss</span>${
           c.dismissProposal!.reason ? html`<span class="ready-why">${c.dismissProposal!.reason}</span>` : nothing}</div>` : nothing}
-        ${c.body ? html`<p class="body" data-sec="body">${c.body}</p>` : nothing}
+        ${c.body ? html`<p class="body" data-sec="body">${c.body}${when(c.created)}</p>` : nothing}
         ${c.bodyUi && surfaces.get(c.bodyUi.surfaceId) ? html`<div class="body-ui" data-sec="body-ui"><a2ui-surface .surface=${surfaces.get(c.bodyUi.surfaceId)}></a2ui-surface></div>` : nothing}
         ${this.history(c)}
         ${this.thread(c.thread)}
@@ -747,13 +748,13 @@ class TopicBoard extends LitElement {
                           : html`<span class="fold-note">All ${total} earlier messages shown</span>`}
           ${shown ? html`<button class="fold" @click=${() => set(0)}>Hide them</button>` : nothing}
         </span>
-        ${shown ? html`<ol class="thread folded">${c.history.slice(total - shown).map((m) => html`<li class=${m.role} data-sec="m:${m.id}">${m.text}</li>`)}</ol>` : nothing}
+        ${shown ? html`<ol class="thread folded">${c.history.slice(total - shown).map((m) => html`<li class=${m.role} data-sec="m:${m.id}">${m.text}${when(m.at)}</li>`)}</ol>` : nothing}
       </div>`;
   }
 
   thread(msgs: Msg[]) {
     if (!msgs.length) return nothing;
-    return html`<ol class="thread">${msgs.map((m) => html`<li class=${m.role} data-sec="m:${m.id}">${m.text}</li>`)}</ol>`;
+    return html`<ol class="thread">${msgs.map((m) => html`<li class=${m.role} data-sec="m:${m.id}">${m.text}${when(m.at)}</li>`)}</ol>`;
   }
 
   composer(c: Card, gone = false) {
@@ -917,7 +918,7 @@ class TopicBoard extends LitElement {
     .reply button:disabled { opacity: .4; cursor: not-allowed; }
     .snooze { font-size: 11px; padding: 2px 6px; border-radius: 4px; background: #fff; color: #000; border: 1px solid var(--line); margin-right: 6px; font-weight: 600; }
     .section { font-size: 13px; color: var(--muted); font-weight: 600; margin: 14px 0 0; }
-    .age { font-weight: normal; font-size: 12px; color: var(--muted); line-height: 32px; white-space: nowrap; }
+    .when { font-size: 11.5px; color: var(--muted); opacity: .75; white-space: nowrap; }
     .prio { font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
     .kind { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; padding: 2px 6px; border-radius: 4px;
       background: var(--chip); color: var(--muted); }

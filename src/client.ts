@@ -48,6 +48,9 @@ function setTeeth(card: HTMLElement, part?: HTMLElement | null) {
   card.style.setProperty('--teeth-h', `${teeth}px`);
 }
 
+// A circle-arrow: spinning, it means "being worked on" (a card, a stamp being drawn).
+const refreshIcon = svg`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg>`;
+
 // A funnel, for the project filter.
 const funnelIcon = svg`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round">
   <path d="M2 3h12l-4.6 5.4v4.1l-2.8 1.4V8.4z"/></svg>`;
@@ -465,7 +468,8 @@ class TopicBoard extends LitElement {
         class="card ${this.selected === c.id ? 'selected' : ''} ${this.selected === c.id && this.sticky ? 'sticky' : ''} ${this.collapsed.has(c.id) ? 'collapsed' : ''} ${gone ? 'dismissed' : ''} ${proposing ? 'proposed' : ''} ${!gone && yourTurn(c) ? 'turn' : ''} ${c.working || c.waiting ? 'busy' : ''}" data-kind=${c.kind} style=${themeStyle(this.state.agents?.[c.agent ?? ''])}>
         ${this.stamp(c, gone)}
         <div class="head" data-sec="head">
-          <h2><span class="title-hit" @click=${(e: MouseEvent) => this.titleClick(c.id, e)}>${snoozed(c) ? html`<span class="snooze" data-tip=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</span>` : nothing}${c.priority !== 5 ? html`<span class="prio" data-tip="Priority: lower comes first">P${c.priority}</span>` : nothing}${this.projectBadge(c)}${this.onlyAgent ? nothing : this.agentBadge(c.agent)}${c.title || html`<span class="untitled"><span class="dots"></span> Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></h2>
+          <h2><span class="title-hit" @click=${(e: MouseEvent) => this.titleClick(c.id, e)}>${snoozed(c) ? html`<span class="snooze" data-tip=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</span>` : nothing}${c.priority !== 5 ? html`<span class="prio" data-tip="Priority: lower comes first">P${c.priority}</span>` : nothing}${this.projectBadge(c)}${this.onlyAgent ? nothing : this.agentBadge(c.agent)}${(c.working || c.waiting) && !gone
+            ? html`<span class="working-spin" data-tip=${c.working ? `Working: ${c.working}` : 'Waiting for the agent'}>${refreshIcon}</span>` : nothing}${c.title || html`<span class="untitled"><span class="dots"></span> Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></h2>
           <span class="slot">${corner}</span>
         </div>
         ${this.collapsed.has(c.id) ? nothing : this.cardBody(c, gone, proposing, surface)}
@@ -634,7 +638,7 @@ class TopicBoard extends LitElement {
     if (gone || !c.title) return c.icon && !gone ? this.stampMark(c) : nothing;
     // Busy while drawing, or before the server has got to it; a failed drawing leaves a still arrow to retry.
     const busy = this.state.stamping?.includes(c.id) || (!c.icon && c.iconFor !== c.title);
-    const arrow = svg`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg>`;
+    const arrow = refreshIcon;
     const again = (e: Event) => { e.stopPropagation(); if (!busy) void post(`/api/user/restamp/${c.id}`); };
     return html`<button class="stamp-btn" data-tip=${busy ? 'Drawing a stamp…' : 'Draw a new stamp'}
       @pointerdown=${(e: Event) => e.preventDefault()} @click=${again}>${busy
@@ -892,6 +896,10 @@ class TopicBoard extends LitElement {
     .stamp-spin { display: flex; width: 20px; height: 20px; animation: stamp-spin 1s linear infinite; }
     .stamp-spin svg { width: 20px; height: 20px; }
     @keyframes stamp-spin { to { transform: rotate(360deg); } }
+    /* Before the title while the agent has the card: a small spinning arrow in the agent's colour. */
+    .working-spin { display: inline-flex; width: 15px; height: 15px; margin-right: 7px; vertical-align: -2px; color: var(--accent);
+      animation: stamp-spin 1.2s linear infinite; }
+    .working-spin svg { width: 15px; height: 15px; }
     /* The stamp floats at the card's top right, so the title row and the body flow beside it: 60px while
        the card is open, 40px (no taller than the title row) while folded. It may overlap the ready strip. */
     .card { display: flow-root; }

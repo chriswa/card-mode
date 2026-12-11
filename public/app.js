@@ -1155,8 +1155,7 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
         ${this.settingsOpen?E:O`
           <button class="quiet-pill ${this.hideWorking?"inverted":""}" title="Hide cards an agent is working on"
             @click=${()=>{this.hideWorking=!this.hideWorking;try{localStorage.setItem("hideWorking",this.hideWorking?"1":"")}catch{}}}>Hide working</button>
-          <button class="quiet-pill" @click=${()=>this.setCollapsed(n,!0)}>Collapse all</button>
-          <button class="quiet-pill" @click=${()=>this.setCollapsed(n,!1)}>Expand all</button>`}
+`}
         <button class="quiet-pill ${this.settingsOpen?"inverted":""}" title="Settings"
           @click=${()=>this.settingsOpen?this.settingsOpen=null:this.showSettings()}>Settings</button>
       </header>
@@ -1167,6 +1166,12 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
         @pointerleave=${()=>{this.locked_||(this.hovered=null,this.section=null,this.refocus())}}>
         <div id="top-space"></div>
         ${this.starter()}
+        ${n.length?O`<div class="fold-all">
+          <button class="fold-all-btn across" title="Collapse all" aria-label="Collapse all" @pointerdown=${r=>r.preventDefault()}
+            @click=${()=>this.setCollapsed(n,!0)}><i class="right"></i><i class="right"></i></button>
+          <button class="fold-all-btn" title="Expand all" aria-label="Expand all" @pointerdown=${r=>r.preventDefault()}
+            @click=${()=>this.setCollapsed(n,!1)}><i></i><i></i></button>
+        </div>`:E}
         ${n.filter(r=>!Vl(r)).map(r=>this.card(r))}
         ${n.some(Vl)?O`<h3 class="section">Snoozed</h3>${n.filter(Vl).map(r=>this.card(r))}`:E}
         ${this.graveyard()}
@@ -1291,6 +1296,17 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
       border-left: 7px solid transparent; border-right: 7px solid transparent; border-top: 10px solid currentColor;
       transition: transform .12s; }
     .card.collapsed .card-fold::before { transform: rotate(-90deg); }
+    /* Collapse all / expand all: double triangles in the cards' triangle column, just above the cards. */
+    .fold-all { display: flex; gap: 2px; margin: -8px 0 -8px 12px; }
+    .fold-all-btn { width: 26px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; cursor: pointer;
+      color: var(--muted); display: flex; align-items: center; justify-content: center; gap: 1px; }
+    .fold-all-btn:hover { color: var(--fg); background: var(--card); }
+    .fold-all-btn i { width: 0; height: 0; border-left: 5px solid transparent; border-right: 5px solid transparent;
+      border-top: 7px solid currentColor; }
+    .fold-all-btn { flex-direction: column; }
+    .fold-all-btn i.right { border: 0; border-top: 5px solid transparent; border-bottom: 5px solid transparent;
+      border-left: 7px solid currentColor; }
+    .fold-all-btn.across { flex-direction: row; }
     .card.selected::after { right: -12px;
       -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='12'%3E%3Cpolygon points='7,0 0,6 7,12'/%3E%3C/svg%3E");
       mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='12'%3E%3Cpolygon points='7,0 0,6 7,12'/%3E%3C/svg%3E"); }

@@ -516,7 +516,7 @@ class TopicBoard extends LitElement {
         ${this.stamp(c, gone)}
         <div class="head" data-sec="head">
           <h2><span class="title-hit" @click=${(e: MouseEvent) => this.titleClick(c.id, e)}>${snoozed(c) ? html`<span class="snooze" data-tip=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</span>` : nothing}${c.priority !== 5 ? html`<span class="prio" data-tip="Priority: lower comes first">P${c.priority}</span>` : nothing}${this.projectBadge(c)}${this.onlyAgent ? nothing : this.agentBadge(c.agent)}${(c.working || c.waiting) && !gone
-            ? html`<span class="working-spin" data-tip=${c.working ? `Working: ${c.working}` : 'Waiting for the agent'}>${refreshIcon}</span>` : nothing}${c.title || html`<span class="untitled"><span class="dots"></span> Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></h2>
+            ? html`<span class="working-spin" data-tip=${c.working ? `Working: ${c.working}` : 'Waiting for the agent'}>${refreshIcon}</span>` : nothing}${c.title || html`<span class="untitled">Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></h2>
           <span class="slot">${corner}</span>
         </div>
         ${this.collapsed.has(c.id) ? nothing : this.cardBody(c, gone, proposing, surface)}
@@ -532,7 +532,7 @@ class TopicBoard extends LitElement {
         ${this.history(c)}
         ${this.thread(c.thread)}
         ${c.ask && !c.ask.answered && surface ? html`<div class="ask" data-sec="ask"><a2ui-surface .surface=${surface}></a2ui-surface></div>` : nothing}
-        ${c.waiting || c.working ? html`<p class="waiting" data-sec="waiting"><span class="dots"></span> ${
+        ${c.waiting || c.working ? html`<p class="waiting" data-sec="waiting"><span class="working-spin small">${refreshIcon}</span>${
           c.summarizing ? 'Summarizing…' : c.waiting ? 'Waiting for the agent…' : `Working: ${c.working}`}</p>` : nothing}
         ${this.composer(c, gone)}`;
   }
@@ -950,6 +950,8 @@ class TopicBoard extends LitElement {
       display: inline-block; }
     .working-spin { align-items: center; justify-content: center; }
     .working-spin .msym { font-size: 25px; }
+    .working-spin.small { width: 16px; height: 16px; margin-right: 5px; vertical-align: -3px; color: var(--muted); }
+    .working-spin.small .msym { font-size: 17px; }
     .stamp-spin { align-items: center; justify-content: center; }
     .stamp-spin .msym { font-size: 22px; }
     /* The stamp floats at the card's top right, so the title row and the body flow beside it: 60px while

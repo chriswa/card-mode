@@ -1468,8 +1468,8 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
     .reply { display: flex; gap: 6px; margin-top: 8px; }
     /* While a card's height animates, its reply box stays pinned to the card's bottom edge and the
        content above is revealed (or hidden) behind it. */
-    .card.growing > form.reply { position: absolute; left: 14px; right: 14px; bottom: 12px; margin: 0; padding-top: 8px;
-      background: var(--card-tint, var(--card)); z-index: 1; }
+    .card.growing > form.reply { position: absolute; left: 0; right: 0; bottom: 0; margin: 0; padding: 8px 14px 12px;
+      background: var(--card-tint, var(--card)); border-radius: 0 0 9px 9px; z-index: 1; } /* covers the whole strip to the card's edges */
     .reply { align-items: flex-end; }
     .reply button { height: 32px; }
     .reply textarea { flex: 1; resize: none; overflow-y: hidden; box-sizing: border-box; font: inherit; line-height: 20px; min-height: 32px; padding: 5px 8px; border-radius: 6px;

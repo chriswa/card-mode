@@ -463,7 +463,7 @@ class TopicBoard extends LitElement {
   // card grows from nothing. The held card itself doesn't animate (what you're reading stays put).
   // Set ANIMATE_HEIGHTS to false to switch it all off.
   private heights = new Map<string, number>(); // card id -> height before this render
-  private anims = new Map<HTMLElement, { from: number; to: number; start: number }>();
+  private anims = new Map<HTMLElement, { from: number; to: number; start: number; done?: () => void }>();
   private frame = 0;
   private cardEls() { return [...this.shadowRoot?.querySelectorAll<HTMLElement>('main article.card[id]:not(#card-starter)') ?? []]; }
   private measureHeights() {
@@ -474,6 +474,7 @@ class TopicBoard extends LitElement {
     if (!ANIMATE_HEIGHTS || !this.heights.size) return; // the first render just appears
     const now = performance.now();
     for (const el of this.cardEls()) {
+      if (this.anims.get(el)?.done) continue; // folding (see setCollapsed): leave it to finish
       if (this.anchor && el.id === `card-${this.anchor.id}`) { this.anims.delete(el); this.settle(el); continue; }
       const before = this.heights.get(el.id) ?? 0;
       el.style.height = '';
@@ -499,7 +500,7 @@ class TopicBoard extends LitElement {
     for (const [el, a] of this.anims) {
       const k = Math.min(1, (t - a.start) / HEIGHT_MS);
       const e = 1 - (1 - k) ** 3; // ease out
-      if (k >= 1) { this.settle(el); this.anims.delete(el); }
+      if (k >= 1) { this.anims.delete(el); if (a.done) { el.style.height = `${a.to}px`; a.done(); } else this.settle(el); }
       else el.style.height = `${a.from + (a.to - a.from) * e}px`;
     }
     this.hold();
@@ -754,9 +755,33 @@ class TopicBoard extends LitElement {
   // Collapsed cards are just their title row; remembered in this browser.
   toggle(id: string) { this.setCollapsed([{ id } as Card], !this.collapsed.has(id)); }
   setCollapsed(cards: Card[], on: boolean) {
+    // Folding removes the card's content at once, which would leave nothing to animate: so first shrink
+    // each open card (content still there, clipped) to its folded height, and fold it when that's done.
+    if (on && ANIMATE_HEIGHTS) {
+      const later: Card[] = [];
+      for (const c of cards) {
+        const el = this.shadowRoot?.getElementById(`card-${c.id}`);
+        const head = el?.querySelector<HTMLElement>('.head');
+        if (!el || !head || this.collapsed.has(c.id)) continue;
+        later.push(c);
+        const from = el.getBoundingClientRect().height;
+        const to = head.getBoundingClientRect().height + 8 + 3; // folded: 4px padding top and bottom, 1.5px borders
+        el.style.overflow = 'clip';
+        el.style.boxSizing = 'border-box';
+        el.style.height = `${from}px`;
+        this.anims.set(el, { from, to, start: performance.now(), done: () => this.foldNow([c], el) });
+      }
+      if (this.anims.size && !this.frame) this.frame = requestAnimationFrame((t) => this.step(t));
+      cards = cards.filter((c) => !later.includes(c));
+      if (!cards.length) return;
+    }
+    this.foldNow(cards, null, on);
+  }
+  private foldNow(cards: Card[], el: HTMLElement | null, on = true) {
     for (const c of cards) on ? this.collapsed.add(c.id) : this.collapsed.delete(c.id);
     try { localStorage.setItem('collapsed', JSON.stringify([...this.collapsed])); } catch {}
     this.requestUpdate();
+    if (el) void this.updateComplete.then(() => this.settle(el)); // folded now: its natural height is the one we shrank to
   }
 
   // Clicking the title folds the card, unless the click is selecting text: the end of a drag, or a

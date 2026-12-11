@@ -829,7 +829,7 @@ class TopicBoard extends LitElement {
     .card.turn { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
     .card.turn .reply textarea { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
     /* Only cards waiting on the user are at full strength (and whichever one is focused). */
-    main > .card:not(.starter):not(.turn):not(.selected):not(.proposed) { opacity: .45; }
+    main > .card:not(.starter):not(.turn):not(.proposed) { opacity: .45; } /* agent's turn: dim, even under the mouse */
     /* Focused (hovered or typed in): a column of triangles down each side, pointing in. */
     .card { position: relative; }
     .card.selected::before, .card.selected::after {

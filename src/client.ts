@@ -380,6 +380,10 @@ class TopicBoard extends LitElement {
         ${this.stale ? html`<button class="pill stale" data-tip="This page has changed: reload when ready (drafts are kept)" @click=${reloadPage}>Reload</button>` : nothing}
         <span class="spacer"></span>
         ${this.settingsOpen ? nothing : html`
+          <span class="fold-all"><button class="fold-all-btn" data-tip="Collapse all" aria-label="Collapse all" @pointerdown=${(e: Event) => e.preventDefault()}
+            @click=${() => this.setCollapsed(shown, true)}>${foldAllIcon(false)}</button>
+          <button class="fold-all-btn" data-tip="Expand all" aria-label="Expand all" @pointerdown=${(e: Event) => e.preventDefault()}
+            @click=${() => this.setCollapsed(shown, false)}>${foldAllIcon(true)}</button></span>
           <button class="quiet-pill ${this.hideWorking ? 'inverted' : ''}" data-tip="Hide cards an agent is working on"
             @click=${() => { this.hideWorking = !this.hideWorking; try { localStorage.setItem('hideWorking', this.hideWorking ? '1' : ''); } catch {} }}>Hide working</button>
 `}
@@ -393,12 +397,6 @@ class TopicBoard extends LitElement {
         @pointerleave=${() => { if (!this.locked_) { this.hovered = null; this.section = null; this.refocus(); } }}>
         <div id="top-space"></div>
         ${this.starter()}
-        ${shown.length ? html`<div class="fold-all">
-          <button class="fold-all-btn" data-tip="Collapse all" aria-label="Collapse all" @pointerdown=${(e: Event) => e.preventDefault()}
-            @click=${() => this.setCollapsed(shown, true)}>${foldAllIcon(false)}</button>
-          <button class="fold-all-btn" data-tip="Expand all" aria-label="Expand all" @pointerdown=${(e: Event) => e.preventDefault()}
-            @click=${() => this.setCollapsed(shown, false)}>${foldAllIcon(true)}</button>
-        </div>` : nothing}
         ${shown.filter((c) => !snoozed(c)).map((c) => this.card(c))}
         ${shown.some(snoozed) ? html`<h3 class="section">Snoozed</h3>${shown.filter(snoozed).map((c) => this.card(c))}` : nothing}
         ${this.graveyard()}
@@ -762,8 +760,8 @@ class TopicBoard extends LitElement {
       border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 5px solid var(--muted); transition: transform .12s; }
     .title-hit:hover .fold-mark { opacity: .9; }
     .card.collapsed .fold-mark { transform: rotate(-90deg); }
-    /* Collapse all / expand all, just above the cards. */
-    .fold-all { display: flex; gap: 2px; margin: -8px 0 -8px 12px; }
+    /* Collapse all / expand all, in the top bar. */
+    .fold-all { display: flex; gap: 2px; }
     .fold-all-btn { width: 26px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; cursor: pointer;
       color: var(--muted); display: flex; align-items: center; justify-content: center; }
     .fold-all-btn:hover { color: var(--fg); background: var(--card); }

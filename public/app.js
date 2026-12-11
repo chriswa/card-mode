@@ -1290,6 +1290,7 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
     .card.turn { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
     .card.turn .reply textarea { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
     /* Only cards waiting on the user are at full strength (and whichever one is focused). */
+    main > .card { transition: opacity .2s ease; } /* dimming and undimming fade, not snap */
     main > .card:not(.starter):not(.turn):not(.proposed) { opacity: .45; } /* agent's turn: dim, even under the mouse */
     /* Focused (hovered or typed in): a column of triangles down each side, pointing in. */
     .card { position: relative; }

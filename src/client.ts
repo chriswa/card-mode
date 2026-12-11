@@ -710,11 +710,11 @@ class TopicBoard extends LitElement {
 `}
         <button class="fold-all-btn gear ${this.settingsOpen ? 'inverted' : ''}" data-tip="Settings" aria-label="Settings"
           @click=${() => (this.settingsOpen ? (this.settingsOpen = null) : this.showSettings())}><span class="msym">settings</span></button>
+        ${this.filterOpen && !this.settingsOpen ? html`<div class="filters">${this.filterBar()}</div>` : nothing}
       </header>
       ${this.locked ? html`<p class="locked">This browser doesn't have the board's key yet. Ask any Claude session in Card
         Mode for the board's link (or type <code>/card-mode</code> in one), and open that once: this browser remembers it.</p>` : nothing}
       ${this.settingsOpen ? this.settingsSheet() : html`
-      ${this.filterOpen ? this.filterBar() : nothing}
       <main class=${this.state.settings?.teeth ? '' : 'no-teeth'} @pointermove=${(e: PointerEvent) => this.gapMove(e)}
         @pointerleave=${() => { if (!this.locked_) { this.hovered = null; this.section = null; this.refocus(); } }}>
         <div id="top-space"></div>
@@ -1149,9 +1149,12 @@ class TopicBoard extends LitElement {
     :host { display: block; max-width: 760px; margin: 0 auto; padding: 0 30px 70vh; } /* room for the focus teeth */
     /* Wider than the cards, so a focused card's side marks (just outside its edges) scroll under
        the bar instead of showing beside it. */
-    .bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 8px;
+    .bar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
       margin: 0 -30px; padding: 12px 30px; background: var(--bg); border-bottom: 1px solid var(--line); }
     h1 { font-size: 18px; margin: 0; display: flex; align-items: center; gap: 8px; }
+    /* The filter rows live in the sticky top bar, so they stay in view while a filter is open. */
+    .bar .filters { flex-basis: 100%; }
+    .bar .filters .filter-bar:first-child { margin-top: 4px; }
     .logo { width: 26px; height: 26px; }
     .spacer { flex: 1; }
     .pill.stale { background: #d1209a; }

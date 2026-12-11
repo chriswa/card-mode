@@ -83,7 +83,7 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   big triangle was removed for space). `.fold` is the class of the small text links in threads.
 - Collapse all / Expand all is one VS Code-style icon (stacked boxes): − collapses
   all, + (shown once every visible card is folded) expands all;
-  in the top bar (⌥F too), left of the Settings gear. Left of them, a funnel opens a row of
+  in the top bar (⌥F too), left of the Settings gear. Left of them, a funnel opens rows (inside the sticky top bar) of
   project chips (All projects, or one: icon + name); the choice is kept per
   browser (localStorage `projectFilter`), and the funnel turns accent-coloured
   while a filter is on with the row closed. A second row lists agents (only

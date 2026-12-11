@@ -292,7 +292,7 @@ class TopicBoard extends LitElement {
     shown.forEach(feed);
     return html`
       <header class="bar">
-        <h1>Card Mode</h1>
+        <h1><img class="logo" src="/favicon.svg" alt="">Card Mode</h1>
         ${this.stale ? html`<button class="pill stale" title="This page has changed: reload when ready (drafts are kept)" @click=${reloadPage}>Reload</button>` : nothing}
         <span class="spacer"></span>
         <button class="quiet-pill ${this.hideWorking ? 'on' : ''}" title="Hide cards an agent is working on"
@@ -302,8 +302,8 @@ class TopicBoard extends LitElement {
         <button class="quiet-pill" title="Open this board on your phone" @click=${() => this.showPhone()}>Phone</button>
         <button class="quiet-pill" title="Settings" @click=${() => this.showSettings()}>Settings</button>
       </header>
-      ${this.locked ? html`<p class="locked">This board needs its link with the token. Open the link your agent gave you,
-        or run <code>board url</code> (in the card-mode plugin's <code>tools/board.mjs</code>).</p>` : nothing}
+      ${this.locked ? html`<p class="locked">This browser doesn't have the board's key yet. Ask any Claude session in Card
+        Mode for the board's link (or type <code>/card-mode</code> in one), and open that once: this browser remembers it.</p>` : nothing}
       ${this.phone ? this.phoneSheet() : nothing}
       ${this.settingsOpen ? this.settingsSheet() : nothing}
       <main>
@@ -553,7 +553,8 @@ class TopicBoard extends LitElement {
        the bar instead of showing beside it. */
     .bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 8px;
       margin: 0 -30px; padding: 12px 30px; background: var(--bg); border-bottom: 1px solid var(--line); }
-    h1 { font-size: 18px; margin: 0; }
+    h1 { font-size: 18px; margin: 0; display: flex; align-items: center; gap: 8px; }
+    .logo { width: 26px; height: 26px; }
     .spacer { flex: 1; }
     .pill.stale { background: #d1209a; }
     .pill { border-radius: 999px; padding: 4px 12px; background: var(--accent); color: var(--on-accent); border: 0; cursor: pointer; }

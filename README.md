@@ -66,23 +66,35 @@ of the board (pick which agent it's for).
   remembered with the session, so a session you resume later is still muted;
   the status line says so, with the board's link.
 - The board's cards are kept in `~/.card-mode`.
-- The board server runs on its own in the background (port 48231). If it needs
-  a restart (say, after updating the plugin), ask any Card Mode session to run
-  `board restart`.
+- The board server runs in the background on port 48231. The first Card Mode
+  session starts it if it isn't running; on macOS you can instead have it run
+  at login (Settings → **Run at login**, which installs a launchd service;
+  **Uninstall login service** removes it again). After updating the plugin, the
+  next `/card-mode` restarts an older board on the new code by itself.
+- In its own window: in Chrome, ⋮ → Cast, save and share → **Install page as
+  app** gives Card Mode a window, a Dock icon and a ⌘-Tab entry.
 
 ### On your phone
 
 The board can also listen on your local network (same Wi-Fi, or Tailscale):
-ask a Card Mode session to run `board config lan true` and `board restart`.
-Then press **Phone** at the top of the board and scan the QR code. The code
+tick **Settings → Reachable from my phone** (the board restarts). Then press
+**Phone** at the top of the board and scan the QR code. The code
 holds the token, so treat it like a password; on a network you don't trust,
 leave this off (the board speaks plain HTTP).
 
 ### Settings
 
-`board config` lists the settings in `~/.card-mode/config.json`, and
-`board config <name> <value>` sets one (then `board restart`). So far there is
-one: `lan` (above).
+**Settings** at the top of the board, kept in `~/.card-mode/config.json`
+(agents use `board config`):
+
+- **Reachable from my phone** (`lan`): above.
+- **Draw an icon for each card** (`cardIcons`): Claude draws a small SVG icon
+  from each card's title, using `claude-print-daemon` if you have it, else
+  `claude -p` with Haiku. Off by default; each icon costs a short model call.
+- **Run at login** (macOS): the launchd service above.
+- `devWatch` (`board config devWatch true`, then `board service install`): the
+  login service runs the server with `node --watch`, so it restarts on every
+  save. For hacking on it, below.
 
 ## What's in here
 
@@ -95,14 +107,40 @@ one: `lan` (above).
 | `public/` | The page; `public/app.js` is built from `src/client.ts` |
 | `samples/` | Example A2UI questions and card bodies |
 
-## Developing
+## Hacking on it
+
+An installed plugin runs from a snapshot in Claude Code's plugin cache, so edits
+there go nowhere. To change Card Mode and see it right away, run it from a
+clone instead of installing it:
 
 ```bash
-npm install
-npm run dev               # rebuilds the page on change and restarts the server
-node tools/smoke.mjs      # end-to-end checks on a private board (its own port and data)
-claude plugin validate .  # checks the plugin and its hooks module
+git clone https://github.com/chriswa/card-mode ~/code/card-mode
+cd ~/code/card-mode && npm install
+ln -s ~/code/card-mode ~/.claude/skills/card-mode   # Claude Code loads the plugin from here
+alias board="node ~/code/card-mode/tools/board.mjs"  # the CLI the agents use, for you too
 ```
 
-Commit the rebuilt `public/app.js` along with any change to `src/client.ts`:
-people who install the plugin run it as-is, without a build step.
+(Uninstall the plugin first if you installed it: `/plugin uninstall card-mode`.
+Two copies collide.) Claude Code loads a plugin it finds in `~/.claude/skills`
+and reloads its hooks module when you save. Then:
+
+- **The page** (`src/client.ts`): `npx esbuild src/client.ts --bundle --minify
+  --format=esm --outfile=public/app.js --watch=forever` rebuilds on save, and the
+  open board shows a magenta **Reload** button (your drafts are kept).
+- **The server** (`server.mjs`): `board restart`. Or once,
+  `board config devWatch true` and `board service install`: the login service
+  then restarts the server on every save.
+- **The skill** (`skills/card-mode/SKILL.md`): read fresh each time `/card-mode`
+  runs.
+
+Checks:
+
+```bash
+npm test                  # end-to-end checks on a private board (its own port and data)
+claude plugin test .      # the terminal mute's tests
+claude plugin validate .  # the plugin manifest and hooks module
+```
+
+Commit the rebuilt `public/app.js` with any change to `src/client.ts`
+(`npm run build`): people who install the plugin run it as-is, without a build
+step.

@@ -77,8 +77,8 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   touching the card, with a short no-overshoot "bite" on every click. Click
   outside cards unlocks. The gaps between cards belong to the nearer card.
 - Folding: click the title or its badges (not the blank rest of the row, and
-  not when the click is selecting text). There is no fold triangle (removed
-  for space). `.fold` is the class of the small text links in threads.
+  not when the click is selecting text). A small dim triangle after the title (`.fold-mark`) shows the state (the old
+  big triangle was removed for space). `.fold` is the class of the small text links in threads.
 - Collapse all / Expand all are VS Code-style icons (stacked boxes with − / +)
   between the new-topic box and the first card.
 - Title row order: P-badge (not P5), project badge, agent badge

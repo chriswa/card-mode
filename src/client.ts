@@ -429,7 +429,7 @@ class TopicBoard extends LitElement {
         @pointerdown=${(e: PointerEvent) => this.clickLock(c.id, e)}
         class="card ${this.selected === c.id ? 'selected' : ''} ${this.selected === c.id && this.sticky ? 'sticky' : ''} ${this.collapsed.has(c.id) ? 'collapsed' : ''} ${gone ? 'dismissed' : ''} ${proposing ? 'proposed' : ''} ${!gone && yourTurn(c) ? 'turn' : ''} ${c.working || c.waiting ? 'busy' : ''}" data-kind=${c.kind} style=${themeStyle(this.state.agents?.[c.agent ?? ''])}>
         <div class="head" data-sec="head">
-          <h2><span class="title-hit" @click=${(e: MouseEvent) => this.titleClick(c.id, e)}>${snoozed(c) ? html`<span class="snooze" data-tip=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</span>` : nothing}${c.priority !== 5 ? html`<span class="prio" data-tip="Priority: lower comes first">P${c.priority}</span>` : nothing}${this.projectBadge(c)}${only ? nothing : this.agentBadge(c.agent)}${c.title || html`<span class="untitled"><span class="dots"></span> Choosing a title…</span>`}</span></h2>
+          <h2><span class="title-hit" @click=${(e: MouseEvent) => this.titleClick(c.id, e)}>${snoozed(c) ? html`<span class="snooze" data-tip=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</span>` : nothing}${c.priority !== 5 ? html`<span class="prio" data-tip="Priority: lower comes first">P${c.priority}</span>` : nothing}${this.projectBadge(c)}${only ? nothing : this.agentBadge(c.agent)}${c.title || html`<span class="untitled"><span class="dots"></span> Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></h2>
           <span class="age" data-tip=${new Date(lastActivity(c)).toLocaleString()}>${age(lastActivity(c))}</span>
           <span class="slot">${corner}</span>
           ${this.stamp(c, gone)}
@@ -757,6 +757,11 @@ class TopicBoard extends LitElement {
     .card[data-bite].selected.sticky::after { animation: bite-right .14s ease-in; }
     @keyframes bite-left { from { transform: translateX(-4px); } }
     @keyframes bite-right { from { transform: translateX(4px); } }
+    /* A small, quiet triangle after the title: down while open, right while folded. */
+    .fold-mark { display: inline-block; width: 0; height: 0; margin: 0 0 2px 7px; vertical-align: middle; opacity: .45;
+      border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 5px solid var(--muted); transition: transform .12s; }
+    .title-hit:hover .fold-mark { opacity: .9; }
+    .card.collapsed .fold-mark { transform: rotate(-90deg); }
     /* Collapse all / expand all, just above the cards. */
     .fold-all { display: flex; gap: 2px; margin: -8px 0 -8px 12px; }
     .fold-all-btn { width: 26px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; cursor: pointer;

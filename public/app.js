@@ -1186,7 +1186,7 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
         @pointerdown=${c=>this.clickLock(e.id,c)}
         class="card ${this.selected===e.id?"selected":""} ${this.selected===e.id&&this.sticky?"sticky":""} ${this.collapsed.has(e.id)?"collapsed":""} ${n?"dismissed":""} ${r?"proposed":""} ${!n&&Yv(e)?"turn":""} ${e.working||e.waiting?"busy":""}" data-kind=${e.kind} style=${Ul(this.state.agents?.[e.agent??""])}>
         <div class="head" data-sec="head">
-          <h2><span class="title-hit" @click=${c=>this.titleClick(e.id,c)}>${Bl(e)?O`<span class="snooze" data-tip=${new Date(e.snooze.until).toLocaleString()}>${a4(e.snooze)}</span>`:E}${e.priority!==5?O`<span class="prio" data-tip="Priority: lower comes first">P${e.priority}</span>`:E}${this.projectBadge(e)}${Ai?E:this.agentBadge(e.agent)}${e.title||O`<span class="untitled"><span class="dots"></span> Choosing a title…</span>`}</span></h2>
+          <h2><span class="title-hit" @click=${c=>this.titleClick(e.id,c)}>${Bl(e)?O`<span class="snooze" data-tip=${new Date(e.snooze.until).toLocaleString()}>${a4(e.snooze)}</span>`:E}${e.priority!==5?O`<span class="prio" data-tip="Priority: lower comes first">P${e.priority}</span>`:E}${this.projectBadge(e)}${Ai?E:this.agentBadge(e.agent)}${e.title||O`<span class="untitled"><span class="dots"></span> Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></h2>
           <span class="age" data-tip=${new Date(Gv(e)).toLocaleString()}>${eA(Gv(e))}</span>
           <span class="slot">${a}</span>
           ${this.stamp(e,n)}
@@ -1291,6 +1291,11 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
     .card[data-bite].selected.sticky::after { animation: bite-right .14s ease-in; }
     @keyframes bite-left { from { transform: translateX(-4px); } }
     @keyframes bite-right { from { transform: translateX(4px); } }
+    /* A small, quiet triangle after the title: down while open, right while folded. */
+    .fold-mark { display: inline-block; width: 0; height: 0; margin: 0 0 2px 7px; vertical-align: middle; opacity: .45;
+      border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 5px solid var(--muted); transition: transform .12s; }
+    .title-hit:hover .fold-mark { opacity: .9; }
+    .card.collapsed .fold-mark { transform: rotate(-90deg); }
     /* Collapse all / expand all, just above the cards. */
     .fold-all { display: flex; gap: 2px; margin: -8px 0 -8px 12px; }
     .fold-all-btn { width: 26px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; cursor: pointer;

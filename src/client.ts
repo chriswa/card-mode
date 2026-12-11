@@ -463,12 +463,15 @@ class TopicBoard extends LitElement {
   // card grows from nothing. The held card itself doesn't animate (what you're reading stays put).
   // Set ANIMATE_HEIGHTS to false to switch it all off.
   private heights = new Map<string, number>(); // card id -> height before this render
-  private anims = new Map<HTMLElement, { from: number; to: number; start: number; done?: () => void }>();
+  // pFrom/pTo: the card's top and bottom padding, which also differs between open (12px) and folded (4px).
+  private anims = new Map<HTMLElement, { from: number; to: number; start: number; done?: () => void; pFrom?: number; pTo?: number }>();
+  private pads = new Map<string, number>(); // card id -> top padding before this render
   private frame = 0;
   private cardEls() { return [...this.shadowRoot?.querySelectorAll<HTMLElement>('main article.card[id]:not(#card-starter)') ?? []]; }
   private measureHeights() {
     if (!ANIMATE_HEIGHTS) return;
     this.heights = new Map(this.cardEls().map((el) => [el.id, el.getBoundingClientRect().height]));
+    this.pads = new Map(this.cardEls().map((el) => [el.id, parseFloat(getComputedStyle(el).paddingTop)]));
   }
   private animateHeights() {
     if (!ANIMATE_HEIGHTS || !this.heights.size) return; // the first render just appears
@@ -478,11 +481,20 @@ class TopicBoard extends LitElement {
       if (this.anchor && el.id === `card-${this.anchor.id}`) { this.anims.delete(el); this.settle(el); continue; }
       const before = this.heights.get(el.id) ?? 0;
       el.style.height = '';
+      el.style.paddingTop = el.style.paddingBottom = '';
       const after = el.getBoundingClientRect().height;
       const running = this.anims.get(el);
-      if (running && Math.abs(running.to - after) < 1) { el.style.height = `${before}px`; continue; } // same target: let it run on
+      if (running && Math.abs(running.to - after) < 1) { // same target: let it run on
+        el.style.height = `${before}px`;
+        if (running.pFrom !== undefined) el.style.paddingTop = el.style.paddingBottom = `${this.pads.get(el.id)}px`;
+        continue;
+      }
       if (Math.abs(after - before) < 1) { if (running) { this.anims.delete(el); this.settle(el); } continue; }
-      this.anims.set(el, { from: before, to: after, start: now });
+      const padBefore = this.pads.get(el.id);
+      const padAfter = parseFloat(getComputedStyle(el).paddingTop);
+      this.anims.set(el, { from: before, to: after, start: now,
+        ...(padBefore !== undefined && Math.abs(padBefore - padAfter) > 0.5 ? { pFrom: padBefore, pTo: padAfter } : {}) });
+      if (padBefore !== undefined && Math.abs(padBefore - padAfter) > 0.5) el.style.paddingTop = el.style.paddingBottom = `${padBefore}px`;
       el.style.overflow = 'clip';
       el.style.boxSizing = 'border-box'; // heights here are measured border to border
       el.classList.add('growing'); // the reply box rides the card's bottom edge (CSS)
@@ -492,7 +504,7 @@ class TopicBoard extends LitElement {
     if (this.anims.size && !this.frame) this.frame = requestAnimationFrame((t) => this.step(t));
   }
   private settle(el: HTMLElement) {
-    el.style.height = ''; el.style.overflow = ''; el.style.boxSizing = '';
+    el.style.height = ''; el.style.overflow = ''; el.style.boxSizing = ''; el.style.paddingTop = el.style.paddingBottom = '';
     el.classList.remove('growing');
   }
   private step(t: number) {
@@ -500,8 +512,15 @@ class TopicBoard extends LitElement {
     for (const [el, a] of this.anims) {
       const k = Math.min(1, (t - a.start) / HEIGHT_MS);
       const e = 1 - (1 - k) ** 3; // ease out
-      if (k >= 1) { this.anims.delete(el); if (a.done) { el.style.height = `${a.to}px`; a.done(); } else this.settle(el); }
-      else el.style.height = `${a.from + (a.to - a.from) * e}px`;
+      if (k >= 1) {
+        this.anims.delete(el);
+        if (a.done) { el.style.height = `${a.to}px`; if (a.pTo !== undefined) el.style.paddingTop = el.style.paddingBottom = `${a.pTo}px`; a.done(); }
+        else this.settle(el);
+      }
+      else {
+        el.style.height = `${a.from + (a.to - a.from) * e}px`;
+        if (a.pFrom !== undefined) el.style.paddingTop = el.style.paddingBottom = `${a.pFrom + (a.pTo! - a.pFrom) * e}px`;
+      }
     }
     this.hold();
     if (this.anims.size) this.frame = requestAnimationFrame((t2) => this.step(t2));
@@ -766,10 +785,12 @@ class TopicBoard extends LitElement {
         later.push(c);
         const from = el.getBoundingClientRect().height;
         const to = head.getBoundingClientRect().height + 8 + 3; // folded: 4px padding top and bottom, 1.5px borders
+        // (the head itself doesn't move: the padding above it eases from 12px to 4px along with the height)
         el.style.overflow = 'clip';
         el.style.boxSizing = 'border-box';
         el.style.height = `${from}px`;
-        this.anims.set(el, { from, to, start: performance.now(), done: () => this.foldNow([c], el) });
+        const pad = parseFloat(getComputedStyle(el).paddingTop);
+        this.anims.set(el, { from, to, start: performance.now(), done: () => this.foldNow([c], el), pFrom: pad, pTo: 4 });
       }
       if (this.anims.size && !this.frame) this.frame = requestAnimationFrame((t) => this.step(t));
       cards = cards.filter((c) => !later.includes(c));

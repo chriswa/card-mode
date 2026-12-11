@@ -340,6 +340,7 @@ class TopicBoard extends LitElement {
   // bottom while the user is typing in it (so the reply box under their cursor never moves).
   willUpdate(changed: Map<string, unknown>) {
     this.measureHeights();
+    this.heldAtY = scrollY; // the anchor below is measured now
     if (changed.has('selected') && this.pinned && changed.get('selected') === this.pinned && this.selected !== this.pinned) this.pinned = null;
     if (changed.has('selected')) this.frozenPriority = this.state.cards.find((c) => c.id === this.selected)?.priority;
     const el = this.selected ? this.shadowRoot?.getElementById(`card-${this.selected}`) : null;
@@ -443,14 +444,18 @@ class TopicBoard extends LitElement {
 
   // Hold the anchored part where it was (see willUpdate). Run after every render, and every frame while
   // card heights animate.
+  private heldAtY?: number; // scrollY right after our last correction (or when the anchor was taken)
   private hold() {
     if (!this.anchor) return;
+    // You scrolled since then (mid-animation): that's yours, not drift. Move the hold point with you.
+    if (this.heldAtY !== undefined && scrollY !== this.heldAtY) this.anchor.at -= scrollY - this.heldAtY;
     const card = this.shadowRoot!.getElementById(`card-${this.anchor.id}`);
     // The part that was held; if it has gone (a message folded away), the card itself.
     const el = card && ((this.anchor.key && card.querySelector<HTMLElement>(`[data-sec="${CSS.escape(this.anchor.key)}"]`)) || card);
     if (!el) return;
     const r = el.getBoundingClientRect();
     this.scrollToHold((this.anchor.edge === 'top' ? r.top : r.bottom) - this.anchor.at);
+    this.heldAtY = scrollY;
   }
 
   // Card heights animate (200ms, our own frames rather than CSS, so the scroll lock can correct every
@@ -1126,7 +1131,7 @@ class TopicBoard extends LitElement {
       background: repeating-linear-gradient(135deg, transparent 0 7px, color-mix(in srgb, var(--muted) 12%, transparent) 7px 14px); }
     .ready-tag { margin-right: 10px; font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--agent-line, var(--accent)); white-space: nowrap; }
     .ready-why { color: var(--fg); }
-    .ready-dismiss { float: right; margin: -3px 0 -3px 10px; height: 26px; }
+    .ready-dismiss { float: right; margin: -6px 0 -6px 10px; height: 32px; } /* Send's size; the banner keeps its height */
     .ready.bottom { margin: 10px -14px 0; }
     .body { margin: 8px 0; white-space: pre-wrap; line-height: 1.45; }
     .edit, .fold { font-size: 12px; background: none; border: 0; color: var(--accent); cursor: pointer; padding: 0; }

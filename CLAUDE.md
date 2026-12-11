@@ -1,0 +1,93 @@
+# Card Mode: notes for agents working on this repo
+
+High level only: the decisions and seams you would not guess from the code.
+README.md covers install and use; SKILL.md covers how an agent works the board.
+
+## Where things are
+
+- `server.mjs`: the whole board server. Node builtins only, no npm deps at
+  runtime (keep it that way: installed users get no `npm install`).
+- `tools/board.mjs`: the CLI agents use (`board --help`). Also owns server
+  lifecycle: `serve`, `restart`, `service install|uninstall` (launchd), `config`.
+- `src/client.ts` → `public/app.js` (esbuild, minified, **committed**: installed
+  users never build). Rebuild and commit `app.js` with every client change.
+- `hooks/register.ts`: the terminal mute (a Claude Code plugin hooks module,
+  formerly the separate `mute-tui` plugin). Tool name is
+  `mcp__card-mode__mute_text_output`; state under `PluginState['card-mode']`
+  (contract in `types/index.d.ts`). Commands `/mute-tui`, `/unmute-tui`.
+- `skills/card-mode/SKILL.md`: the `/card-mode` skill (`disable-model-invocation`).
+- `tools/smoke.mjs` (`npm test`): end-to-end on a private port (48299) and temp
+  data dir. Never test against the live board on 48231.
+- Data: `~/.card-mode/` (`board.json`, `token`, `config.json`, `server.log`,
+  `icons`). `BOARD_DATA` / `BOARD_PORT` override.
+
+## Architecture decisions
+
+- **One board per computer**, port 48231, shared by every agent/session/project;
+  agents are told apart by registered name (`?agent=` filters the page).
+- **No central owner process by design**; whoever needs it starts it
+  (`board serve`), or the optional macOS launchd service
+  (`com.card-mode.board`, plist in `~/Library/LaunchAgents`, `KeepAlive`,
+  `ThrottleInterval 1`, env `CARD_MODE_SERVICE=1`). A native/Electron app was
+  considered and rejected; the page is an installable PWA instead.
+- `board serve`/`restart` are **version-aware**: `/api/info` reports the code
+  root the server runs from; a server or service pointing at another copy is
+  restarted/repointed. Under launchd, "restart" = exit and let launchd respawn.
+- **Token auth** on `/api/*` and `/icons/*` (header `x-card-mode-token` or
+  `?t=`; the page stores it in localStorage and strips it from the URL). Static
+  files are public. LAN binding is opt-in (`lan` setting), plain HTTP.
+- **Settings** live in `config.json`; the server's `SETTINGS` table is the list
+  the page shows. `lan` restarts the server; `cardIcons` (off by default; the
+  owner wants it off at home) draws an SVG per card via `claude-print-daemon`
+  or `claude -p --model haiku`, sanitised (no script/on*/external href).
+  `devWatch` (CLI only) runs the service under `node --watch`.
+- **Hacking flow**: the plugin cache is a snapshot, so developers symlink a
+  clone into `~/.claude/skills/card-mode` (Claude Code loads a plugin from a
+  skills folder that has `.claude-plugin/`, and hot-reloads its hooks module).
+  The owner's machine works this way: `~/.claude/skills/card-mode` →
+  `~/research/card-mode`.
+
+## Board model (non-obvious rules)
+
+- Agents never edit what the user reads directly: they **propose** (title/body
+  edit with `--through` folding the thread, priority, dismiss). The page
+  auto-accepts proposals on every card **except the focused one**.
+- Every agent reply must carry a status: `--done`, `--needs-you`, `--working`.
+- Per-agent inbox with `seenThrough`: a reply only answers messages the agent
+  has actually read; unread ones keep the card "waiting".
+- Priorities: integers, lower = first; P5 default and hidden; agents pick
+  P4–P10 unless the user asked.
+- Agents listen with `board next` as a background Bash process that exits on
+  one event (not Monitor: 30-minute cap), then re-arm it.
+
+## Page behaviour the owner cares about
+
+- **Nothing the user is looking at moves.** The focused card is the hovered
+  one, the clicked/locked one, or the one with a focused form control. Within
+  it, the *section* under the mouse (`data-sec`: head, ready, body, body-ui,
+  ask, waiting, reply, `m:<msgId>`) is the scroll anchor; a spacer above the
+  list absorbs upward shifts. Typing anchors the reply box's bottom.
+- **Sawtooth teeth** beside the anchored section: whole 24px teeth, min 1,
+  centred on it. Hover = 10px gap; click-lock or typing = touching the card,
+  with a "bite" animation on every click. Click outside cards unlocks.
+- **Settings is its own view** (cards hidden, button inverted, click again to
+  close); the phone QR code lives there (no Phone button any more).
+- Top bar: logo + "Card Mode", magenta Reload (when `app.js` changed), spacer,
+  Hide working, Collapse all, Expand all, Settings.
+- The owner checks visuals closely: verify UI changes zoomed in, in Chrome,
+  whole cards (an earlier `.agent` class collision overlapped text unnoticed).
+
+## A2UI gotchas
+
+- v1.0 basic catalog; component ids are identifiers (underscores, not
+  hyphens). Text is markdown without links: links are Buttons calling
+  `openUrl`. Icons need the Material Symbols font (loaded in `index.html`).
+- Lit components use `declare` fields (initialised in the constructor) so class
+  fields don't shadow reactive accessors.
+
+## Elsewhere
+
+- Repo: private `github.com/chriswa/card-mode` (collaborator Chris-spare).
+  Commit as you go; the owner pushes when they say so.
+- Node's bundled time-zone data is stale on this machine (Vancouver is UTC-7
+  year-round); `board snooze` formats local time from the OS offset.

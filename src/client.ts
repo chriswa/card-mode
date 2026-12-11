@@ -235,7 +235,8 @@ class TopicBoard extends LitElement {
   declare pickerOpen: boolean; // the focus came from a click or a form control, not just the mouse passing
   private pinned: string | null = null; // a topic the user just started: on top until focus leaves it
   private topSpace = 0; // room borrowed above the board so the selected card needn't move up
-  private anchor?: { id: string; key?: string; edge: 'top' | 'bottom'; at: number };
+  // frac: hold the point that far down the element (0 top, 1 bottom) at `at` (used for a dismissed card's gap).
+  private anchor?: { id: string; key?: string; edge: 'top' | 'bottom'; at: number; frac?: number };
   constructor() {
     super();
     this.state = { cards: [], order: [] };
@@ -315,6 +316,7 @@ class TopicBoard extends LitElement {
     root.addEventListener('pointerdown', outside);
     root.addEventListener('focusin', outside);
     addEventListener('keydown', (e) => { if (e.key === 'Escape') this.pickerOpen = false; });
+    addEventListener('pointermove', (e) => { this.pointerY = e.clientY; }, { passive: true });
     // The mouse in the side gutters (or the gaps between cards) hovers whatever is at the same height in the
     // middle of the column, as if the pointer were centred: the section there, else the nearest card. Only
     // for hovering: clicks in the gutter still let go of everything, and a lock or typing wins.
@@ -390,6 +392,8 @@ class TopicBoard extends LitElement {
   // the reply box's bottom), or with nothing focused, whatever is at the middle of the window.
   private takeAnchor() {
     this.heldAtY = scrollY;
+    if (this.ghostHold && this.leaving.has(this.ghostHold.id)) { this.anchor = this.ghostHold; return; }
+    this.ghostHold = undefined;
     const el = this.selected ? this.shadowRoot?.getElementById(`card-${this.selected}`) : null;
     if (!el) { this.anchor = this.midAnchor(); return; }
     const part = this.focusPart(el);
@@ -502,7 +506,8 @@ class TopicBoard extends LitElement {
     const el = card && ((this.anchor.key && card.querySelector<HTMLElement>(`[data-sec="${CSS.escape(this.anchor.key)}"]`)) || card);
     if (!el) return;
     const r = el.getBoundingClientRect();
-    this.scrollToHold((this.anchor.edge === 'top' ? r.top : r.bottom) - this.anchor.at);
+    const y = this.anchor.frac !== undefined ? r.top + this.anchor.frac * r.height : this.anchor.edge === 'top' ? r.top : r.bottom;
+    this.scrollToHold(y - this.anchor.at);
     this.heldAtY = scrollY;
   }
 
@@ -512,6 +517,11 @@ class TopicBoard extends LitElement {
   // box rides the bottom edge, so a held reply box stays put while the card grows upward around it.
   // Set ANIMATE_HEIGHTS to false to switch it all off.
   private heights = new Map<string, number>(); // card id -> height before this render
+  // Dismissed cards closing up (see render and closeGhosts), in their old place in the list.
+  private leaving = new Map<string, { index: number; h: number; started: boolean }>();
+  private lastShownIds: string[] = [];
+  private ghostHold?: { id: string; edge: 'top'; at: number; frac: number };
+  private pointerY?: number;
   // When you last started a topic: the new-topic box's height, and where its reply bar's bottom was on screen.
   private startedFrom?: { h: number; at: number; replyBottom: number };
   private holdNew?: { id: string; at: number }; // the card just started: hold its reply bar there (see updated)
@@ -529,7 +539,8 @@ class TopicBoard extends LitElement {
     if (!ANIMATE_HEIGHTS || !this.heights.size) return; // the first render just appears
     const now = performance.now();
     for (const el of this.cardEls()) {
-      if (this.anims.get(el)?.done) continue; // folding (see setCollapsed): leave it to finish
+      if (this.anims.get(el)?.done) continue; // folding (see setCollapsed) or closing (a ghost): leave it to finish
+      if (el.hasAttribute('data-ghost')) continue;
       // A brand-new card grows from nothing, except the one you just started from the new-topic box: that one
       // grows from the box's height (it's your message, moving into a card of its own).
       let before = this.heights.get(el.id);
@@ -561,6 +572,29 @@ class TopicBoard extends LitElement {
       el.style.height = `${before}px`;
     }
     for (const el of this.anims.keys()) if (!el.isConnected) this.anims.delete(el);
+    if (this.anims.size && !this.frame) this.frame = requestAnimationFrame((t) => this.step(t));
+  }
+  // A dismissed card's ghost shrinks from the card's height (plus the gap after it, which its negative top
+  // margin takes back) to nothing, then goes. If the mouse was over the card, the point under it stays put
+  // (the gap closes where the card was), else the usual hold applies.
+  private closeGhosts() {
+    for (const [id, g] of this.leaving) {
+      if (g.started) continue;
+      const el = this.shadowRoot?.getElementById(`card-${id}`);
+      if (!el) { this.leaving.delete(id); continue; }
+      g.started = true;
+      const from = g.h + 14; // main's gap is 14px
+      el.style.boxSizing = 'border-box';
+      el.style.overflowY = 'clip';
+      el.style.height = `${from}px`;
+      const r = el.getBoundingClientRect();
+      if (this.pointerY !== undefined && this.pointerY >= r.top && this.pointerY <= r.bottom && !this.typing()) {
+        this.ghostHold = { id, edge: 'top', at: this.pointerY, frac: (this.pointerY - r.top) / r.height };
+        this.anchor = this.ghostHold;
+        this.heldAtY = scrollY;
+      }
+      this.anims.set(el, { from, to: 0, start: performance.now(), done: () => { this.leaving.delete(id); this.requestUpdate(); } });
+    }
     if (this.anims.size && !this.frame) this.frame = requestAnimationFrame((t) => this.step(t));
   }
   private settle(el: HTMLElement) {
@@ -600,6 +634,7 @@ class TopicBoard extends LitElement {
     this.setClock();
     this.watchTeeth();
     this.animateHeights();
+    this.closeGhosts();
     // The card you just started appeared: from this very frame, its reply bar takes the new-topic box's
     // reply bar's place (and stays held there), so it never jumps, however soon the server answered.
     if (this.holdNew) {
@@ -645,6 +680,16 @@ class TopicBoard extends LitElement {
       .sort((a, b) => prio(a) - prio(b) || (b.created ?? '').localeCompare(a.created ?? ''));
     shown.forEach(feed);
     this.shownCards = shown;
+    // Cards that just left (dismissed) stay a moment as empty "ghosts" in their old place, closing up.
+    const nowIds = new Set(shown.map((c) => c.id));
+    for (const [i, id] of this.lastShownIds.entries()) {
+      if (!nowIds.has(id) && !this.leaving.has(id) && this.state.dismissed?.some((d) => d.id === id) && ANIMATE_HEIGHTS) {
+        this.leaving.set(id, { index: i, h: this.heights.get(`card-${id}`) ?? 0, started: false });
+      }
+    }
+    this.lastShownIds = shown.map((c) => c.id);
+    const listed: (Card | { ghost: string })[] = shown.filter((c) => !snoozed(c));
+    for (const [id, g] of [...this.leaving].sort((a, b) => a[1].index - b[1].index)) listed.splice(Math.min(g.index, listed.length), 0, { ghost: id });
     return html`
       <div class="tip" id="tip" role="tooltip"></div>
       <header class="bar">
@@ -674,7 +719,7 @@ class TopicBoard extends LitElement {
         @pointerleave=${() => { if (!this.locked_) { this.hovered = null; this.section = null; this.refocus(); } }}>
         <div id="top-space"></div>
         ${this.starter()}
-        ${shown.filter((c) => !snoozed(c)).map((c) => this.card(c))}
+        ${listed.map((c) => ('ghost' in c ? html`<article class="card ghost" id="card-${c.ghost}" data-ghost></article>` : this.card(c)))}
         ${shown.some(snoozed) ? html`<h3 class="section">Snoozed</h3>${shown.filter(snoozed).map((c) => this.card(c))}` : nothing}
         ${this.graveyard()}
       </main>`}`;
@@ -1213,6 +1258,7 @@ class TopicBoard extends LitElement {
     .quiet-pill.on { color: var(--fg); border-color: var(--fg); }
     .quiet-pill { border-radius: 999px; padding: 4px 10px; background: none; color: var(--muted); border: 1px solid var(--line); cursor: pointer; font: inherit; font-size: 12px; }
     .card.collapsed { padding-top: 4px; padding-bottom: 4px; }
+    .card.ghost { padding: 0; border: 0; background: none; margin-top: -14px; pointer-events: none; } /* see closeGhosts */
     article { scroll-margin-top: 64px; }
     /* The new-topic box: dashed, and tinted with the chosen agent's colour (the colour the new card will be). */
     .card.starter { background: var(--card-tint, none); border-style: dashed; padding: 8px 10px; }

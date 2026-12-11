@@ -50,6 +50,7 @@ function setTeeth(card: HTMLElement, part?: HTMLElement | null) {
 
 // Card heights ease when content comes and goes (see animateHeights); false switches it off.
 const ANIMATE_HEIGHTS = true;
+const HEIGHT_MS = 2000; // slowed down for testing; 200 is the intended speed
 
 // A circle-arrow: spinning, it means "being worked on" (a card, a stamp being drawn).
 // Material Symbols' own "refresh" glyph (the font is already loaded for A2UI's icons): a well-drawn arrow.
@@ -465,7 +466,7 @@ class TopicBoard extends LitElement {
   private step(t: number) {
     this.frame = 0;
     for (const [el, a] of this.anims) {
-      const k = Math.min(1, (t - a.start) / 200);
+      const k = Math.min(1, (t - a.start) / HEIGHT_MS);
       const e = 1 - (1 - k) ** 3; // ease out
       if (k >= 1) { el.style.height = ''; el.style.overflow = ''; this.anims.delete(el); }
       else el.style.height = `${a.from + (a.to - a.from) * e}px`;

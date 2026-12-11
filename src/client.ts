@@ -542,10 +542,19 @@ class TopicBoard extends LitElement {
       }
     }
     this.hold();
+    this.stripeHeights(); // the title row moves within the card as padding eases
     if (this.anims.size) this.frame = requestAnimationFrame((t2) => this.step(t2));
   }
 
+  private stripeHeights() {
+    for (const el of this.cardEls()) {
+      if (!el.classList.contains('proposed')) continue;
+      const head = el.querySelector('.head');
+      if (head) el.style.setProperty('--stripe-h', `${head.getBoundingClientRect().bottom - el.getBoundingClientRect().top + 6}px`);
+    }
+  }
   updated() {
+    this.stripeHeights();
     this.setClock();
     this.watchTeeth();
     this.animateHeights();
@@ -625,9 +634,9 @@ class TopicBoard extends LitElement {
     // One reserved corner, in order of what matters most: Dismiss, Update, Summarize.
     // The corner: Dismiss or Update (whichever applies, Dismiss first), and Summarize beside it
     // whenever there's a thread to fold.
-    // Dismiss lives on the ready banner; only a folded card (banner hidden) keeps it in the corner.
+    // Dismiss: in the title row (right of Summarize) and on the ready banner at the bottom.
     const primary = gone ? nothing : proposing
-      ? (this.collapsed.has(c.id) ? html`<button class="corner" @click=${() => post(`/api/user/dismiss/${c.id}`)}>Dismiss</button>` : nothing)
+      ? html`<button class="corner" @click=${() => post(`/api/user/dismiss/${c.id}`)}>Dismiss</button>`
       : c.pendingEdit
         ? html`<button class="corner update" data-tip="The agent has rewritten this card: take it" @click=${() => post(`/api/user/takeEdit/${c.id}`)}>Update</button>`
         : nothing;
@@ -1208,6 +1217,10 @@ class TopicBoard extends LitElement {
       background: repeating-linear-gradient(135deg, transparent 0 7px, color-mix(in srgb, var(--muted) 12%, transparent) 7px 14px); }
     .ready-tag { margin-right: 10px; font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--agent-line, var(--accent)); white-space: nowrap; }
     .ready-why { color: var(--fg); }
+    /* Ready to dismiss: the title row gets the banner's stripes too, edge to edge (the height comes from
+       updated(), as --stripe-h: the card's top edge to just below the title row). */
+    .card.proposed { background-image: repeating-linear-gradient(135deg, transparent 0 7px, color-mix(in srgb, var(--muted) 12%, transparent) 7px 14px);
+      background-size: 100% var(--stripe-h, 0px); background-repeat: no-repeat; }
     .ready-dismiss { float: right; margin: -6px 0 -6px 10px; height: 32px; } /* Send's size; the banner keeps its height */
     .ready.bottom { margin: 10px -14px 0; }
     .body { margin: 8px 0; white-space: pre-wrap; line-height: 1.45; }

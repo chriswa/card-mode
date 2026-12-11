@@ -335,6 +335,18 @@ class TopicBoard extends LitElement {
     const card = this.shadowRoot!.getElementById(`card-${cardId}`);
     if (card && this.selected === cardId && !this.locked_) setTeeth(card, this.focusPart(card));
   }
+  // Scroll by delta so what's held stays put; when it would have to move up further than the page can
+  // scroll, make room above it with the spacer.
+  scrollToHold(delta: number) {
+    const spacer = this.shadowRoot!.getElementById('top-space');
+    if (!spacer) return;
+    if (delta < 0 && scrollY + delta < 0) {
+      this.topSpace += -(scrollY + delta);
+      spacer.style.height = `${this.topSpace}px`;
+      delta = -scrollY;
+    }
+    if (Math.abs(delta) > 0.5) scrollBy(0, delta);
+  }
   updated() {
     this.watchTeeth();
     const spacer = this.shadowRoot!.getElementById('top-space');
@@ -344,14 +356,7 @@ class TopicBoard extends LitElement {
       const el = card && ((this.anchor.key && card.querySelector<HTMLElement>(`[data-sec="${CSS.escape(this.anchor.key)}"]`)) || card);
       if (el) {
         const r = el.getBoundingClientRect();
-        let delta = (this.anchor.edge === 'top' ? r.top : r.bottom) - this.anchor.at;
-        // The card would have to move up further than the page can scroll: make room above it.
-        if (delta < 0 && scrollY + delta < 0) {
-          this.topSpace += -(scrollY + delta);
-          spacer.style.height = `${this.topSpace}px`;
-          delta = -scrollY;
-        }
-        if (Math.abs(delta) > 0.5) scrollBy(0, delta);
+        this.scrollToHold((this.anchor.edge === 'top' ? r.top : r.bottom) - this.anchor.at);
       }
     } else if (!this.selected && this.topSpace && spacer) {
       // Nothing to hold still any more: give the borrowed room back.
@@ -477,7 +482,7 @@ class TopicBoard extends LitElement {
   refocus() {
     const active = this.shadowRoot?.activeElement;
     const formCard = active?.closest('article')?.id.replace(/^card-/, '') || null;
-    const realFormCard = formCard && formCard !== '' && this.state.cards.some((c) => c.id === formCard) ? formCard : null;
+    const realFormCard = formCard && (formCard === 'starter' || this.state.cards.some((c) => c.id === formCard)) ? formCard : null;
     this.selected = realFormCard ?? this.locked_?.card ?? this.hovered;
     this.sticky = !!(realFormCard || this.locked_);
   }
@@ -653,6 +658,8 @@ class TopicBoard extends LitElement {
       if (!ta.value.trim()) return;
       const to = only ?? this.starterAgent;
       if (!to) return;
+      // The new card takes the new-topic box's place on screen; everything else moves around it.
+      const startTop = this.shadowRoot!.getElementById('card-starter')!.getBoundingClientRect().top;
       const { id } = await (await post('/api/user/new', { text: ta.value, agent: to, dismiss })).json();
       this.starterAgent = null; // every new topic names its agent afresh
       ta.value = '';
@@ -664,11 +671,18 @@ class TopicBoard extends LitElement {
       this.pinned = id;
       await this.updateComplete;
       const el = this.shadowRoot!.getElementById(`card-${id}`);
-      el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-      el?.querySelector('textarea')?.focus({ preventScroll: true });
+      if (!el) return;
+      this.hovered = id; // the mouse is over the new card now, as far as holding still goes
+      this.scrollToHold(el.getBoundingClientRect().top - startTop);
+      el.querySelector('textarea')?.focus({ preventScroll: true });
     };
     return html`
-      <article class="card starter" style=${themeStyle(this.state.agents?.[only ?? this.starterAgent ?? ''])}>
+      <article id="card-starter" class="card starter ${this.selected === 'starter' ? 'selected' : ''} ${this.selected === 'starter' && this.sticky ? 'sticky' : ''}"
+        style=${themeStyle(this.state.agents?.[only ?? this.starterAgent ?? ''])}
+        @focusin=${() => this.refocus()} @focusout=${() => setTimeout(() => this.refocus())}
+        @pointerenter=${() => { this.hovered = 'starter'; this.refocus(); }}
+        @pointerleave=${(e: PointerEvent) => { this.hovered = this.cardNear(e); this.section = null; this.refocus(); }}
+        @pointerdown=${(e: PointerEvent) => this.clickLock('starter', e)}>
         <form class="reply" @submit=${(e: Event) => { e.preventDefault(); void send(e); }}>
           ${only ? nothing : this.agentPicker()}
           <textarea rows="1" data-key="new" placeholder="Start a new topic…"
@@ -798,11 +812,11 @@ class TopicBoard extends LitElement {
     .stamp-spin { display: flex; width: 20px; height: 20px; animation: stamp-spin 1s linear infinite; }
     .stamp-spin svg { width: 20px; height: 20px; }
     @keyframes stamp-spin { to { transform: rotate(360deg); } }
-    /* The stamp floats at the card's top right, so the title row and the body flow beside it: 80px while
-       the card is open, 40px (no taller than the title row) while folded. */
+    /* The stamp floats at the card's top right, so the title row and the body flow beside it: 60px while
+       the card is open, 40px (no taller than the title row) while folded. It may overlap the ready strip. */
     .card { display: flow-root; }
-    .card > .stamp-btn, .card > .stamp { float: right; margin: -4px -4px 4px 10px; width: 80px; height: 80px; }
-    .card > .stamp-btn .stamp { width: 80px; height: 80px; }
+    .card > .stamp-btn, .card > .stamp { float: right; margin: -4px -4px 4px 10px; width: 60px; height: 60px; position: relative; z-index: 1; }
+    .card > .stamp-btn .stamp { width: 60px; height: 60px; }
     .card.collapsed > .stamp-btn, .card.collapsed > .stamp { width: 40px; height: 40px; margin: -4px -4px -8px 10px; }
     .card.collapsed > .stamp-btn .stamp { width: 40px; height: 40px; }
     .stamp { flex: none; width: 40px; height: 40px; margin: -4px 0; background: var(--muted);
@@ -873,10 +887,11 @@ class TopicBoard extends LitElement {
     .corner.update { border-color: var(--accent); color: var(--accent); }
     .head { min-height: 32px; }
     /* Ready to dismiss: a hatched strip across the whole card, like a ticket stub — not a message. */
-    .ready { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin: 8px -14px 4px; padding: 7px 14px;
+    /* A plain block (not flex), so its stripes run the card's full width under a floating stamp; only its words wrap around it. */
+    .ready { display: block; margin: 8px -14px 4px; padding: 7px 14px;
       border-block: 1px dashed var(--line); font-size: 13px;
       background: repeating-linear-gradient(135deg, transparent 0 7px, color-mix(in srgb, var(--muted) 12%, transparent) 7px 14px); }
-    .ready-tag { font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--agent-line, var(--accent)); white-space: nowrap; }
+    .ready-tag { margin-right: 10px; font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--agent-line, var(--accent)); white-space: nowrap; }
     .ready-why { color: var(--fg); }
     .body { margin: 8px 0; white-space: pre-wrap; line-height: 1.45; }
     .edit, .fold { font-size: 12px; background: none; border: 0; color: var(--accent); cursor: pointer; padding: 0; }

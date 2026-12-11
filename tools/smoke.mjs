@@ -123,6 +123,12 @@ try {
   board('bob', 'revive', b1);
   ok(!(await card(b1)).dismissed, 'an agent can revive it');
 
+  // Start & dismiss
+  board('bob', 'inbox');
+  const sd = await (await post('/api/user/new', { text: 'just do it', agent: 'bob', dismiss: true })).json();
+  ok((await card(sd.id))?.dismissed, 'Start & dismiss puts the card away at once');
+  ok(board('bob', 'inbox').includes('new-topic-and-dismiss'), '…and the agent hears it as new-topic-and-dismiss');
+
   // The page
   const page = await (await fetch(base + '/')).text();
   ok(page.includes('<title>Card Mode</title>'), 'the page is called Card Mode');

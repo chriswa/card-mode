@@ -254,7 +254,15 @@ class TopicBoard extends LitElement {
     root.addEventListener('pointerdown', hide);
     addEventListener('scroll', hide, { passive: true });
   }
-  firstUpdated() { this.setupTips(); }
+  firstUpdated() {
+    this.setupTips();
+    // The agent picker behaves like a pull-down: anything outside it (a click, focusing a field, Escape) closes it.
+    const root = this.shadowRoot!;
+    const outside = (e: Event) => { if (this.pickerOpen && !e.composedPath().some((n) => n instanceof HTMLElement && n.classList.contains('picker'))) this.pickerOpen = false; };
+    root.addEventListener('pointerdown', outside);
+    root.addEventListener('focusin', outside);
+    addEventListener('keydown', (e) => { if (e.key === 'Escape') this.pickerOpen = false; });
+  }
 
   connectedCallback() {
     super.connectedCallback();
@@ -609,15 +617,16 @@ class TopicBoard extends LitElement {
       style="--stamp: url(&quot;data:image/svg+xml;charset=utf-8,${encodeURIComponent(c.icon!)}&quot;)"></span>`;
   }
 
-  // The card's project (its own, else its agent's), when there is one: before the agent badge.
-  projectBadge(c: Card) {
-    const p = c.project ?? this.state.agents?.[c.agent ?? '']?.project;
+  // A project's icon alone (its name on hover): on cards, and in the agent picker. Without an icon, a folder.
+  projectMark(p?: string) {
     if (!p) return nothing;
     const icon = this.state.projects?.[p]?.icon;
-    return html`<span class="project-badge" data-tip=${p} aria-label=${`Project: ${p}`}>${icon
-      ? html`<img src=${icon} alt="">`
+    return html`<span class="project-badge" data-tip=${p}>${icon ? html`<img src=${icon} alt="">`
       : svg`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 6.5a1.5 1.5 0 0 1 1.5-1.5h4.6l2 2.2h8.4A1.5 1.5 0 0 1 21 8.7v9.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/></svg>`}</span>`;
   }
+
+  // The card's project (its own, else its agent's), when there is one: before the agent badge.
+  projectBadge(c: Card) { return this.projectMark(c.project ?? this.state.agents?.[c.agent ?? '']?.project); }
   agentBadge(key?: string) {
     const a = this.state.agents?.[key ?? ''];
     return html`<span class="agent-badge" style=${themeStyle(a)}>${agentIcon(a)}${a?.name ?? key ?? '?'}</span>`;
@@ -630,25 +639,26 @@ class TopicBoard extends LitElement {
     return html`
       <div class="picker">
         <button type="button" class="pick ${chosen ? '' : 'empty'}" @click=${() => { this.pickerOpen = !this.pickerOpen; }}>
-          ${chosen ? html`${agentIcon(chosen)}${chosen.name}` : 'To…'} ▾</button>
+          ${chosen ? html`${this.projectMark(chosen.project)}${agentIcon(chosen)}${chosen.name}` : 'To…'} ▾</button>
         ${this.pickerOpen ? html`<ul class="menu">${agents.map((a) => html`
           <li style=${themeStyle(a)} @click=${() => { this.starterAgent = a.key; this.pickerOpen = false; }}>
-            ${agentIcon(a)}${a.name}</li>`)}</ul>` : nothing}
+            ${this.projectMark(a.project)}${agentIcon(a)}${a.name}</li>`)}</ul>` : nothing}
       </div>`;
   }
 
   // The blank card at the top: what's typed here starts a new topic, and it is blank again.
   starter() {
-    const send = async (e: Event) => {
+    const send = async (e: Event, dismiss = false) => {
       const ta = (e.target as HTMLElement).closest('form')!.querySelector('textarea')!;
       if (!ta.value.trim()) return;
       const to = only ?? this.starterAgent;
       if (!to) return;
-      const { id } = await (await post('/api/user/new', { text: ta.value, agent: to })).json();
+      const { id } = await (await post('/api/user/new', { text: ta.value, agent: to, dismiss })).json();
       this.starterAgent = null; // every new topic names its agent afresh
       ta.value = '';
       fit(ta);
       ta.blur();
+      if (dismiss) return; // it went straight to Recently dismissed
       // Select the new card, bring it into view, and put the cursor in its reply box.
       for (let i = 0; i < 20 && !this.shadowRoot!.getElementById(`card-${id}`); i++) await new Promise((r) => setTimeout(r, 50));
       this.pinned = id;
@@ -665,6 +675,9 @@ class TopicBoard extends LitElement {
             @input=${(e: Event) => fit(e.target as HTMLTextAreaElement)}
             @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(e); } }}></textarea>
           <button type="submit" ?disabled=${!(only ?? this.starterAgent)} data-tip=${only ?? this.starterAgent ? '' : 'Pick an agent first'}>Start</button>
+          <button type="button" class="quiet" ?disabled=${!(only ?? this.starterAgent)}
+            data-tip=${only ?? this.starterAgent ? 'Send it to the agent and put the card away: for things it can just do' : 'Pick an agent first'}
+            @click=${(e: Event) => void send(e, true)}>Start & dismiss</button>
         </form>
       </article>`;
   }
@@ -831,6 +844,8 @@ class TopicBoard extends LitElement {
       background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.3); }
     .menu li { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 6px; cursor: pointer; border-left: 3px solid var(--agent-line); }
     .menu li:hover { background: var(--agent-bg); }
+    .menu .project-badge, .pick .project-badge { margin: 0; width: 20px; height: 20px; }
+    .menu .project-badge img, .menu .project-badge svg, .pick .project-badge img, .pick .project-badge svg { width: 20px; height: 20px; }
     .card.starter { border-color: var(--agent-line, var(--line)); }
     .reply button:disabled { opacity: .4; cursor: not-allowed; }
     .snooze { font-size: 11px; padding: 2px 6px; border-radius: 4px; background: #fff; color: #000; border: 1px solid var(--line); margin-right: 6px; font-weight: 600; }

@@ -418,10 +418,11 @@ const server = http.createServer(async (req, res) => {
         // Untitled until the agent names it (its first job on a new topic).
         const c = agent.create({ kind: 'topic', title: '', body: '', priority: 5, agent: b.agent });
         c.thread.push({ id: id('m'), role: 'user', text, at: now() });
-        c.waiting = true;
         c.byUser = true;
-        state.order.unshift(c.id);
-        toAgent({ type: 'new-topic', card: c.id, title: c.title, text, msg: c.thread.at(-1).id });
+        // "Start & dismiss": something for the agent to just do; the card goes straight to Recently dismissed.
+        if (b.dismiss) { c.dismissed = true; c.dismissedAt = now(); }
+        else { c.waiting = true; state.order.unshift(c.id); }
+        toAgent({ type: b.dismiss ? 'new-topic-and-dismiss' : 'new-topic', card: c.id, title: c.title, text, msg: c.thread.at(-1).id });
         changed();
         return json(res, 200, { id: c.id });
       }

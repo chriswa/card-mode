@@ -92,6 +92,8 @@ acting on what it printed. Events, one line each,
 - `new-topic` — the user started a topic for you. It arrives titled
   `(untitled: propose a title)` (the page shows "Choosing a title…"): your
   first move is `board propose <card> --title T` (it lands at once).
+  `new-topic-and-dismiss`: the same, but they dismissed it as they sent it:
+  just do it (name it too); reply only if something needs them.
 - `reply`, `reply-and-dismiss`, `revived` — they wrote on a card (`revived`: on
   a dismissed one, bringing it back). The `[mNN]` is that message's id.
 - `answer` — they used an A2UI control: `<event name> {context}`.

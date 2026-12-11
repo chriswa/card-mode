@@ -307,7 +307,7 @@ class TopicBoard extends LitElement {
     if (!el) { this.anchor = undefined; return; }
     // Hold still the part the user is on (see focusPart); while typing, the reply box's bottom.
     const part = this.focusPart(el);
-    const typing = !!(this.shadowRoot!.activeElement && el.contains(this.shadowRoot!.activeElement));
+    const typing = part?.dataset.sec === 'reply' && !!(this.shadowRoot!.activeElement && el.contains(this.shadowRoot!.activeElement));
     const r = (part ?? el).getBoundingClientRect();
     this.anchor = { id: this.selected!, key: part?.dataset.sec, edge: typing ? 'bottom' : 'top', at: typing ? r.bottom : r.top };
   }
@@ -332,10 +332,12 @@ class TopicBoard extends LitElement {
   // under the mouse, else (null) the whole card.
   private section: { card: string; key: string } | null = null;
   private focusPart(card: HTMLElement): HTMLElement | null {
-    if (this.typing() && card.contains(this.shadowRoot!.activeElement)) return card.querySelector('[data-sec="reply"]');
+    // The latest click wins: a click on the body while the reply box still has the focus (it only loses it
+    // after the click) locks the body, not the box.
     if (this.locked_?.card === card.id.slice(5)) {
       return this.locked_.key ? card.querySelector(`[data-sec="${CSS.escape(this.locked_.key)}"]`) : null;
     }
+    if (this.typing() && card.contains(this.shadowRoot!.activeElement)) return card.querySelector('[data-sec="reply"]');
     if (this.section?.card !== card.id.slice(5)) return null;
     return card.querySelector(`[data-sec="${CSS.escape(this.section.key)}"]`);
   }

@@ -1177,10 +1177,10 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
         @pointermove=${c=>this.hoverSection(e.id,c)}
         @pointerdown=${c=>this.clickLock(e.id,c)}
         class="card ${this.selected===e.id?"selected":""} ${this.selected===e.id&&this.sticky?"sticky":""} ${this.collapsed.has(e.id)?"collapsed":""} ${n?"dismissed":""} ${r?"proposed":""} ${!n&&Kv(e)?"turn":""} ${e.working||e.waiting?"busy":""}" data-kind=${e.kind} style=${jl(this.state.agents?.[e.agent??""])}>
-        <button class="card-fold" title=${this.collapsed.has(e.id)?"Expand":"Collapse"} aria-expanded=${!this.collapsed.has(e.id)}
-          @pointerdown=${c=>c.preventDefault()}
-          @click=${()=>this.toggle(e.id)}></button>
         <div class="head" data-sec="head">
+          <button class="card-fold" title=${this.collapsed.has(e.id)?"Expand":"Collapse"} aria-expanded=${!this.collapsed.has(e.id)}
+            @pointerdown=${c=>c.preventDefault()}
+            @click=${()=>this.toggle(e.id)}></button>
           <h2>${Vl(e)?O`<span class="snooze" title=${new Date(e.snooze.until).toLocaleString()}>${o4(e.snooze)}</span>`:E}${Ai?E:this.agentBadge(e.agent)}${e.icon?O`<img class="card-icon" alt="" src=${`data:image/svg+xml;charset=utf-8,${encodeURIComponent(e.icon)}`}>`:E}${e.title||O`<span class="untitled"><span class="dots"></span> Choosing a title…</span>`}<span class="age"
             title=${new Date(Wv(e)).toLocaleString()}>(${Xv(Wv(e))})</span>${e.priority!==5?O`<span class="prio" title="Priority: lower comes first">P${e.priority}</span>`:E}</h2>
           <span class="slot">${a}</span>
@@ -1283,14 +1283,13 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
     .card[data-bite].selected.sticky::after { animation: bite-right .14s ease-in; }
     @keyframes bite-left { from { transform: translateX(-4px); } }
     @keyframes bite-right { from { transform: translateX(4px); } }
-    /* Fold/unfold: a disclosure triangle outside the card's top-left corner, level with the title. */
-    .card-fold { position: absolute; left: -29px; top: 19px; width: 16px; height: 16px; padding: 0; border: 0; background: none;
-      cursor: pointer; color: var(--muted); opacity: .6; }
-    .card-fold:hover { opacity: 1; color: var(--fg); }
-    .card-fold::before { content: ''; display: block; width: 0; height: 0; margin: 3px auto 0;
-      border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 8px solid currentColor;
+    /* Fold/unfold: a disclosure triangle, the first thing in the title row. */
+    .card-fold { flex: none; width: 22px; height: 32px; padding: 0; margin-left: -4px; border: 0; background: none;
+      cursor: pointer; color: var(--muted); display: flex; align-items: center; justify-content: center; }
+    .card-fold:hover { color: var(--fg); }
+    .card-fold::before { content: ''; width: 0; height: 0;
+      border-left: 7px solid transparent; border-right: 7px solid transparent; border-top: 10px solid currentColor;
       transition: transform .12s; }
-    .card.collapsed .card-fold { top: 11px; }
     .card.collapsed .card-fold::before { transform: rotate(-90deg); }
     .card.selected::after { right: -12px;
       -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='12'%3E%3Cpolygon points='7,0 0,6 7,12'/%3E%3C/svg%3E");

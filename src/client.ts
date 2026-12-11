@@ -372,10 +372,10 @@ class TopicBoard extends LitElement {
         @pointermove=${(e: PointerEvent) => this.hoverSection(c.id, e)}
         @pointerdown=${(e: PointerEvent) => this.clickLock(c.id, e)}
         class="card ${this.selected === c.id ? 'selected' : ''} ${this.selected === c.id && this.sticky ? 'sticky' : ''} ${this.collapsed.has(c.id) ? 'collapsed' : ''} ${gone ? 'dismissed' : ''} ${proposing ? 'proposed' : ''} ${!gone && yourTurn(c) ? 'turn' : ''} ${c.working || c.waiting ? 'busy' : ''}" data-kind=${c.kind} style=${themeStyle(this.state.agents?.[c.agent ?? ''])}>
-        <button class="card-fold" title=${this.collapsed.has(c.id) ? 'Expand' : 'Collapse'} aria-expanded=${!this.collapsed.has(c.id)}
-          @pointerdown=${(e: Event) => e.preventDefault() /* no focus: a focused button would count as typing in the card */}
-          @click=${() => this.toggle(c.id)}></button>
         <div class="head" data-sec="head">
+          <button class="card-fold" title=${this.collapsed.has(c.id) ? 'Expand' : 'Collapse'} aria-expanded=${!this.collapsed.has(c.id)}
+            @pointerdown=${(e: Event) => e.preventDefault() /* no focus: a focused button would count as typing in the card */}
+            @click=${() => this.toggle(c.id)}></button>
           <h2>${snoozed(c) ? html`<span class="snooze" title=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</span>` : nothing}${only ? nothing : this.agentBadge(c.agent)}${c.icon
             ? html`<img class="card-icon" alt="" src=${`data:image/svg+xml;charset=utf-8,${encodeURIComponent(c.icon)}`}>` : nothing}${c.title || html`<span class="untitled"><span class="dots"></span> Choosing a title…</span>`}<span class="age"
             title=${new Date(lastActivity(c)).toLocaleString()}>(${age(lastActivity(c))})</span>${
@@ -664,14 +664,13 @@ class TopicBoard extends LitElement {
     .card[data-bite].selected.sticky::after { animation: bite-right .14s ease-in; }
     @keyframes bite-left { from { transform: translateX(-4px); } }
     @keyframes bite-right { from { transform: translateX(4px); } }
-    /* Fold/unfold: a disclosure triangle outside the card's top-left corner, level with the title. */
-    .card-fold { position: absolute; left: -29px; top: 19px; width: 16px; height: 16px; padding: 0; border: 0; background: none;
-      cursor: pointer; color: var(--muted); opacity: .6; }
-    .card-fold:hover { opacity: 1; color: var(--fg); }
-    .card-fold::before { content: ''; display: block; width: 0; height: 0; margin: 3px auto 0;
-      border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 8px solid currentColor;
+    /* Fold/unfold: a disclosure triangle, the first thing in the title row. */
+    .card-fold { flex: none; width: 22px; height: 32px; padding: 0; margin-left: -4px; border: 0; background: none;
+      cursor: pointer; color: var(--muted); display: flex; align-items: center; justify-content: center; }
+    .card-fold:hover { color: var(--fg); }
+    .card-fold::before { content: ''; width: 0; height: 0;
+      border-left: 7px solid transparent; border-right: 7px solid transparent; border-top: 10px solid currentColor;
       transition: transform .12s; }
-    .card.collapsed .card-fold { top: 11px; }
     .card.collapsed .card-fold::before { transform: rotate(-90deg); }
     .card.selected::after { right: -12px;
       -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='12'%3E%3Cpolygon points='7,0 0,6 7,12'/%3E%3C/svg%3E");

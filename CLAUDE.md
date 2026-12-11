@@ -71,9 +71,10 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   teeth, min 1, centred on it. Hover = 4px gap; click-lock or typing =
   touching the card, with a short no-overshoot "bite" on every click. Click
   outside cards unlocks. The gaps between cards belong to the nearer card.
-- Folding is a disclosure triangle (`.card-fold`; `.fold` is the older text-link class) outside the card's top-left (the title row
-  no longer toggles). It must not take focus: a focused control counts as
-  typing in the card.
+- Folding is a disclosure triangle, the first item in the title row
+  (`.card-fold`; `.fold` is the older text-link class). Clicking the rest of
+  the title row doesn't fold. The triangle must not take focus: a focused
+  control counts as typing in the card.
 - **Settings is its own view** (cards hidden, button inverted, click again to
   close); the phone QR code lives there (no Phone button any more).
 - Top bar: logo + "Card Mode", magenta Reload (when `app.js` changed), spacer,

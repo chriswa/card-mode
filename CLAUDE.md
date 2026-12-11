@@ -76,15 +76,13 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   teeth, min 1, centred on it. Hover = 4px gap; click-lock or typing =
   touching the card, with a short no-overshoot "bite" on every click. Click
   outside cards unlocks. The gaps between cards belong to the nearer card.
-- Folding is a disclosure triangle, the first item in the title row
-  (`.card-fold`; `.fold` is the older text-link class). Clicking the title
-  (badges included) folds too, and doesn't click-lock. The triangle must not
-  take focus: a focused control counts as typing in the card.
+- Folding: click the title or its badges (not the blank rest of the row, and
+  not when the click is selecting text). There is no fold triangle (removed
+  for space). `.fold` is the class of the small text links in threads.
 - Collapse all / Expand all are VS Code-style icons (stacked boxes with − / +)
-  between the new-topic box and the first card, in the triangle column.
-- Title row order: fold triangle, P-badge (not P5), project badge, agent badge
+  between the new-topic box and the first card.
+- Title row order: P-badge (not P5), project badge, agent badge
   (hidden under `?agent=`), title … age (right-aligned), buttons, stamp.
-  Only the title and its badges fold the card, not the blank rest of the row.
 - Project badges are icon-only (any colours), the name in the tooltip. The
   project is the card's `project`, else its agent's (`board register
   --project`); the icon is set only when the user asks (`board project <name>

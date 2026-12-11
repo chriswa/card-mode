@@ -688,22 +688,23 @@ class TopicBoard extends LitElement {
       if (!ta.value.trim()) return;
       const to = only ?? this.starterAgent;
       if (!to) return;
-      // The new card takes the new-topic box's place on screen; everything else moves around it.
-      const startTop = this.shadowRoot!.getElementById('card-starter')!.getBoundingClientRect().top;
+      // The new-topic box holds still while the new card slots in under it (whatever the mouse is over):
+      // hold the box until the card is in, then hand the focus to the card's reply box.
+      this.locked_ = { card: 'starter', key: null };
+      this.refocus();
       const { id } = await (await post('/api/user/new', { text: ta.value, agent: to, dismiss })).json();
       this.starterAgent = null; // every new topic names its agent afresh
       ta.value = '';
       fit(ta);
       ta.blur();
-      if (dismiss) return; // it went straight to Recently dismissed
-      // Select the new card, bring it into view, and put the cursor in its reply box.
+      if (dismiss) { this.locked_ = null; this.refocus(); return; } // it went straight to Recently dismissed
+      // Then put the cursor in the new card's reply box (it is right under the box, on top until you leave it).
       for (let i = 0; i < 20 && !this.shadowRoot!.getElementById(`card-${id}`); i++) await new Promise((r) => setTimeout(r, 50));
       this.pinned = id;
       await this.updateComplete;
+      this.locked_ = null;
       const el = this.shadowRoot!.getElementById(`card-${id}`);
-      if (!el) return;
-      this.hovered = id; // the mouse is over the new card now, as far as holding still goes
-      this.scrollToHold(el.getBoundingClientRect().top - startTop);
+      if (!el) { this.refocus(); return; }
       el.querySelector('textarea')?.focus({ preventScroll: true });
     };
     return html`

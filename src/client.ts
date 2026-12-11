@@ -481,6 +481,8 @@ class TopicBoard extends LitElement {
   }
 
   updated() {
+    // Tall cards repeat the ready banner above the reply box (see readyBanner).
+    for (const el of this.cardEls()) el.toggleAttribute('data-tall', el.getBoundingClientRect().height > 480);
     this.setClock();
     this.watchTeeth();
     this.animateHeights();
@@ -558,8 +560,9 @@ class TopicBoard extends LitElement {
     // One reserved corner, in order of what matters most: Dismiss, Update, Summarize.
     // The corner: Dismiss or Update (whichever applies, Dismiss first), and Summarize beside it
     // whenever there's a thread to fold.
+    // Dismiss lives on the ready banner; only a folded card (banner hidden) keeps it in the corner.
     const primary = gone ? nothing : proposing
-      ? html`<button class="corner" @click=${() => post(`/api/user/dismiss/${c.id}`)}>Dismiss</button>`
+      ? (this.collapsed.has(c.id) ? html`<button class="corner" @click=${() => post(`/api/user/dismiss/${c.id}`)}>Dismiss</button>` : nothing)
       : c.pendingEdit
         ? html`<button class="corner update" data-tip="The agent has rewritten this card: take it" @click=${() => post(`/api/user/takeEdit/${c.id}`)}>Update</button>`
         : nothing;
@@ -586,10 +589,16 @@ class TopicBoard extends LitElement {
       </article>`;
   }
 
+  // The ready-to-dismiss banner, with its Dismiss button. A tall card repeats it just above the reply box
+  // (shown by CSS when the card has data-tall, which updated() sets).
+  readyBanner(c: Card, where: 'top' | 'bottom') {
+    return html`<div class="ready ${where}" data-sec="ready-${where}"><button class="ready-dismiss"
+      @click=${() => post(`/api/user/dismiss/${c.id}`)}>Dismiss</button><span class="ready-tag">✓ Ready to dismiss</span>${
+      c.dismissProposal!.reason ? html`<span class="ready-why">${c.dismissProposal!.reason}</span>` : nothing}</div>`;
+  }
   cardBody(c: Card, gone: boolean, proposing: boolean, surface: unknown) {
     return html`
-        ${proposing ? html`<div class="ready" data-sec="ready"><span class="ready-tag">✓ Ready to dismiss</span>${
-          c.dismissProposal!.reason ? html`<span class="ready-why">${c.dismissProposal!.reason}</span>` : nothing}</div>` : nothing}
+        ${proposing ? this.readyBanner(c, 'top') : nothing}
         ${c.body ? html`<p class="body" data-sec="body">${c.body}${when(c.created)}</p>` : nothing}
         ${c.bodyUi && surfaces.get(c.bodyUi.surfaceId) ? html`<div class="body-ui" data-sec="body-ui"><a2ui-surface .surface=${surfaces.get(c.bodyUi.surfaceId)}></a2ui-surface></div>` : nothing}
         ${this.history(c)}
@@ -597,6 +606,7 @@ class TopicBoard extends LitElement {
         ${c.ask && !c.ask.answered && surface ? html`<div class="ask" data-sec="ask"><a2ui-surface .surface=${surface}></a2ui-surface></div>` : nothing}
         ${c.waiting || c.working ? html`<p class="waiting" data-sec="waiting"><span class="working-spin small">${refreshIcon}</span>${
           c.summarizing ? 'Summarizing…' : c.waiting ? 'Waiting for the agent…' : `Working: ${c.working}`}</p>` : nothing}
+        ${proposing ? this.readyBanner(c, 'bottom') : nothing}
         ${this.composer(c, gone)}`;
   }
 
@@ -1099,6 +1109,10 @@ class TopicBoard extends LitElement {
       background: repeating-linear-gradient(135deg, transparent 0 7px, color-mix(in srgb, var(--muted) 12%, transparent) 7px 14px); }
     .ready-tag { margin-right: 10px; font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--agent-line, var(--accent)); white-space: nowrap; }
     .ready-why { color: var(--fg); }
+    .ready-dismiss { float: right; margin: -3px 0 -3px 10px; height: 26px; padding: 0 12px; font: inherit; font-size: 13px; border-radius: 6px;
+      border: 0; background: var(--accent); color: var(--on-accent); cursor: pointer; }
+    .ready.bottom { display: none; margin: 10px -14px 0; }
+    .card[data-tall] .ready.bottom { display: block; }
     .body { margin: 8px 0; white-space: pre-wrap; line-height: 1.45; }
     .edit, .fold { font-size: 12px; background: none; border: 0; color: var(--accent); cursor: pointer; padding: 0; }
     .fold-line { display: flex; gap: 14px; align-items: baseline; margin-top: 4px; }

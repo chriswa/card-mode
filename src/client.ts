@@ -24,7 +24,7 @@ type Settings = { settings: { key: string; label: string; restart: boolean; valu
   platform: string; connect: { lan: boolean; urls: string[] } | null };
 type State = { cards: Card[]; order: string[]; dismissed?: Card[]; agents?: Record<string, Agent>;
   projects?: Record<string, { name: string; icon?: string }>;
-  settings?: { cardIcons: boolean }; stamping?: string[] };
+  settings?: { cardIcons: boolean; teeth?: boolean }; stamping?: string[] };
 
 // Each agent's colour theme: its messages' background, and its card outlines.
 const THEMES: Record<string, { bg: string; line: string }> = {
@@ -214,7 +214,7 @@ function fit(ta: HTMLTextAreaElement) {
 }
 
 class TopicBoard extends LitElement {
-  static properties = { state: { state: true }, stale: { state: true }, showGone: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, hideWorking: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, filterOpen: { state: true }, locked: { state: true }, settingsOpen: { state: true } };
+  static properties = { state: { state: true }, stale: { state: true }, showGone: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, filterOpen: { state: true }, locked: { state: true }, settingsOpen: { state: true } };
   // `declare`, not initialized fields: a class field would shadow Lit's reactive accessor.
   declare state: State;
   declare shown: Map<string, number>; // how many folded messages each card is showing
@@ -222,7 +222,6 @@ class TopicBoard extends LitElement {
   declare showGone: boolean; // the recently dismissed section is open
   declare collapsed: Set<string>; // cards shown as just their title row
   declare selected: string | null; // the card under the mouse, or being typed in: it doesn't move
-  declare hideWorking: boolean;
   declare locked: boolean; // the token is missing or wrong
   declare settingsOpen: Settings | null; // the settings sheet, when open
   private frozenPriority?: number;
@@ -252,7 +251,6 @@ class TopicBoard extends LitElement {
     this.settingsOpen = null;
     this.starterAgent = null;
     this.pickerOpen = false;
-    try { this.hideWorking = !!localStorage.getItem('hideWorking'); } catch { this.hideWorking = false; }
     try { this.projectFilter = localStorage.getItem('projectFilter') || null; } catch { this.projectFilter = null; }
     try { this.agentFilter = localStorage.getItem('agentFilter') || null; } catch { this.agentFilter = null; }
     this.filterOpen = false;
@@ -515,7 +513,7 @@ class TopicBoard extends LitElement {
       this.anims.set(el, { from: before, to: after, start: now,
         ...(padBefore !== undefined && Math.abs(padBefore - padAfter) > 0.5 ? { pFrom: padBefore, pTo: padAfter } : {}) });
       if (padBefore !== undefined && Math.abs(padBefore - padAfter) > 0.5) el.style.paddingTop = el.style.paddingBottom = `${padBefore}px`;
-      el.style.overflow = 'clip';
+      el.style.overflowY = 'clip'; // vertical only: the teeth sit outside the card's sides
       el.style.boxSizing = 'border-box'; // heights here are measured border to border
       el.classList.add('growing'); // the reply box rides the card's bottom edge (CSS)
       el.style.height = `${before}px`;
@@ -524,7 +522,7 @@ class TopicBoard extends LitElement {
     if (this.anims.size && !this.frame) this.frame = requestAnimationFrame((t) => this.step(t));
   }
   private settle(el: HTMLElement) {
-    el.style.height = ''; el.style.overflow = ''; el.style.boxSizing = ''; el.style.paddingTop = el.style.paddingBottom = '';
+    el.style.height = ''; el.style.overflowY = ''; el.style.boxSizing = ''; el.style.paddingTop = el.style.paddingBottom = '';
     el.classList.remove('growing');
   }
   private step(t: number) {
@@ -584,7 +582,6 @@ class TopicBoard extends LitElement {
     const shown = this.state.cards
       .filter((c) => !this.onlyAgent || c.agent === this.onlyAgent || c.id === this.selected)
       .filter((c) => !this.projectFilter || this.cardProject(c) === this.projectFilter || c.id === this.selected)
-      .filter((c) => !this.hideWorking || !(c.working || c.waiting) || c.id === this.selected)
       .sort((a, b) => prio(a) - prio(b) || (b.created ?? '').localeCompare(a.created ?? ''));
     shown.forEach(feed);
     this.shownCards = shown;
@@ -605,17 +602,15 @@ class TopicBoard extends LitElement {
             return html`<button class="fold-all-btn" data-tip=${label} aria-label=${label} @pointerdown=${(e: Event) => e.preventDefault()}
               @click=${() => this.setCollapsed(shown, !allFolded)}>${foldAllIcon(allFolded)}</button>`;
           })()}
-          <button class="quiet-pill ${this.hideWorking ? 'inverted' : ''}" data-tip="Hide cards an agent is working on"
-            @click=${() => { this.hideWorking = !this.hideWorking; try { localStorage.setItem('hideWorking', this.hideWorking ? '1' : ''); } catch {} }}>Hide working</button>
 `}
-        <button class="quiet-pill ${this.settingsOpen ? 'inverted' : ''}" data-tip="Settings"
-          @click=${() => (this.settingsOpen ? (this.settingsOpen = null) : this.showSettings())}>Settings</button>
+        <button class="fold-all-btn gear ${this.settingsOpen ? 'inverted' : ''}" data-tip="Settings" aria-label="Settings"
+          @click=${() => (this.settingsOpen ? (this.settingsOpen = null) : this.showSettings())}><span class="msym">settings</span></button>
       </header>
       ${this.locked ? html`<p class="locked">This browser doesn't have the board's key yet. Ask any Claude session in Card
         Mode for the board's link (or type <code>/card-mode</code> in one), and open that once: this browser remembers it.</p>` : nothing}
       ${this.settingsOpen ? this.settingsSheet() : html`
       ${this.filterOpen ? this.filterBar() : nothing}
-      <main @pointermove=${(e: PointerEvent) => this.gapMove(e)}
+      <main class=${this.state.settings?.teeth ? '' : 'no-teeth'} @pointermove=${(e: PointerEvent) => this.gapMove(e)}
         @pointerleave=${() => { if (!this.locked_) { this.hovered = null; this.section = null; this.refocus(); } }}>
         <div id="top-space"></div>
         ${this.starter()}
@@ -786,6 +781,7 @@ class TopicBoard extends LitElement {
         local network (plain HTTP, so only on networks you trust), and a QR code appears here for your phone.</p>`}
       <h3>Cards</h3>
       ${toggle('cardIcons')}
+      ${toggle('teeth')}
       ${st.platform === 'darwin' ? html`<h3>Running</h3>
         <div class="row">${st.serviceInstalled
           ? html`Runs at login (launchd service). <button class="quiet-pill" @click=${() => service(false)}>Uninstall login service</button>`
@@ -817,7 +813,7 @@ class TopicBoard extends LitElement {
         const from = el.getBoundingClientRect().height;
         const to = head.getBoundingClientRect().height + 8 + 3; // folded: 4px padding top and bottom, 1.5px borders
         // (the head itself doesn't move: the padding above it eases from 12px to 4px along with the height)
-        el.style.overflow = 'clip';
+        el.style.overflowY = 'clip'; // vertical only: the teeth sit outside the card's sides
         el.style.boxSizing = 'border-box';
         el.style.height = `${from}px`;
         const pad = parseFloat(getComputedStyle(el).paddingTop);
@@ -1057,6 +1053,7 @@ class TopicBoard extends LitElement {
     main > .card:not(.starter):not(.turn):not(.proposed) { opacity: .45; } /* agent's turn: dim, even under the mouse */
     /* Focused (hovered or typed in): a column of triangles down each side, pointing in. */
     .card { position: relative; }
+    main.no-teeth .card::before, main.no-teeth .card::after { display: none; } /* Settings → Show scroll-lock teeth */
     .card.selected::before, .card.selected::after {
       content: ''; position: absolute; top: var(--teeth-top, 4px); height: var(--teeth-h, 0px); width: 7.5px;
       background: light-dark(#8a8a90, #dcdce0); opacity: .28;
@@ -1083,6 +1080,7 @@ class TopicBoard extends LitElement {
       color: var(--muted); display: flex; align-items: center; justify-content: center; }
     .fold-all-btn:hover { color: var(--fg); background: var(--card); }
     .fold-all-btn svg { width: 16px; height: 16px; }
+    .fold-all-btn.gear .msym { font-size: 19px; }
     .fold-all-btn.inverted { background: var(--fg); color: var(--bg); }
     .fold-all-btn.active { color: var(--accent); } /* a project filter is on (row closed) */
     .filter-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }

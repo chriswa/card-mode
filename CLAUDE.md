@@ -83,7 +83,7 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   big triangle was removed for space). `.fold` is the class of the small text links in threads.
 - Collapse all / Expand all is one VS Code-style icon (stacked boxes): − collapses
   all, + (shown once every visible card is folded) expands all;
-  in the top bar, left of Hide working. Left of them, a funnel opens a row of
+  in the top bar (⌥F too), left of the Settings gear. Left of them, a funnel opens a row of
   project chips (All projects, or one: icon + name); the choice is kept per
   browser (localStorage `projectFilter`), and the funnel turns accent-coloured
   while a filter is on with the row closed. A second row lists agents (only
@@ -113,8 +113,8 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
 - **Settings is its own view** (cards hidden, button inverted, click again to
   close); the phone QR code lives there (no Phone button any more).
 - Top bar: logo + "Card Mode", magenta Reload (when `app.js` changed), spacer,
-  Hide working, Settings (Hide working and Settings
-  invert while on).
+  funnel, collapse/expand-all, Settings gear (inverted while open). Hide working
+  was removed. Teeth are off unless Settings → Show scroll-lock teeth.
 - The owner checks visuals closely: verify UI changes zoomed in, in Chrome,
   whole cards (an earlier `.agent` class collision overlapped text unnoticed).
 

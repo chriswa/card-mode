@@ -37,6 +37,7 @@ const config = (() => { try { return JSON.parse(fs.readFileSync(CONFIG_FILE, 'ut
 const SETTINGS = {
   lan: { label: 'Reachable from my phone (local network)', restart: true },
   cardIcons: { label: 'Stamp each card with a small symbol (uses Claude)', restart: false },
+  teeth: { label: 'Show scroll-lock teeth (beside what the board is holding still)', restart: false },
 };
 const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude-plugin', 'plugin.json'), 'utf8')).version;
 // Running as the login service (launchd sets this in the service's environment).
@@ -86,7 +87,7 @@ function publicState() {
   // The last 10 dismissed, newest first: shown collapsed at the bottom, revived by a reply.
   const dismissed = state.cards.filter((c) => c.dismissed).sort((a, b) => (b.dismissedAt ?? '').localeCompare(a.dismissedAt ?? '')).slice(0, 10);
   return { cards: state.cards.filter((c) => !c.dismissed), order: state.order, dismissed, agents, projects: state.projects ?? {},
-    settings: { cardIcons: config.cardIcons === true }, stamping: [...drawing] };
+    settings: { cardIcons: config.cardIcons === true, teeth: config.teeth === true }, stamping: [...drawing] };
 }
 
 // ---------- live updates ----------

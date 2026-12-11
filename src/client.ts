@@ -216,8 +216,12 @@ class TopicBoard extends LitElement {
     // A click outside every card takes the cursor out of any reply box (which held its card).
     addEventListener('pointerdown', (e) => {
       if (e.composedPath().some((n) => n instanceof HTMLElement && n.tagName === 'ARTICLE' && n.id)) return;
+      // A click outside the cards lets go of everything: the lock, the typing, and the hover (the mouse
+      // is out here, not on the card it last left).
       (this.shadowRoot?.activeElement as HTMLElement | null)?.blur();
       this.locked_ = null;
+      this.hovered = null;
+      this.section = null;
       this.refocus();
     });
   }

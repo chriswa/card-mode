@@ -36,13 +36,13 @@ const THEMES: Record<string, { bg: string; line: string }> = {
 };
 const theme = (a?: Agent) => THEMES[a?.color ?? 'blue'] ?? THEMES.blue;
 const themeStyle = (a?: Agent) => (a ? `--agent-bg: ${theme(a).bg}; --agent-line: ${theme(a).line};` : '');
-// The focus teeth (8px each) beside the part of the card the user is on: a section inside it (a
+// The focus teeth (12px each) beside the part of the card the user is on: a section inside it (a
 // message, the body, the reply box…) or the whole card. As many whole teeth as fit that part's
 // height, at least one, centred on it.
 function setTeeth(card: HTMLElement, part?: HTMLElement | null) {
   const top = part ? part.getBoundingClientRect().top - card.getBoundingClientRect().top : 4;
   const height = part ? part.offsetHeight : card.offsetHeight - 8;
-  const teeth = Math.max(1, Math.floor(height / 8)) * 8;
+  const teeth = Math.max(1, Math.floor(height / 12)) * 12;
   card.style.setProperty('--teeth-top', `${top + (height - teeth) / 2}px`);
   card.style.setProperty('--teeth-h', `${teeth}px`);
 }
@@ -316,7 +316,7 @@ class TopicBoard extends LitElement {
 
   private restored = false;
   private taking = new Set<string>();
-  // The focus teeth (8px each) fill the largest whole number of teeth the card's height allows,
+  // The focus teeth (12px each) fill the largest whole number of teeth the card's height allows,
   // centred, so none is cut off; kept up to date as the card grows or shrinks.
   private teethFor?: Element;
   private teethWatch = new ResizeObserver((entries) => { for (const e of entries) setTeeth(e.target as HTMLElement, this.focusPart(e.target as HTMLElement)); });
@@ -807,15 +807,15 @@ class TopicBoard extends LitElement {
     /* Focused (hovered or typed in): a column of triangles down each side, pointing in. */
     .card { position: relative; }
     .card.selected::before, .card.selected::after {
-      content: ''; position: absolute; top: var(--teeth-top, 4px); height: var(--teeth-h, 0px); width: 5px;
+      content: ''; position: absolute; top: var(--teeth-top, 4px); height: var(--teeth-h, 0px); width: 7.5px;
       background: light-dark(#8a8a90, #dcdce0); opacity: .28;
-      -webkit-mask-size: 5px 8px; mask-size: 5px 8px; -webkit-mask-repeat: repeat-y; mask-repeat: repeat-y; }
+      -webkit-mask-size: 7.5px 12px; mask-size: 7.5px 12px; -webkit-mask-repeat: repeat-y; mask-repeat: repeat-y; }
     /* Small, dim teeth: under the mouse they sit 4px off the card; locked (a click, or typing) they touch it. */
-    .card.selected::before { left: -9px;
-      -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='5' height='8'%3E%3Cpolygon points='0,0 5,4 0,8'/%3E%3C/svg%3E");
-      mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='5' height='8'%3E%3Cpolygon points='0,0 5,4 0,8'/%3E%3C/svg%3E"); }
-    .card.selected.sticky::before { left: -6.5px; opacity: .45; }
-    .card.selected.sticky::after { right: -6.5px; opacity: .45; }
+    .card.selected::before { left: -11.5px;
+      -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7.5' height='12'%3E%3Cpolygon points='0,0 7.5,6 0,12'/%3E%3C/svg%3E");
+      mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7.5' height='12'%3E%3Cpolygon points='0,0 7.5,6 0,12'/%3E%3C/svg%3E"); }
+    .card.selected.sticky::before { left: -9px; opacity: .45; }
+    .card.selected.sticky::after { right: -9px; opacity: .45; }
     /* The bite: the teeth close straight in from where they hovered and stop at the card. No overshoot. */
     .card[data-bite].selected.sticky::before { animation: bite-left .14s ease-in; }
     .card[data-bite].selected.sticky::after { animation: bite-right .14s ease-in; }
@@ -841,9 +841,9 @@ class TopicBoard extends LitElement {
     .chip.on { background: var(--fg); color: var(--bg); border-color: var(--fg); }
     .chip .project-badge { margin: 0; width: 18px; height: 18px; vertical-align: 0; }
     .chip .project-badge img, .chip .project-badge svg { width: 18px; height: 18px; }
-    .card.selected::after { right: -9px;
-      -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='5' height='8'%3E%3Cpolygon points='5,0 0,4 5,8'/%3E%3C/svg%3E");
-      mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='5' height='8'%3E%3Cpolygon points='5,0 0,4 5,8'/%3E%3C/svg%3E"); }
+    .card.selected::after { right: -11.5px;
+      -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7.5' height='12'%3E%3Cpolygon points='7.5,0 0,6 7.5,12'/%3E%3C/svg%3E");
+      mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7.5' height='12'%3E%3Cpolygon points='7.5,0 0,6 7.5,12'/%3E%3C/svg%3E"); }
     .gone { margin-top: 18px; display: flex; flex-direction: column; gap: 10px; }
     .gone .fold { align-self: flex-start; font-size: 13px; color: var(--muted); }
     .card.dismissed { opacity: .6; }

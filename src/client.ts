@@ -175,7 +175,7 @@ function fit(ta: HTMLTextAreaElement) {
 }
 
 class TopicBoard extends LitElement {
-  static properties = { state: { state: true }, stale: { state: true }, showGone: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, hideWorking: { state: true }, projectFilter: { state: true }, filterOpen: { state: true }, locked: { state: true }, settingsOpen: { state: true } };
+  static properties = { state: { state: true }, stale: { state: true }, showGone: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, hideWorking: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, filterOpen: { state: true }, locked: { state: true }, settingsOpen: { state: true } };
   // `declare`, not initialized fields: a class field would shadow Lit's reactive accessor.
   declare state: State;
   declare shown: Map<string, number>; // how many folded messages each card is showing
@@ -191,6 +191,7 @@ class TopicBoard extends LitElement {
   declare sticky: boolean;
   declare starterAgent: string | null; // who the next new topic goes to
   declare projectFilter: string | null; // show only this project's cards (null: all)
+  declare agentFilter: string | null; // show only this agent's cards, and send new ones to it (null: all)
   declare filterOpen: boolean; // the project filter row is showing
   declare pickerOpen: boolean; // the focus came from a click or a form control, not just the mouse passing
   private pinned: string | null = null; // a topic the user just started: on top until focus leaves it
@@ -214,6 +215,7 @@ class TopicBoard extends LitElement {
     setInterval(() => this.requestUpdate(), 30_000); // ages tick over
     try { this.hideWorking = !!localStorage.getItem('hideWorking'); } catch { this.hideWorking = false; }
     try { this.projectFilter = localStorage.getItem('projectFilter') || null; } catch { this.projectFilter = null; }
+    try { this.agentFilter = localStorage.getItem('agentFilter') || null; } catch { this.agentFilter = null; }
     this.filterOpen = false;
     // A click outside every card takes the cursor out of any reply box (which held its card).
     addEventListener('pointerdown', (e) => {
@@ -398,7 +400,7 @@ class TopicBoard extends LitElement {
     // A topic the user just started sits on top until their focus first leaves it.
     const prio = (c: Card) => (c.id === this.pinned ? -Infinity : c.id === this.selected ? this.frozenPriority ?? c.priority : c.priority);
     const shown = this.state.cards
-      .filter((c) => !only || c.agent === only)
+      .filter((c) => !this.onlyAgent || c.agent === this.onlyAgent || c.id === this.selected)
       .filter((c) => !this.projectFilter || this.cardProject(c) === this.projectFilter || c.id === this.selected)
       .filter((c) => !this.hideWorking || !(c.working || c.waiting) || c.id === this.selected)
       .sort((a, b) => prio(a) - prio(b) || (b.created ?? '').localeCompare(a.created ?? ''));
@@ -410,8 +412,8 @@ class TopicBoard extends LitElement {
         ${this.stale ? html`<button class="pill stale" data-tip="This page has changed: reload when ready (drafts are kept)" @click=${reloadPage}>Reload</button>` : nothing}
         <span class="spacer"></span>
         ${this.settingsOpen ? nothing : html`
-          <button class="fold-all-btn filter-btn ${this.filterOpen ? 'inverted' : this.projectFilter ? 'active' : ''}"
-            data-tip=${this.projectFilter ? `Showing ${this.projectFilter} only` : 'Filter by project'} aria-label="Filter by project"
+          <button class="fold-all-btn filter-btn ${this.filterOpen ? 'inverted' : this.projectFilter || this.agentFilter ? 'active' : ''}"
+            data-tip=${this.projectFilter || this.agentFilter ? `Showing ${[this.projectFilter, this.state.agents?.[this.agentFilter ?? '']?.name].filter(Boolean).join(' · ')} only` : 'Filter by project or agent'} aria-label="Filter by project or agent"
             @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => { this.filterOpen = !this.filterOpen; }}>${funnelIcon}</button>
           <span class="fold-all"><button class="fold-all-btn" data-tip="Collapse all" aria-label="Collapse all" @pointerdown=${(e: Event) => e.preventDefault()}
             @click=${() => this.setCollapsed(shown, true)}>${foldAllIcon(false)}</button>
@@ -462,7 +464,7 @@ class TopicBoard extends LitElement {
         class="card ${this.selected === c.id ? 'selected' : ''} ${this.selected === c.id && this.sticky ? 'sticky' : ''} ${this.collapsed.has(c.id) ? 'collapsed' : ''} ${gone ? 'dismissed' : ''} ${proposing ? 'proposed' : ''} ${!gone && yourTurn(c) ? 'turn' : ''} ${c.working || c.waiting ? 'busy' : ''}" data-kind=${c.kind} style=${themeStyle(this.state.agents?.[c.agent ?? ''])}>
         ${this.stamp(c, gone)}
         <div class="head" data-sec="head">
-          <h2><span class="title-hit" @click=${(e: MouseEvent) => this.titleClick(c.id, e)}>${snoozed(c) ? html`<span class="snooze" data-tip=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</span>` : nothing}${c.priority !== 5 ? html`<span class="prio" data-tip="Priority: lower comes first">P${c.priority}</span>` : nothing}${this.projectBadge(c)}${only ? nothing : this.agentBadge(c.agent)}${c.title || html`<span class="untitled"><span class="dots"></span> Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></h2>
+          <h2><span class="title-hit" @click=${(e: MouseEvent) => this.titleClick(c.id, e)}>${snoozed(c) ? html`<span class="snooze" data-tip=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</span>` : nothing}${c.priority !== 5 ? html`<span class="prio" data-tip="Priority: lower comes first">P${c.priority}</span>` : nothing}${this.projectBadge(c)}${this.onlyAgent ? nothing : this.agentBadge(c.agent)}${c.title || html`<span class="untitled"><span class="dots"></span> Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></h2>
           <span class="slot">${corner}</span>
         </div>
         ${this.collapsed.has(c.id) ? nothing : this.cardBody(c, gone, proposing, surface)}
@@ -643,6 +645,16 @@ class TopicBoard extends LitElement {
       style="--stamp: url(&quot;data:image/svg+xml;charset=utf-8,${encodeURIComponent(c.icon!)}&quot;)"></span>`;
   }
 
+  // The one agent new cards go to while the agent filter (or ?agent=) is on: shown, not pickable.
+  get onlyAgent(): string | null {
+    const a = only ?? this.agentFilter;
+    return a && this.state.agents?.[a] ? a : only ?? null;
+  }
+  fixedAgent(key: string) {
+    const a = this.state.agents?.[key];
+    return html`<span class="pick fixed" style=${themeStyle(a)} data-tip="New cards go to this agent while the filter is on">${this.projectMark(a?.project)}${agentIcon(a)}${a?.name ?? key}</span>`;
+  }
+
   // A project's icon alone (its name on hover): on cards, and in the agent picker. Without an icon, a folder.
   projectMark(p?: string) {
     if (!p) return nothing;
@@ -660,12 +672,28 @@ class TopicBoard extends LitElement {
     const pick = (p: string | null) => {
       this.projectFilter = p;
       try { localStorage.setItem('projectFilter', p ?? ''); } catch {}
+      // A chosen agent from another project no longer fits: back to all agents.
+      if (p && this.agentFilter && this.state.agents?.[this.agentFilter]?.project !== p) {
+        this.agentFilter = null;
+        try { localStorage.setItem('agentFilter', ''); } catch {}
+      }
+    };
+    // Agents: all of them, or just the chosen project's. Picking one shows only its cards, and new cards go to it.
+    const agents = Object.values(this.state.agents ?? {}).filter((a) => !this.projectFilter || a.project === this.projectFilter);
+    const pickAgent = (key: string | null) => {
+      this.agentFilter = key;
+      try { localStorage.setItem('agentFilter', key ?? ''); } catch {}
     };
     return html`<nav class="filter-bar">
       <button class="chip ${this.projectFilter ? '' : 'on'}" @click=${() => pick(null)}>All projects</button>
       ${[...names].sort().map((p) => html`<button class="chip ${this.projectFilter === p ? 'on' : ''}" @click=${() => pick(p)}>
         ${this.projectMark(p)}${p}</button>`)}
-    </nav>`;
+    </nav>
+    ${only ? nothing : html`<nav class="filter-bar">
+      <button class="chip ${this.agentFilter ? '' : 'on'}" @click=${() => pickAgent(null)}>All agents</button>
+      ${agents.map((a) => html`<button class="chip agent-chip ${this.agentFilter === a.key ? 'on' : ''}" style=${themeStyle(a)}
+        @click=${() => pickAgent(a.key)}>${agentIcon(a)}${a.name}</button>`)}
+    </nav>`}`;
   }
 
   // The card's project (its own, else its agent's), when there is one: before the agent badge.
@@ -694,7 +722,7 @@ class TopicBoard extends LitElement {
     const send = async (e: Event, dismiss = false) => {
       const ta = (e.target as HTMLElement).closest('form')!.querySelector('textarea')!;
       if (!ta.value.trim()) return;
-      const to = only ?? this.starterAgent;
+      const to = this.onlyAgent ?? this.starterAgent;
       if (!to) return;
       // The new-topic box holds still while the new card slots in under it (whatever the mouse is over):
       // hold the box until the card is in, then hand the focus to the card's reply box.
@@ -717,19 +745,19 @@ class TopicBoard extends LitElement {
     };
     return html`
       <article id="card-starter" class="card starter ${this.selected === 'starter' ? 'selected' : ''} ${this.selected === 'starter' && this.sticky ? 'sticky' : ''}"
-        style=${themeStyle(this.state.agents?.[only ?? this.starterAgent ?? ''])}
+        style=${themeStyle(this.state.agents?.[this.onlyAgent ?? this.starterAgent ?? ''])}
         @focusin=${() => this.refocus()} @focusout=${() => setTimeout(() => this.refocus())}
         @pointerenter=${() => { this.hovered = 'starter'; this.refocus(); }}
         @pointerleave=${(e: PointerEvent) => { this.hovered = this.cardNear(e); this.section = null; this.refocus(); }}
         @pointerdown=${(e: PointerEvent) => this.clickLock('starter', e)}>
-        <div class="starter-head">${only ? nothing : this.agentPicker()}<h2>New Card</h2></div>
+        <div class="starter-head">${this.onlyAgent ? this.fixedAgent(this.onlyAgent) : this.agentPicker()}<h2>New Card</h2></div>
         <form class="reply" @submit=${(e: Event) => { e.preventDefault(); void send(e); }}>
           <textarea rows="1" data-key="new" placeholder="Start a new topic…"
             @input=${(e: Event) => fit(e.target as HTMLTextAreaElement)}
             @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(e); } }}></textarea>
-          <button type="submit" ?disabled=${!(only ?? this.starterAgent)} data-tip=${only ?? this.starterAgent ? '' : 'Pick an agent first'}>Send</button>
-          <button type="button" class="quiet" ?disabled=${!(only ?? this.starterAgent)}
-            data-tip=${only ?? this.starterAgent ? 'Send it to the agent and put the card away: for things it can just do' : 'Pick an agent first'}
+          <button type="submit" ?disabled=${!(this.onlyAgent ?? this.starterAgent)} data-tip=${this.onlyAgent ?? this.starterAgent ? '' : 'Pick an agent first'}>Send</button>
+          <button type="button" class="quiet" ?disabled=${!(this.onlyAgent ?? this.starterAgent)}
+            data-tip=${this.onlyAgent ?? this.starterAgent ? 'Send it to the agent and put the card away: for things it can just do' : 'Pick an agent first'}
             @click=${(e: Event) => void send(e, true)}>Send & dismiss</button>
         </form>
       </article>`;
@@ -836,6 +864,11 @@ class TopicBoard extends LitElement {
       border: 1px solid var(--line); background: none; color: var(--fg); cursor: pointer; }
     .chip:hover { border-color: var(--muted); }
     .chip.on { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+    .agent-chip { border-color: var(--agent-line); }
+    .agent-chip.on { background: var(--agent-bg); color: var(--fg); border-color: var(--agent-line); box-shadow: 0 0 0 1px var(--agent-line); }
+    .chip img { width: 18px; height: 18px; }
+    .filter-bar + .filter-bar { margin-top: 6px; }
+    .pick.fixed { cursor: default; padding: 0 10px; }
     .chip .project-badge { margin: 0; width: 18px; height: 18px; vertical-align: 0; }
     .chip .project-badge img, .chip .project-badge svg { width: 18px; height: 18px; }
     .card.selected::after { right: -11.5px;

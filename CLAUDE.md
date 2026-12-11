@@ -83,7 +83,9 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   in the top bar, left of Hide working. Left of them, a funnel opens a row of
   project chips (All projects, or one: icon + name); the choice is kept per
   browser (localStorage `projectFilter`), and the funnel turns accent-coloured
-  while a filter is on with the row closed.
+  while a filter is on with the row closed. A second row lists agents (only
+  the chosen project's); picking one shows only its cards and fixes the
+  new-card box's recipient to it (`onlyAgent`: the URL's `?agent=`, else this).
 - Title row order: P-badge (not P5), project badge, agent badge
   (hidden under `?agent=`), title … buttons; the stamp floats top right. Times
   are per message (and on the card body): a dim " (5m)" suffix, full time on hover.

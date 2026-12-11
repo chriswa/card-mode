@@ -448,27 +448,32 @@ class TopicBoard extends LitElement {
     if (!ANIMATE_HEIGHTS || !this.heights.size) return; // the first render just appears
     const now = performance.now();
     for (const el of this.cardEls()) {
-      if (this.anchor && el.id === `card-${this.anchor.id}`) { this.anims.delete(el); el.style.height = ''; el.style.overflow = ''; continue; }
+      if (this.anchor && el.id === `card-${this.anchor.id}`) { this.anims.delete(el); this.settle(el); continue; }
       const before = this.heights.get(el.id) ?? 0;
       el.style.height = '';
       const after = el.getBoundingClientRect().height;
       const running = this.anims.get(el);
       if (running && Math.abs(running.to - after) < 1) { el.style.height = `${before}px`; continue; } // same target: let it run on
-      if (Math.abs(after - before) < 1) { if (running) { this.anims.delete(el); el.style.overflow = ''; } continue; }
+      if (Math.abs(after - before) < 1) { if (running) { this.anims.delete(el); this.settle(el); } continue; }
       this.anims.set(el, { from: before, to: after, start: now });
       el.style.overflow = 'clip';
       el.style.boxSizing = 'border-box'; // heights here are measured border to border
+      el.classList.add('growing'); // the reply box rides the card's bottom edge (CSS)
       el.style.height = `${before}px`;
     }
     for (const el of this.anims.keys()) if (!el.isConnected) this.anims.delete(el);
     if (this.anims.size && !this.frame) this.frame = requestAnimationFrame((t) => this.step(t));
+  }
+  private settle(el: HTMLElement) {
+    el.style.height = ''; el.style.overflow = ''; el.style.boxSizing = '';
+    el.classList.remove('growing');
   }
   private step(t: number) {
     this.frame = 0;
     for (const [el, a] of this.anims) {
       const k = Math.min(1, (t - a.start) / HEIGHT_MS);
       const e = 1 - (1 - k) ** 3; // ease out
-      if (k >= 1) { el.style.height = ''; el.style.overflow = ''; this.anims.delete(el); }
+      if (k >= 1) { this.settle(el); this.anims.delete(el); }
       else el.style.height = `${a.from + (a.to - a.from) * e}px`;
     }
     this.hold();
@@ -1112,6 +1117,10 @@ class TopicBoard extends LitElement {
     .dots::before { content: '●'; animation: pulse 1.2s infinite; }
     @keyframes pulse { 50% { opacity: .2; } }
     .reply { display: flex; gap: 6px; margin-top: 8px; }
+    /* While a card's height animates, its reply box stays pinned to the card's bottom edge and the
+       content above is revealed (or hidden) behind it. */
+    .card.growing > form.reply { position: absolute; left: 14px; right: 14px; bottom: 12px; margin: 0; padding-top: 8px;
+      background: var(--card-tint, var(--card)); z-index: 1; }
     .reply { align-items: flex-end; }
     .reply button { height: 32px; }
     .reply textarea { flex: 1; resize: none; overflow-y: hidden; box-sizing: border-box; font: inherit; line-height: 20px; min-height: 32px; padding: 5px 8px; border-radius: 6px;

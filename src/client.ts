@@ -961,11 +961,14 @@ class TopicBoard extends LitElement {
       if (!ta.value.trim()) return;
       const to = this.onlyAgent ?? this.starterAgent;
       if (!to) return;
-      // The new-topic box holds still while the new card slots in under it (whatever the mouse is over):
-      // hold the box until the card is in, then hand the focus to the card's reply box.
+      // The box becomes the new card: the new card's reply box lands exactly where this box's text field
+      // and Send were, and the card grows upward from there (its reply box pinned to its bottom while it
+      // animates). Until the card arrives, hold the box still, whatever the mouse is over.
+      const starterEl = this.shadowRoot!.getElementById('card-starter')!;
+      const replyBottom = starterEl.querySelector('form.reply')!.getBoundingClientRect().bottom;
       this.locked_ = { card: 'starter', key: null };
       this.refocus();
-      if (!dismiss) this.startedFrom = { h: this.shadowRoot!.getElementById('card-starter')!.getBoundingClientRect().height, at: performance.now() };
+      if (!dismiss) this.startedFrom = { h: starterEl.getBoundingClientRect().height, at: performance.now() };
       const { id } = await (await post('/api/user/new', { text: ta.value, agent: to, dismiss })).json();
       this.starterAgent = null; // every new topic names its agent afresh
       ta.value = '';
@@ -979,6 +982,9 @@ class TopicBoard extends LitElement {
       this.locked_ = null;
       const el = this.shadowRoot!.getElementById(`card-${id}`);
       if (!el) { this.refocus(); return; }
+      this.anchor = { id, key: 'reply', edge: 'bottom', at: replyBottom };
+      this.heldAtY = scrollY;
+      this.hold();
       el.querySelector('textarea')?.focus({ preventScroll: true });
     };
     return html`
@@ -988,8 +994,8 @@ class TopicBoard extends LitElement {
         @pointerenter=${() => { this.hovered = 'starter'; this.refocus(); }}
         @pointerleave=${(e: PointerEvent) => { this.hovered = this.cardNear(e); this.section = null; this.refocus(); }}
         @pointerdown=${(e: PointerEvent) => this.clickLock('starter', e)}>
-        <div class="starter-head">${this.onlyAgent ? this.fixedAgent(this.onlyAgent) : this.agentPicker()}<h2>New Card</h2></div>
-        <form class="reply" @submit=${(e: Event) => { e.preventDefault(); void send(e); }}>
+        <div class="starter-head" data-sec="head">${this.onlyAgent ? this.fixedAgent(this.onlyAgent) : this.agentPicker()}<h2>New Card</h2></div>
+        <form class="reply" data-sec="reply" @submit=${(e: Event) => { e.preventDefault(); void send(e); }}>
           <textarea rows="1" data-key="new" placeholder="Start a new topic…"
             @input=${(e: Event) => fit(e.target as HTMLTextAreaElement)}
             @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(e); } }}></textarea>
@@ -1161,7 +1167,8 @@ class TopicBoard extends LitElement {
     .quiet-pill { border-radius: 999px; padding: 4px 10px; background: none; color: var(--muted); border: 1px solid var(--line); cursor: pointer; font: inherit; font-size: 12px; }
     .card.collapsed { padding-top: 4px; padding-bottom: 4px; }
     article { scroll-margin-top: 64px; }
-    .card.starter { background: none; border-style: dotted; padding: 8px 10px; }
+    /* The new-topic box: dashed, and tinted with the chosen agent's colour (the colour the new card will be). */
+    .card.starter { background: var(--card-tint, none); border-style: dashed; padding: 8px 10px; }
     .card.starter .reply { margin-top: 0; }
     .head { display: flex; align-items: flex-start; gap: 8px; min-height: 30px; }
     .head h2 { font-size: 15px; margin: 0; flex: 1; line-height: 24px; padding-top: 4px; }

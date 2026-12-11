@@ -1240,15 +1240,15 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
         ${this.pickerOpen?R`<ul class="menu"><li class="none" @click=${()=>{this.starterAgent=null,this.pickerOpen=!1}}>Select agent</li>${e.map(r=>R`
           <li style=${qs(r)} @click=${()=>{this.starterAgent=r.key,this.pickerOpen=!1}}>
             ${this.projectMark(r.project)}${gu(r)}${r.name}</li>`)}</ul>`:T}
-      </div>`}starter(){let e=async(n,r=!1)=>{let i=n.target.closest("form").querySelector("textarea");if(!i.value.trim())return;let o=this.onlyAgent??this.starterAgent;if(!o)return;this.locked_={card:"starter",key:null},this.refocus(),r||(this.startedFrom={h:this.shadowRoot.getElementById("card-starter").getBoundingClientRect().height,at:performance.now()});let{id:s}=await(await Rr("/api/user/new",{text:i.value,agent:o,dismiss:r})).json();if(this.starterAgent=null,i.value="",xu(i),i.blur(),r){this.locked_=null,this.refocus();return}for(let u=0;u<20&&!this.shadowRoot.getElementById(`card-${s}`);u++)await new Promise(c=>setTimeout(c,50));this.pinned=s,await this.updateComplete,this.locked_=null;let a=this.shadowRoot.getElementById(`card-${s}`);if(!a){this.refocus();return}a.querySelector("textarea")?.focus({preventScroll:!0})};return R`
+      </div>`}starter(){let e=async(n,r=!1)=>{let i=n.target.closest("form").querySelector("textarea");if(!i.value.trim())return;let o=this.onlyAgent??this.starterAgent;if(!o)return;let s=this.shadowRoot.getElementById("card-starter"),a=s.querySelector("form.reply").getBoundingClientRect().bottom;this.locked_={card:"starter",key:null},this.refocus(),r||(this.startedFrom={h:s.getBoundingClientRect().height,at:performance.now()});let{id:u}=await(await Rr("/api/user/new",{text:i.value,agent:o,dismiss:r})).json();if(this.starterAgent=null,i.value="",xu(i),i.blur(),r){this.locked_=null,this.refocus();return}for(let l=0;l<20&&!this.shadowRoot.getElementById(`card-${u}`);l++)await new Promise(d=>setTimeout(d,50));this.pinned=u,await this.updateComplete,this.locked_=null;let c=this.shadowRoot.getElementById(`card-${u}`);if(!c){this.refocus();return}this.anchor={id:u,key:"reply",edge:"bottom",at:a},this.heldAtY=scrollY,this.hold(),c.querySelector("textarea")?.focus({preventScroll:!0})};return R`
       <article id="card-starter" class="card starter ${this.selected==="starter"?"selected":""} ${this.selected==="starter"&&this.sticky?"sticky":""}"
         style=${qs(this.state.agents?.[this.onlyAgent??this.starterAgent??""])}
         @focusin=${()=>this.refocus()} @focusout=${()=>setTimeout(()=>this.refocus())}
         @pointerenter=${()=>{this.hovered="starter",this.refocus()}}
         @pointerleave=${n=>{this.hovered=this.cardNear(n),this.section=null,this.refocus()}}
         @pointerdown=${n=>this.clickLock("starter",n)}>
-        <div class="starter-head">${this.onlyAgent?this.fixedAgent(this.onlyAgent):this.agentPicker()}<h2>New Card</h2></div>
-        <form class="reply" @submit=${n=>{n.preventDefault(),e(n)}}>
+        <div class="starter-head" data-sec="head">${this.onlyAgent?this.fixedAgent(this.onlyAgent):this.agentPicker()}<h2>New Card</h2></div>
+        <form class="reply" data-sec="reply" @submit=${n=>{n.preventDefault(),e(n)}}>
           <textarea rows="1" data-key="new" placeholder="Start a new topic…"
             @input=${n=>xu(n.target)}
             @keydown=${n=>{n.key==="Enter"&&!n.shiftKey&&!n.isComposing&&(n.preventDefault(),e(n))}}></textarea>
@@ -1385,7 +1385,8 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
     .quiet-pill { border-radius: 999px; padding: 4px 10px; background: none; color: var(--muted); border: 1px solid var(--line); cursor: pointer; font: inherit; font-size: 12px; }
     .card.collapsed { padding-top: 4px; padding-bottom: 4px; }
     article { scroll-margin-top: 64px; }
-    .card.starter { background: none; border-style: dotted; padding: 8px 10px; }
+    /* The new-topic box: dashed, and tinted with the chosen agent's colour (the colour the new card will be). */
+    .card.starter { background: var(--card-tint, none); border-style: dashed; padding: 8px 10px; }
     .card.starter .reply { margin-top: 0; }
     .head { display: flex; align-items: flex-start; gap: 8px; min-height: 30px; }
     .head h2 { font-size: 15px; margin: 0; flex: 1; line-height: 24px; padding-top: 4px; }

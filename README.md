@@ -80,8 +80,8 @@ of the board (pick which agent it's for).
 ### On your phone
 
 The board can also listen on your local network (same Wi-Fi, or Tailscale):
-tick **Settings → Reachable from my phone** (the board restarts). Then press
-**Phone** at the top of the board and scan the QR code. The code
+tick **Settings → Reachable from my phone** (the board restarts), and scan the
+QR code that appears under it with your phone's camera. The code
 holds the token, so treat it like a password; on a network you don't trust,
 leave this off (the board speaks plain HTTP).
 

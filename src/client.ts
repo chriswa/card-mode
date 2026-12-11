@@ -18,7 +18,8 @@ type Card = {
   icon?: string; // an SVG Claude drew from the title (setting cardIcons)
 };
 type Agent = { key: string; name: string; color: string; icon: boolean };
-type Settings = { settings: { key: string; label: string; restart: boolean; value: boolean }[]; service: boolean; serviceInstalled: boolean; platform: string };
+type Settings = { settings: { key: string; label: string; restart: boolean; value: boolean }[]; service: boolean; serviceInstalled: boolean;
+  platform: string; connect: { lan: boolean; urls: string[] } | null };
 type State = { cards: Card[]; order: string[]; dismissed?: Card[]; agents?: Record<string, Agent> };
 
 // Each agent's colour theme: its messages' background, and its card outlines.
@@ -160,7 +161,7 @@ function fit(ta: HTMLTextAreaElement) {
 }
 
 class TopicBoard extends LitElement {
-  static properties = { state: { state: true }, stale: { state: true }, showGone: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, hideWorking: { state: true }, locked: { state: true }, phone: { state: true }, settingsOpen: { state: true } };
+  static properties = { state: { state: true }, stale: { state: true }, showGone: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, hideWorking: { state: true }, locked: { state: true }, settingsOpen: { state: true } };
   // `declare`, not initialized fields: a class field would shadow Lit's reactive accessor.
   declare state: State;
   declare shown: Map<string, number>; // how many folded messages each card is showing
@@ -170,7 +171,6 @@ class TopicBoard extends LitElement {
   declare selected: string | null; // the card under the mouse, or being typed in: it doesn't move
   declare hideWorking: boolean;
   declare locked: boolean; // the token is missing or wrong
-  declare phone: { lan: boolean; urls: string[] } | null; // the phone sheet, when open
   declare settingsOpen: Settings | null; // the settings sheet, when open
   private frozenPriority?: number;
   private hovered: string | null = null; // the card under the mouse
@@ -192,7 +192,6 @@ class TopicBoard extends LitElement {
     this.selected = null;
     this.sticky = false;
     this.locked = false;
-    this.phone = null;
     this.settingsOpen = null;
     this.starterAgent = null;
     this.pickerOpen = false;
@@ -329,24 +328,24 @@ class TopicBoard extends LitElement {
         <h1><img class="logo" src="/favicon.svg" alt="">Card Mode</h1>
         ${this.stale ? html`<button class="pill stale" title="This page has changed: reload when ready (drafts are kept)" @click=${reloadPage}>Reload</button>` : nothing}
         <span class="spacer"></span>
-        <button class="quiet-pill ${this.hideWorking ? 'on' : ''}" title="Hide cards an agent is working on"
-          @click=${() => { this.hideWorking = !this.hideWorking; try { localStorage.setItem('hideWorking', this.hideWorking ? '1' : ''); } catch {} }}>Hide working</button>
-        <button class="quiet-pill" @click=${() => this.setCollapsed(shown, true)}>Collapse all</button>
-        <button class="quiet-pill" @click=${() => this.setCollapsed(shown, false)}>Expand all</button>
-        <button class="quiet-pill" title="Open this board on your phone" @click=${() => this.showPhone()}>Phone</button>
-        <button class="quiet-pill" title="Settings" @click=${() => this.showSettings()}>Settings</button>
+        ${this.settingsOpen ? nothing : html`
+          <button class="quiet-pill ${this.hideWorking ? 'on' : ''}" title="Hide cards an agent is working on"
+            @click=${() => { this.hideWorking = !this.hideWorking; try { localStorage.setItem('hideWorking', this.hideWorking ? '1' : ''); } catch {} }}>Hide working</button>
+          <button class="quiet-pill" @click=${() => this.setCollapsed(shown, true)}>Collapse all</button>
+          <button class="quiet-pill" @click=${() => this.setCollapsed(shown, false)}>Expand all</button>`}
+        <button class="quiet-pill ${this.settingsOpen ? 'inverted' : ''}" title="Settings"
+          @click=${() => (this.settingsOpen ? (this.settingsOpen = null) : this.showSettings())}>Settings</button>
       </header>
       ${this.locked ? html`<p class="locked">This browser doesn't have the board's key yet. Ask any Claude session in Card
         Mode for the board's link (or type <code>/card-mode</code> in one), and open that once: this browser remembers it.</p>` : nothing}
-      ${this.phone ? this.phoneSheet() : nothing}
-      ${this.settingsOpen ? this.settingsSheet() : nothing}
+      ${this.settingsOpen ? this.settingsSheet() : html`
       <main>
         <div id="top-space"></div>
         ${this.starter()}
         ${shown.filter((c) => !snoozed(c)).map((c) => this.card(c))}
         ${shown.some(snoozed) ? html`<h3 class="section">Snoozed</h3>${shown.filter(snoozed).map((c) => this.card(c))}` : nothing}
         ${this.graveyard()}
-      </main>`;
+      </main>`}`;
   }
 
   card(c: Card, gone = false) {
@@ -439,12 +438,16 @@ class TopicBoard extends LitElement {
   }
 
   async showSettings() {
-    const r = await fetch('/api/settings', { headers: { 'x-card-mode-token': TOKEN } });
-    this.settingsOpen = r.ok ? await r.json() : null;
+    const headers = { 'x-card-mode-token': TOKEN };
+    const [r, c] = await Promise.all([fetch('/api/settings', { headers }), fetch('/api/connect', { headers })]);
+    this.settingsOpen = r.ok ? { ...(await r.json()), connect: c.ok ? await c.json() : null } : null;
   }
 
   // Settings: kept in ~/.card-mode/config.json (agents use `board config`). Some restart the board,
   // which the page rides out: it reconnects and offers Reload.
+  // Settings is a view of its own, in place of the cards: phone access (with its QR code), card
+  // icons, the login service, installing as an app. Kept in ~/.card-mode/config.json (agents use
+  // `board config`). A setting that restarts the board is ridden out: the page reconnects.
   settingsSheet() {
     const st = this.settingsOpen!;
     const set = async (key: string, value: boolean) => {
@@ -457,43 +460,39 @@ class TopicBoard extends LitElement {
         body: JSON.stringify({ install }) });
       setTimeout(() => void this.showSettings(), 2500);
     };
-    return html`<div class="sheet settings">
-      <h3>Settings</h3>
-      ${st.settings.map((x) => html`<label class="row"><input type="checkbox" .checked=${x.value}
-        @change=${(e: Event) => set(x.key, (e.target as HTMLInputElement).checked)}> ${x.label}${x.restart ? html` <span class="muted">(restarts the board)</span>` : nothing}</label>`)}
-      ${st.platform === 'darwin' ? html`
+    const toggle = (key: string, note?: unknown) => {
+      const x = st.settings.find((y) => y.key === key);
+      if (!x) return nothing;
+      return html`<label class="row"><input type="checkbox" .checked=${x.value}
+        @change=${(e: Event) => set(x.key, (e.target as HTMLInputElement).checked)}> ${x.label}${x.restart ? html` <span class="muted">(restarts the board)</span>` : nothing}</label>${note ?? nothing}`;
+    };
+    const phone = st.connect;
+    let qrBlock: unknown = nothing;
+    if (phone?.lan && phone.urls.length) {
+      const qr = qrcode(0, 'M');
+      qr.addData(phone.urls[0]!);
+      qr.make();
+      qrBlock = html`<div class="qr">${unsafeSVG(qr.createSvgTag({ cellSize: 5, margin: 2, scalable: true }))}</div>
+        <p class="muted">Scan with your phone's camera (same Wi-Fi). The code carries the board's key: treat it like a password.
+        ${phone.urls.length > 1 ? html`Other addresses: ${phone.urls.slice(1).map((u) => new URL(u).host).join(', ')}.` : nothing}</p>`;
+    }
+    return html`<section class="settings">
+      <h3>On your phone</h3>
+      ${toggle('lan', qrBlock)}
+      ${phone?.lan ? nothing : html`<p class="muted">Off, the board only listens on this computer. On, it also listens on your
+        local network (plain HTTP, so only on networks you trust), and a QR code appears here for your phone.</p>`}
+      <h3>Cards</h3>
+      ${toggle('cardIcons')}
+      ${st.platform === 'darwin' ? html`<h3>Running</h3>
         <div class="row">${st.serviceInstalled
           ? html`Runs at login (launchd service). <button class="quiet-pill" @click=${() => service(false)}>Uninstall login service</button>`
           : html`Starts when an agent needs it. <button class="quiet-pill" @click=${() => service(true)}>Run at login</button>`}</div>` : nothing}
-      <p class="muted">Want it in its own window, in the Dock and ⌘-Tab? In Chrome: ⋮ → Cast, save and share → Install page as app.
+      <h3>As an app</h3>
+      <p class="muted">Its own window, in the Dock and ⌘-Tab: in Chrome, ⋮ → Cast, save and share → Install page as app.
         On a phone: Share → Add to Home Screen.</p>
-      <button class="quiet-pill" @click=${() => { this.settingsOpen = null; }}>Close</button>
-    </div>`;
+    </section>`;
   }
 
-  async showPhone() {
-    const r = await fetch('/api/connect', { headers: { 'x-card-mode-token': TOKEN } });
-    this.phone = r.ok ? await r.json() : { lan: false, urls: [] };
-  }
-
-  // Open the board on a phone on the same network: a QR code of its address, token included.
-  phoneSheet() {
-    const close = html`<button class="quiet-pill" @click=${() => { this.phone = null; }}>Close</button>`;
-    if (!this.phone!.lan || !this.phone!.urls.length) {
-      return html`<div class="sheet"><p>The board only listens on this computer. To open it on your phone (same
-        Wi-Fi), ask an agent to run <code>board config lan true</code> and <code>board restart</code>, then press
-        Phone again. Anyone on your network still needs the token, which is in the QR code.</p>${close}</div>`;
-    }
-    const url = this.phone!.urls[0]!;
-    const qr = qrcode(0, 'M');
-    qr.addData(url);
-    qr.make();
-    return html`<div class="sheet">
-      <div class="qr">${unsafeSVG(qr.createSvgTag({ cellSize: 5, margin: 2, scalable: true }))}</div>
-      <p>Scan with your phone's camera (same Wi-Fi). The code carries the board's token: treat it like a password.</p>
-      ${this.phone!.urls.length > 1 ? html`<p class="muted">Other addresses: ${this.phone!.urls.slice(1).map((u) => new URL(u).host).join(', ')}</p>` : nothing}
-      ${close}</div>`;
-  }
 
   // Collapsed cards are just their title row; remembered in this browser.
   toggle(id: string) { this.setCollapsed([{ id } as Card], !this.collapsed.has(id)); }
@@ -645,7 +644,10 @@ class TopicBoard extends LitElement {
     .gone { margin-top: 18px; display: flex; flex-direction: column; gap: 10px; }
     .gone .fold { align-self: flex-start; font-size: 13px; color: var(--muted); }
     .card.dismissed { opacity: .6; }
-    .settings h3 { margin: 0; font-size: 15px; }
+    .settings { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin-top: 18px; }
+    .settings h3 { margin: 10px 0 0; font-size: 15px; }
+    .settings h3:first-child { margin-top: 0; }
+    .quiet-pill.inverted { background: var(--fg); color: var(--bg); border-color: var(--fg); }
     .settings .row { display: flex; align-items: center; gap: 8px; font-size: 14px; }
     .card-icon { width: 20px; height: 20px; margin-right: 6px; vertical-align: -4px; }
     .locked, .sheet { margin: 12px 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }

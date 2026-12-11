@@ -33,13 +33,13 @@ const THEMES: Record<string, { bg: string; line: string }> = {
 };
 const theme = (a?: Agent) => THEMES[a?.color ?? 'blue'] ?? THEMES.blue;
 const themeStyle = (a?: Agent) => (a ? `--agent-bg: ${theme(a).bg}; --agent-line: ${theme(a).line};` : '');
-// The focus teeth (24px each) beside the part of the card the user is on: a section inside it (a
+// The focus teeth (12px each) beside the part of the card the user is on: a section inside it (a
 // message, the body, the reply box…) or the whole card. As many whole teeth as fit that part's
 // height, at least one, centred on it.
 function setTeeth(card: HTMLElement, part?: HTMLElement | null) {
   const top = part ? part.getBoundingClientRect().top - card.getBoundingClientRect().top : 4;
   const height = part ? part.offsetHeight : card.offsetHeight - 8;
-  const teeth = Math.max(1, Math.floor(height / 24)) * 24;
+  const teeth = Math.max(1, Math.floor(height / 12)) * 12;
   card.style.setProperty('--teeth-top', `${top + (height - teeth) / 2}px`);
   card.style.setProperty('--teeth-h', `${teeth}px`);
 }
@@ -244,7 +244,7 @@ class TopicBoard extends LitElement {
 
   private restored = false;
   private taking = new Set<string>();
-  // The focus teeth (24px each) fill the largest whole number of teeth the card's height allows,
+  // The focus teeth (12px each) fill the largest whole number of teeth the card's height allows,
   // centred, so none is cut off; kept up to date as the card grows or shrinks.
   private teethFor?: Element;
   private teethWatch = new ResizeObserver((entries) => { for (const e of entries) setTeeth(e.target as HTMLElement, this.focusPart(e.target as HTMLElement)); });
@@ -329,7 +329,7 @@ class TopicBoard extends LitElement {
         ${this.stale ? html`<button class="pill stale" title="This page has changed: reload when ready (drafts are kept)" @click=${reloadPage}>Reload</button>` : nothing}
         <span class="spacer"></span>
         ${this.settingsOpen ? nothing : html`
-          <button class="quiet-pill ${this.hideWorking ? 'on' : ''}" title="Hide cards an agent is working on"
+          <button class="quiet-pill ${this.hideWorking ? 'inverted' : ''}" title="Hide cards an agent is working on"
             @click=${() => { this.hideWorking = !this.hideWorking; try { localStorage.setItem('hideWorking', this.hideWorking ? '1' : ''); } catch {} }}>Hide working</button>
           <button class="quiet-pill" @click=${() => this.setCollapsed(shown, true)}>Collapse all</button>
           <button class="quiet-pill" @click=${() => this.setCollapsed(shown, false)}>Expand all</button>`}
@@ -339,7 +339,8 @@ class TopicBoard extends LitElement {
       ${this.locked ? html`<p class="locked">This browser doesn't have the board's key yet. Ask any Claude session in Card
         Mode for the board's link (or type <code>/card-mode</code> in one), and open that once: this browser remembers it.</p>` : nothing}
       ${this.settingsOpen ? this.settingsSheet() : html`
-      <main>
+      <main @pointermove=${(e: PointerEvent) => this.gapMove(e)}
+        @pointerleave=${() => { if (!this.locked_) { this.hovered = null; this.section = null; this.refocus(); } }}>
         <div id="top-space"></div>
         ${this.starter()}
         ${shown.filter((c) => !snoozed(c)).map((c) => this.card(c))}
@@ -367,11 +368,14 @@ class TopicBoard extends LitElement {
     return html`
       <article id="card-${c.id}" @focusin=${() => this.refocus()} @focusout=${() => setTimeout(() => this.refocus())}
         @pointerenter=${() => { this.hovered = c.id; this.refocus(); }}
-        @pointerleave=${() => { this.hovered = null; this.section = null; this.refocus(); }}
+        @pointerleave=${(e: PointerEvent) => { this.hovered = this.cardNear(e); this.section = null; this.refocus(); }}
         @pointermove=${(e: PointerEvent) => this.hoverSection(c.id, e)}
         @pointerdown=${(e: PointerEvent) => this.clickLock(c.id, e)}
         class="card ${this.selected === c.id ? 'selected' : ''} ${this.selected === c.id && this.sticky ? 'sticky' : ''} ${this.collapsed.has(c.id) ? 'collapsed' : ''} ${gone ? 'dismissed' : ''} ${proposing ? 'proposed' : ''} ${!gone && yourTurn(c) ? 'turn' : ''} ${c.working || c.waiting ? 'busy' : ''}" data-kind=${c.kind} style=${themeStyle(this.state.agents?.[c.agent ?? ''])}>
-        <div class="head" data-sec="head" @click=${(e: Event) => { if (!(e.target as HTMLElement).closest('button')) this.toggle(c.id); }}>
+        <button class="fold" title=${this.collapsed.has(c.id) ? 'Expand' : 'Collapse'} aria-expanded=${!this.collapsed.has(c.id)}
+          @pointerdown=${(e: Event) => e.preventDefault() /* no focus: a focused button would count as typing in the card */}
+          @click=${() => this.toggle(c.id)}></button>
+        <div class="head" data-sec="head">
           <h2>${snoozed(c) ? html`<span class="snooze" title=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</span>` : nothing}${only ? nothing : this.agentBadge(c.agent)}${c.icon
             ? html`<img class="card-icon" alt="" src=${`data:image/svg+xml;charset=utf-8,${encodeURIComponent(c.icon)}`}>` : nothing}${c.title || html`<span class="untitled"><span class="dots"></span> Choosing a title…</span>`}<span class="age"
             title=${new Date(lastActivity(c)).toLocaleString()}>(${age(lastActivity(c))})</span>${
@@ -423,7 +427,28 @@ class TopicBoard extends LitElement {
   // A click locks the part of the card under it (or the whole card) until a click outside the cards:
   // the teeth close in and bite, every click, even on what's already locked.
   private locked_: { card: string; key: string | null } | null = null;
+  // The gaps between cards belong to the nearer card, so the mouse is always on one: leaving a card
+  // into a gap keeps it (or the card on the gap's other side) focused, as a whole card.
+  cardNear(e: PointerEvent): string | null {
+    const main = this.shadowRoot!.querySelector('main');
+    const r = main?.getBoundingClientRect();
+    if (!main || !r || e.clientX < r.left - 30 || e.clientX > r.right + 30 || e.clientY < r.top || e.clientY > r.bottom) return null;
+    let best: string | null = null, dist = Infinity;
+    for (const el of main.querySelectorAll<HTMLElement>(':scope > article.card[id]')) {
+      const b = el.getBoundingClientRect();
+      const d = e.clientY < b.top ? b.top - e.clientY : e.clientY > b.bottom ? e.clientY - b.bottom : 0;
+      if (d < dist) { dist = d; best = el.id.slice(5); }
+    }
+    return dist <= 30 ? best : null;
+  }
+  gapMove(e: PointerEvent) {
+    if ((e.target as Element).closest?.('article')) return;
+    const near = this.cardNear(e);
+    if (near !== this.hovered) { this.hovered = near; this.section = null; this.refocus(); }
+  }
+
   clickLock(cardId: string, e: PointerEvent) {
+    if ((e.target as Element).closest?.('.fold')) return; // folding isn't looking at it
     const part = (e.target as Element).closest?.('[data-sec]') as HTMLElement | null;
     this.locked_ = { card: cardId, key: part?.dataset.sec ?? null };
     this.refocus();
@@ -625,22 +650,32 @@ class TopicBoard extends LitElement {
     /* Focused (hovered or typed in): a column of triangles down each side, pointing in. */
     .card { position: relative; }
     .card.selected::before, .card.selected::after {
-      content: ''; position: absolute; top: var(--teeth-top, 4px); height: var(--teeth-h, 0px); width: 16px;
-      background: light-dark(#8a8a90, #dcdce0);
-      -webkit-mask-size: 16px 24px; mask-size: 16px 24px; -webkit-mask-repeat: repeat-y; mask-repeat: repeat-y; }
-    /* Under the mouse the teeth hover 10px off the card; locked (a click, or typing) they touch it. */
-    .card.selected::before { left: -26px;
-      -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='24'%3E%3Cpolygon points='0,0 16,12 0,24'/%3E%3C/svg%3E");
-      mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='24'%3E%3Cpolygon points='0,0 16,12 0,24'/%3E%3C/svg%3E"); }
-    .card.selected.sticky::before { left: -17px; }
-    .card.selected.sticky::after { right: -17px; }
-    .card[data-bite].selected.sticky::before { animation: bite-left .28s cubic-bezier(.3, 1.6, .5, 1); }
-    .card[data-bite].selected.sticky::after { animation: bite-right .28s cubic-bezier(.3, 1.6, .5, 1); }
-    @keyframes bite-left { from { transform: translateX(-12px) scaleY(1.08); } 60% { transform: translateX(2px) scaleY(.96); } to { transform: none; } }
-    @keyframes bite-right { from { transform: translateX(12px) scaleY(1.08); } 60% { transform: translateX(-2px) scaleY(.96); } to { transform: none; } }
-    .card.selected::after { right: -26px;
-      -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='24'%3E%3Cpolygon points='16,0 0,12 16,24'/%3E%3C/svg%3E");
-      mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='24'%3E%3Cpolygon points='16,0 0,12 16,24'/%3E%3C/svg%3E"); }
+      content: ''; position: absolute; top: var(--teeth-top, 4px); height: var(--teeth-h, 0px); width: 7px;
+      background: light-dark(#8a8a90, #dcdce0); opacity: .45;
+      -webkit-mask-size: 7px 12px; mask-size: 7px 12px; -webkit-mask-repeat: repeat-y; mask-repeat: repeat-y; }
+    /* Small, dim teeth: under the mouse they sit 4px off the card; locked (a click, or typing) they touch it. */
+    .card.selected::before { left: -12px;
+      -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='12'%3E%3Cpolygon points='0,0 7,6 0,12'/%3E%3C/svg%3E");
+      mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='12'%3E%3Cpolygon points='0,0 7,6 0,12'/%3E%3C/svg%3E"); }
+    .card.selected.sticky::before { left: -8.5px; opacity: .7; }
+    .card.selected.sticky::after { right: -8.5px; opacity: .7; }
+    /* The bite: the teeth close straight in from where they hovered and stop at the card. No overshoot. */
+    .card[data-bite].selected.sticky::before { animation: bite-left .14s ease-in; }
+    .card[data-bite].selected.sticky::after { animation: bite-right .14s ease-in; }
+    @keyframes bite-left { from { transform: translateX(-4px); } }
+    @keyframes bite-right { from { transform: translateX(4px); } }
+    /* Fold/unfold: a disclosure triangle outside the card's top-left corner, level with the title. */
+    .fold { position: absolute; left: -29px; top: 19px; width: 16px; height: 16px; padding: 0; border: 0; background: none;
+      cursor: pointer; color: var(--muted); opacity: .6; }
+    .fold:hover { opacity: 1; color: var(--fg); }
+    .fold::before { content: ''; display: block; width: 0; height: 0; margin: 3px auto 0;
+      border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 8px solid currentColor;
+      transition: transform .12s; }
+    .card.collapsed .fold { top: 11px; }
+    .card.collapsed .fold::before { transform: rotate(-90deg); }
+    .card.selected::after { right: -12px;
+      -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='12'%3E%3Cpolygon points='7,0 0,6 7,12'/%3E%3C/svg%3E");
+      mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='12'%3E%3Cpolygon points='7,0 0,6 7,12'/%3E%3C/svg%3E"); }
     .gone { margin-top: 18px; display: flex; flex-direction: column; gap: 10px; }
     .gone .fold { align-self: flex-start; font-size: 13px; color: var(--muted); }
     .card.dismissed { opacity: .6; }
@@ -657,7 +692,6 @@ class TopicBoard extends LitElement {
     .muted { color: var(--muted); font-size: 13px; margin: 0; }
     .quiet-pill.on { color: var(--fg); border-color: var(--fg); }
     .quiet-pill { border-radius: 999px; padding: 4px 10px; background: none; color: var(--muted); border: 1px solid var(--line); cursor: pointer; font: inherit; font-size: 12px; }
-    .head { cursor: pointer; }
     .card.collapsed { padding-top: 4px; padding-bottom: 4px; }
     article { scroll-margin-top: 64px; }
     .card.starter { background: none; border-style: dotted; padding: 8px 10px; }

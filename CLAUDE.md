@@ -67,13 +67,18 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   it, the *section* under the mouse (`data-sec`: head, ready, body, body-ui,
   ask, waiting, reply, `m:<msgId>`) is the scroll anchor; a spacer above the
   list absorbs upward shifts. Typing anchors the reply box's bottom.
-- **Sawtooth teeth** beside the anchored section: whole 24px teeth, min 1,
-  centred on it. Hover = 10px gap; click-lock or typing = touching the card,
-  with a "bite" animation on every click. Click outside cards unlocks.
+- **Sawtooth teeth** (small, dim) beside the anchored section: whole 12px
+  teeth, min 1, centred on it. Hover = 4px gap; click-lock or typing =
+  touching the card, with a short no-overshoot "bite" on every click. Click
+  outside cards unlocks. The gaps between cards belong to the nearer card.
+- Folding is a disclosure triangle outside the card's top-left (the title row
+  no longer toggles). It must not take focus: a focused control counts as
+  typing in the card.
 - **Settings is its own view** (cards hidden, button inverted, click again to
   close); the phone QR code lives there (no Phone button any more).
 - Top bar: logo + "Card Mode", magenta Reload (when `app.js` changed), spacer,
-  Hide working, Collapse all, Expand all, Settings.
+  Hide working, Collapse all, Expand all, Settings (Hide working and Settings
+  invert while on).
 - The owner checks visuals closely: verify UI changes zoomed in, in Chrome,
   whole cards (an earlier `.agent` class collision overlapped text unnoticed).
 

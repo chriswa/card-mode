@@ -1186,10 +1186,10 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
         @pointerleave=${u=>{this.hovered=this.cardNear(u),this.section=null,this.refocus()}}
         @pointermove=${u=>this.hoverSection(e.id,u)}
         @pointerdown=${u=>this.clickLock(e.id,u)}
-        class="card ${this.selected===e.id?"selected":""} ${this.selected===e.id&&this.sticky?"sticky":""} ${this.collapsed.has(e.id)?"collapsed":""} ${n?"dismissed":""} ${r?"proposed":""} ${!n&&tA(e)?"turn":""} ${e.working||e.waiting?"busy":""}" data-kind=${e.kind} style=${qs(this.state.agents?.[e.agent??""])}>
+        class="card ${this.selected===e.id?"selected":""} ${this.selected===e.id&&this.sticky?"sticky":""} ${this.collapsed.has(e.id)?"collapsed":""} ${n?"dismissed":""} ${r?"proposed":""} ${!n&&tA(e)?"turn":""} ${e.working||e.waiting?"busy":""} ${e.summarizing?"summarizing":""}" data-kind=${e.kind} style=${qs(this.state.agents?.[e.agent??""])}>
         ${this.stamp(e,n)}
         <div class="head" data-sec="head">
-          <h2><span class="title-hit" @click=${u=>this.titleClick(e.id,u)}>${bu(e)?R`<span class="snooze" data-tip=${new Date(e.snooze.until).toLocaleString()}>${g4(e.snooze)}</span>`:T}${e.priority!==5?R`<span class="prio" data-tip="Priority: lower comes first">P${e.priority}</span>`:T}${this.projectBadge(e)}${this.onlyAgent?T:this.agentBadge(e.agent)}${(e.working||e.waiting)&&!n?R`<span class="working-spin" data-tip=${e.working?`Working: ${e.working}`:"Waiting for the agent"}>${u0}</span>`:T}${e.title||R`<span class="untitled">Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></h2>
+          <h2><span class="title-hit" @click=${u=>this.titleClick(e.id,u)}>${bu(e)?R`<span class="snooze" data-tip=${new Date(e.snooze.until).toLocaleString()}>${g4(e.snooze)}</span>`:T}${e.priority!==5?R`<span class="prio" data-tip="Priority: lower comes first">P${e.priority}</span>`:T}${this.projectBadge(e)}${this.onlyAgent?T:this.agentBadge(e.agent)}${(e.working||e.waiting||e.summarizing)&&!n?R`<span class="working-spin" data-tip=${e.working?`Working: ${e.working}`:e.summarizing?"Summarizing":"Waiting for the agent"}>${u0}</span>`:T}${e.title||R`<span class="untitled">Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></h2>
           <span class="slot">${s}</span>
         </div>
         ${this.collapsed.has(e.id)?T:this.cardBody(e,n,r,a)}
@@ -1292,7 +1292,7 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
     .card.turn .reply textarea { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
     /* Only cards waiting on the user are at full strength (and whichever one is focused). */
     main > .card { transition: opacity .2s ease; } /* dimming and undimming fade, not snap */
-    main > .card:not(.starter):not(.turn):not(.proposed) { opacity: .45; } /* agent's turn: dim, even under the mouse */
+    main > .card:not(.starter):not(.turn):not(.proposed), main > .card.summarizing { opacity: .45; } /* summarizing is the agent working too */ /* agent's turn: dim, even under the mouse */
     /* Focused (hovered or typed in): a column of triangles down each side, pointing in. */
     .card { position: relative; }
     main.no-teeth .card::before, main.no-teeth .card::after { display: none; } /* Settings → Show scroll-lock teeth */

@@ -79,7 +79,8 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
 - Folding: click the title or its badges (not the blank rest of the row, and
   not when the click is selecting text). A small dim triangle after the title (`.fold-mark`) shows the state (the old
   big triangle was removed for space). `.fold` is the class of the small text links in threads.
-- Collapse all / Expand all are VS Code-style icons (stacked boxes with − / +)
+- Collapse all / Expand all is one VS Code-style icon (stacked boxes): − collapses
+  all, + (shown once every visible card is folded) expands all;
   in the top bar, left of Hide working. Left of them, a funnel opens a row of
   project chips (All projects, or one: icon + name); the choice is kept per
   browser (localStorage `projectFilter`), and the funnel turns accent-coloured

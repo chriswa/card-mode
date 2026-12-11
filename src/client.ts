@@ -526,10 +526,13 @@ class TopicBoard extends LitElement {
           <button class="fold-all-btn filter-btn ${this.filterOpen ? 'inverted' : this.projectFilter || this.agentFilter ? 'active' : ''}"
             data-tip=${this.projectFilter || this.agentFilter ? `Showing ${[this.projectFilter, this.state.agents?.[this.agentFilter ?? '']?.name].filter(Boolean).join(' · ')} only` : 'Filter by project or agent'} aria-label="Filter by project or agent"
             @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => { this.filterOpen = !this.filterOpen; }}>${funnelIcon}</button>
-          <span class="fold-all"><button class="fold-all-btn ${shown.length && shown.every((c) => this.collapsed.has(c.id)) ? 'inverted' : ''}" data-tip="Collapse all" aria-label="Collapse all" @pointerdown=${(e: Event) => e.preventDefault()}
-            @click=${() => this.setCollapsed(shown, true)}>${foldAllIcon(false)}</button>
-          <button class="fold-all-btn ${shown.length && !shown.some((c) => this.collapsed.has(c.id)) ? 'inverted' : ''}" data-tip="Expand all" aria-label="Expand all" @pointerdown=${(e: Event) => e.preventDefault()}
-            @click=${() => this.setCollapsed(shown, false)}>${foldAllIcon(true)}</button></span>
+          ${(() => {
+            // One button: "+" (expand all) while every card shown is folded; otherwise "−" (collapse all).
+            const allFolded = shown.length > 0 && shown.every((c) => this.collapsed.has(c.id));
+            const label = allFolded ? 'Expand all' : 'Collapse all';
+            return html`<button class="fold-all-btn" data-tip=${label} aria-label=${label} @pointerdown=${(e: Event) => e.preventDefault()}
+              @click=${() => this.setCollapsed(shown, !allFolded)}>${foldAllIcon(allFolded)}</button>`;
+          })()}
           <button class="quiet-pill ${this.hideWorking ? 'inverted' : ''}" data-tip="Hide cards an agent is working on"
             @click=${() => { this.hideWorking = !this.hideWorking; try { localStorage.setItem('hideWorking', this.hideWorking ? '1' : ''); } catch {} }}>Hide working</button>
 `}

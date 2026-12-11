@@ -42,7 +42,9 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   `claude-print-daemon` or `claude -p --model haiku`, sanitised (no
   script/on*/external href). The page draws it as a CSS mask in its own ink
   (so it's monochrome whatever the SVG says), at the title row's far right.
-  `STAMP_VERSION` in server.mjs: bump it to redraw all stamps.
+  `STAMP_VERSION` in server.mjs: bump it to redraw all stamps. Clicking a stamp
+  redraws it (`/api/user/restamp/<card>`); `stamping` in the state lists cards
+  being drawn, which show a spinning refresh arrow (a still one after a failure).
   `devWatch` (CLI only) runs the service under `node --watch`.
 - **Hacking flow**: the plugin cache is a snapshot, so developers symlink a
   clone into `~/.claude/skills/card-mode` (Claude Code loads a plugin from a

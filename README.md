@@ -92,7 +92,7 @@ leave this off (the board speaks plain HTTP).
 
 - **Reachable from my phone** (`lan`): above.
 - **Stamp each card** (`cardIcons`): Claude draws a small one-colour
-  pictogram of each card's title, shown at the card's top right, using
+  pictogram of each card's title, shown at the card's top right (click it for a new one), using
   `claude-print-daemon` if you have it, else `claude -p` with Haiku. Off by
   default; each stamp costs a short model call.
 - **Run at login** (macOS): the launchd service above.

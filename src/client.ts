@@ -15,12 +15,14 @@ type Card = {
   ask: { surfaceId: string; messages: unknown[]; answered: unknown } | null;
   bodyUi?: { surfaceId: string; messages: unknown[] } | null;
   snooze?: { until: string; relative: boolean } | null;
+  iconFor?: string; // the title the stamp was drawn for
   icon?: string; // the card's stamp: an SVG Claude drew from the title (setting cardIcons)
 };
 type Agent = { key: string; name: string; color: string; icon: boolean; project?: string };
 type Settings = { settings: { key: string; label: string; restart: boolean; value: boolean }[]; service: boolean; serviceInstalled: boolean;
   platform: string; connect: { lan: boolean; urls: string[] } | null };
-type State = { cards: Card[]; order: string[]; dismissed?: Card[]; agents?: Record<string, Agent> };
+type State = { cards: Card[]; order: string[]; dismissed?: Card[]; agents?: Record<string, Agent>;
+  settings?: { cardIcons: boolean }; stamping?: string[] };
 
 // Each agent's colour theme: its messages' background, and its card outlines.
 const THEMES: Record<string, { bg: string; line: string }> = {
@@ -390,8 +392,7 @@ class TopicBoard extends LitElement {
             title=${new Date(lastActivity(c)).toLocaleString()}>(${age(lastActivity(c))})</span>${
             c.priority !== 5 ? html`<span class="prio" title="Priority: lower comes first">P${c.priority}</span>` : nothing}</h2>
           <span class="slot">${corner}</span>
-          ${c.icon ? html`<span class="stamp" role="img" aria-label="stamp"
-            style="--stamp: url(&quot;data:image/svg+xml;charset=utf-8,${encodeURIComponent(c.icon)}&quot;)"></span>` : nothing}
+          ${this.stamp(c, gone)}
         </div>
         ${this.collapsed.has(c.id) ? nothing : this.cardBody(c, gone, proposing, surface)}
       </article>`;
@@ -536,6 +537,24 @@ class TopicBoard extends LitElement {
     for (const c of cards) on ? this.collapsed.add(c.id) : this.collapsed.delete(c.id);
     try { localStorage.setItem('collapsed', JSON.stringify([...this.collapsed])); } catch {}
     this.requestUpdate();
+  }
+
+  // The card's stamp (setting cardIcons), top-right. Click it for a new one. While one is being drawn
+  // (or there isn't one yet), a spinning refresh arrow.
+  stamp(c: Card, gone: boolean) {
+    if (!this.state.settings?.cardIcons || gone || !c.title) return c.icon && !gone ? this.stampMark(c) : nothing;
+    // Busy while drawing, or before the server has got to it; a failed drawing leaves a still arrow to retry.
+    const busy = this.state.stamping?.includes(c.id) || (!c.icon && c.iconFor !== c.title);
+    const arrow = svg`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg>`;
+    const again = (e: Event) => { e.stopPropagation(); if (!busy) void post(`/api/user/restamp/${c.id}`); };
+    return html`<button class="stamp-btn" title=${busy ? 'Drawing a stamp…' : 'Draw a new stamp'}
+      @pointerdown=${(e: Event) => e.preventDefault()} @click=${again}>${busy
+        ? html`<span class="stamp-spin">${arrow}</span>`
+        : c.icon ? this.stampMark(c) : html`<span class="stamp-spin still">${arrow}</span>`}</button>`;
+  }
+  stampMark(c: Card) {
+    return html`<span class="stamp" role="img" aria-label="stamp"
+      style="--stamp: url(&quot;data:image/svg+xml;charset=utf-8,${encodeURIComponent(c.icon!)}&quot;)"></span>`;
   }
 
   // The card's project (its own, else its agent's), when there is one: before the agent badge.
@@ -706,7 +725,14 @@ class TopicBoard extends LitElement {
     .quiet-pill.inverted { background: var(--fg); color: var(--bg); border-color: var(--fg); }
     .settings .row { display: flex; align-items: center; gap: 8px; font-size: 14px; }
     /* A card's stamp (setting cardIcons): top-right, in one ink whatever colours the SVG has. */
-    .stamp { flex: none; width: 28px; height: 28px; margin-top: 2px; background: var(--muted);
+    .stamp-btn { flex: none; display: flex; align-items: center; justify-content: center; width: 40px; height: 32px; padding: 0;
+      border: 0; border-radius: 6px; background: none; cursor: pointer; color: var(--muted); }
+    .stamp-btn:hover .stamp { background: var(--fg); }
+    .stamp-spin.still { animation: none; }
+    .stamp-spin { display: flex; width: 20px; height: 20px; animation: stamp-spin 1s linear infinite; }
+    .stamp-spin svg { width: 20px; height: 20px; }
+    @keyframes stamp-spin { to { transform: rotate(360deg); } }
+    .stamp { flex: none; width: 40px; height: 40px; margin: -4px 0; background: var(--muted);
       -webkit-mask: var(--stamp) center / contain no-repeat; mask: var(--stamp) center / contain no-repeat; }
     .locked, .sheet { margin: 12px 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
     .sheet { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }

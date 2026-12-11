@@ -86,7 +86,7 @@ function publicState() {
   // The last 10 dismissed, newest first: shown collapsed at the bottom, revived by a reply.
   const dismissed = state.cards.filter((c) => c.dismissed).sort((a, b) => (b.dismissedAt ?? '').localeCompare(a.dismissedAt ?? '')).slice(0, 10);
   return { cards: state.cards.filter((c) => !c.dismissed), order: state.order, dismissed, agents,
-    settings: { cardIcons: config.cardIcons === true } };
+    settings: { cardIcons: config.cardIcons === true }, stamping: [...drawing] };
 }
 
 // ---------- live updates ----------
@@ -103,6 +103,9 @@ for (const f of ['app.js', 'index.html']) {
 function changed() {
   save();
   drawIcons();
+  broadcast();
+}
+function broadcast() {
   const data = `data: ${JSON.stringify(publicState())}\n\n`;
   for (const res of streams) res.write(data);
 }
@@ -270,8 +273,10 @@ function drawIcons() {
   for (const c of state.cards) {
     if (c.dismissed || !c.title || (c.iconFor === c.title && c.iconV === STAMP_VERSION) || drawing.has(c.id)) continue;
     drawing.add(c.id);
+    queueMicrotask(broadcast); // the page shows a spinner while it draws
     drawIcon(c.title).then((svg) => {
       drawing.delete(c.id);
+      if (!svg) broadcast();
       c.iconFor = c.title; c.iconV = STAMP_VERSION; // a failure isn't retried for this title
       if (!svg) return;
       c.icon = svg;
@@ -386,6 +391,13 @@ const server = http.createServer(async (req, res) => {
     // /api/user/<action>/<card?>
     if (parts[0] === 'api' && parts[1] === 'user' && req.method === 'POST') {
       const b = await body(req);
+      if (parts[2] === 'restamp') { // draw this card's stamp again (the user clicked it)
+        const c = card(parts[3]);
+        if (!c) return json(res, 404, { error: 'unknown' });
+        delete c.iconFor; delete c.iconV;
+        changed();
+        return json(res, 200, {});
+      }
       if (parts[2] === 'take-new') {
         const fresh = state.cards.filter((c) => !c.dismissed && !state.order.includes(c.id)).map((c) => c.id);
         state.order.push(...fresh);

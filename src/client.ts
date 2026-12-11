@@ -36,7 +36,7 @@ const THEMES: Record<string, { bg: string; line: string }> = {
 };
 const theme = (a?: Agent) => THEMES[a?.color ?? 'blue'] ?? THEMES.blue;
 // The page has no colours of its own (its --accent is a neutral grey): inside a card, its agent's colour is the accent.
-const themeStyle = (a?: Agent) => (a ? `--agent-bg: ${theme(a).bg}; --agent-line: ${theme(a).line}; --accent: ${theme(a).line}; --on-accent: #fff;` : '');
+const themeStyle = (a?: Agent) => (a ? `--agent-bg: ${theme(a).bg}; --agent-line: ${theme(a).line}; --card-tint: ${theme(a).bg}; --accent: ${theme(a).line}; --on-accent: #fff;` : '');
 // The focus teeth (12px each) beside the part of the card the user is on: a section inside it (a
 // message, the body, the reply box…) or the whole card. As many whole teeth as fit that part's
 // height, at least one, centred on it.
@@ -823,7 +823,8 @@ class TopicBoard extends LitElement {
     .pill { border-radius: 999px; padding: 4px 12px; background: var(--accent); color: var(--on-accent); border: 0; cursor: pointer; }
     main { display: flex; flex-direction: column; gap: 14px; margin-top: 14px; }
     .empty { color: var(--muted); }
-    .card { border: 1.5px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--card); }
+    /* A card is tinted with its agent's colour; the messages inside are neutral. */
+    .card { border: 1.5px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--card-tint, var(--card)); }
     /* Blocked on the user: a bar down the left edge. Being worked on: quieter. */
     /* Blocked on the user: the card's outline and its reply box light up, inviting the reply. */
     .card.turn { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
@@ -980,7 +981,7 @@ class TopicBoard extends LitElement {
     .thread { list-style: none; padding: 0; margin: 8px 0; display: flex; flex-direction: column; gap: 6px; }
     .thread li { padding: 6px 10px; border-radius: 8px; max-width: 85%; white-space: pre-wrap; font-size: 14px; }
     /* The user's words are always neutral; the agent's take its theme (blue for now — per agent later). */
-    .thread li.agent { background: var(--agent-bg); align-self: flex-start; }
+    .thread li.agent { background: var(--card); align-self: flex-start; }
     .thread li.user { background: var(--chip); align-self: flex-end; }
     .body-ui { margin: 8px 0; }
     /* A2UI theming. Its borderless (link-style) Button colours itself but not the Text inside it, so

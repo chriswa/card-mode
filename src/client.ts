@@ -417,7 +417,7 @@ class TopicBoard extends LitElement {
     if (!gone.length) return nothing;
     return html`
       <section class="gone">
-        <button class="fold" @click=${() => { this.showGone = !this.showGone; }}>${this.showGone ? '▾' : '▸'} Recently dismissed (${gone.length})</button>
+        <button class="fold" @click=${() => { this.showGone = !this.showGone; }}>${this.showGone ? '▾' : '▸'} Recently dismissed</button>
         ${this.showGone ? gone.map((c) => this.card(c, true)) : nothing}
       </section>`;
   }

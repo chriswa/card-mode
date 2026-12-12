@@ -131,6 +131,9 @@ Rules:
    The tool refuses a reply without one, and a new card too: a card that only
    needs reading (an update, a finished task) is created `--done "<reason>"` so it
    arrives ready to dismiss.
+   With `--needs-you`, end the message with the ask itself, plainly: what you
+   need from the user and the shape of an answer ("Go ahead with X, or Y
+   instead?"), so they can see at a glance what they're being asked.
 2. **Housekeeping:** keep every card current, not just the one you're answering.
    Mark finished cards `--done`; fix a stale title or kind
    (`propose --kind decision`: a question that's been answered is a decision

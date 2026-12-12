@@ -598,9 +598,16 @@ const server = http.createServer(async (req, res) => {
     // or home-screen copy of the page can open the board. Without the key, the plain one.
     if (url.pathname === '/manifest.webmanifest' && url.searchParams.has('t') && authorized(req, url)) {
       const m = JSON.parse(fs.readFileSync(path.join(ROOT, 'public', 'manifest.webmanifest'), 'utf8'));
-      m.start_url = `/#t=${encodeURIComponent(TOKEN)}`;
+      m.start_url = `/?t=${encodeURIComponent(TOKEN)}`;
       res.writeHead(200, { 'content-type': MIME['.webmanifest'], 'cache-control': 'no-store' });
       return res.end(JSON.stringify(m));
+    }
+    // The page, asked for with the key: link the keyed manifest from the start (a phone reads it at load).
+    if ((url.pathname === '/' || url.pathname === '/index.html') && url.searchParams.has('t') && authorized(req, url)) {
+      const page = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8')
+        .replace('href="/manifest.webmanifest"', `href="/manifest.webmanifest?t=${encodeURIComponent(TOKEN)}"`);
+      res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' });
+      return res.end(page);
     }
     // static
     const file = path.join(ROOT, 'public', url.pathname === '/' ? 'index.html' : url.pathname);

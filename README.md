@@ -71,8 +71,7 @@ of the board (pick which agent it's for).
 - The `t=…` in the link is the board's **token**. The board refuses every
   request without it, so other web pages you visit can't read your cards or
   post as you. Your browser remembers it after the first visit, and the address
-  keeps it after the `#` so a phone's **Add to Home Screen** copy can open the board
-  too (the part after `#` never leaves your browser). It lives in
+  keeps it so a phone's **Add to Home Screen** copy can open the board too. It lives in
   `~/.card-mode/token`; delete that file and restart the board to change it.
 - `/unmute-tui` brings Claude's replies back to the terminal. The mute is
   remembered with the session, so a session you resume later is still muted;

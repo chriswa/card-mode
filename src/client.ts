@@ -131,26 +131,26 @@ const agentIcon = (a?: Agent) => (a?.icon
 // ?agent=juniper shows one agent's cards; without it, everyone's.
 const only = new URLSearchParams(location.search).get('agent');
 
-// The board's token: from the link an agent gave (?t=…, or #t=…), else remembered in this browser. Every
-// API call carries it. The address keeps it after the # (never sent to the server, nor in a Referer):
-// a phone's "Add to Home Screen" saves the address, and a home-screen app has storage of its own, so the
-// key has to travel in the link. The manifest's start address carries it too (see below).
+// The board's token: from the link an agent gave (?t=…, or an older #t=…), else remembered in this browser.
+// Every API call carries it. The address keeps it (?t=…): a home-screen or installed app has storage of its
+// own and starts from the manifest's start address, so the key has to travel in the link. When the page is
+// served for an address with a valid key, the server bakes the keyed manifest link into it (see server.mjs),
+// so a phone reading the manifest at load gets a start address that carries the key.
 const TOKEN = (() => {
   const params = new URLSearchParams(location.search);
   const hash = new URLSearchParams(location.hash.slice(1));
   let token = params.get('t') || hash.get('t') || '';
   if (token) { try { localStorage.setItem('cardModeToken', token); } catch {} }
   else { try { token = localStorage.getItem('cardModeToken') ?? ''; } catch {} }
-  if (token && (params.has('t') || hash.get('t') !== token)) {
-    params.delete('t');
-    hash.set('t', token);
-    history.replaceState(null, '', location.pathname + (params.size ? `?${params}` : '') + `#${hash}`);
+  if (token && (params.get('t') !== token || hash.has('t'))) {
+    params.set('t', token);
+    hash.delete('t');
+    // An address without the key in it can't have had the keyed manifest baked in: load it again with the key.
+    if (!new URLSearchParams(location.search).has('t')) { location.replace(`${location.pathname}?${params}${hash.size ? `#${hash}` : ''}`); }
+    else history.replaceState(null, '', `${location.pathname}?${params}${hash.size ? `#${hash}` : ''}`);
   }
   return token;
 })();
-// Installing the page as an app (Android, desktop) starts it at the manifest's start address: ask for the
-// copy of the manifest that carries the key (the server only hands it over to someone who has the key).
-if (TOKEN) document.querySelector('link[rel="manifest"]')?.setAttribute('href', `/manifest.webmanifest?t=${encodeURIComponent(TOKEN)}`);
 const withToken = (url: string) => `${url}${url.includes('?') ? '&' : '?'}t=${encodeURIComponent(TOKEN)}`;
 
 const post = (url: string, body: unknown = {}) =>
@@ -1074,9 +1074,9 @@ class TopicBoard extends LitElement {
         <button class="fold-all-btn gear ${this.settingsOpen ? 'inverted' : ''}" data-tip="Settings" aria-label="Settings"
           @click=${() => this.toggleSettings()}><span class="msym">settings</span></button>
         ${this.filterOpen && !this.settingsOpen ? html`<div class="filters">${this.filterBar()}</div>` : nothing}
+        ${this.locked ? html`<p class="locked">This browser doesn't have the board's key yet. Ask any Claude session in Card
+          Mode for the board's link (or type <code>/card-mode</code> in one), and open that once: this browser remembers it.</p>` : nothing}
       </header>
-      ${this.locked ? html`<p class="locked">This browser doesn't have the board's key yet. Ask any Claude session in Card
-        Mode for the board's link (or type <code>/card-mode</code> in one), and open that once: this browser remembers it.</p>` : nothing}
       ${this.settingsOpen ? this.settingsSheet() : html`
       <main class=${this.state.settings?.teeth ? '' : 'no-teeth'} @pointermove=${(e: PointerEvent) => this.gapMove(e)}
         @pointerleave=${() => { if (!this.locked_) { this.hovered = null; this.section = null; this.refocus(); } }}>
@@ -1867,7 +1867,10 @@ class TopicBoard extends LitElement {
     .card.collapsed > .stamp-btn .stamp { width: 40px; height: 40px; }
     .stamp { flex: none; width: 40px; height: 40px; margin: -4px 0; background: var(--muted);
       -webkit-mask: var(--stamp) center / contain no-repeat; mask: var(--stamp) center / contain no-repeat; }
-    .locked, .sheet { margin: 12px 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+    .sheet { margin: 12px 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+    /* No key: a loud strip across the top bar (white on magenta, like the old Reload pill), full width. */
+    .locked { flex-basis: 100%; margin: 8px 0 4px; padding: 10px 14px; border-radius: 8px; background: #d1209a; color: #fff; font-weight: 600; }
+    .locked code { color: #fff; background: rgb(0 0 0 / .2); }
     .sheet { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
     .qr { width: 220px; height: 220px; background: #fff; border-radius: 8px; padding: 6px; }
     .qr svg { width: 100%; height: 100%; }

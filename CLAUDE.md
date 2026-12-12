@@ -34,9 +34,10 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   root the server runs from; a server or service pointing at another copy is
   restarted/repointed. Under launchd, "restart" = exit and let launchd respawn.
 - **Token auth** on `/api/*` and `/icons/*` (header `x-card-mode-token` or
-  `?t=`; the page stores it in localStorage and keeps it in the URL's hash, `#t=`,
-  because a phone's home-screen app has its own storage; `/manifest.webmanifest?t=` with a valid
-  token returns a start_url carrying it). Static
+  `?t=`; the page stores it in localStorage and keeps it in the URL as `?t=`,
+  because a phone's home-screen app has its own storage and starts at the manifest's start_url; when
+  `/` or the manifest is requested with a valid `?t=`, the server bakes the keyed manifest link into
+  the page / the key into start_url. `<meta name=referrer content=no-referrer>` keeps it out of Referers). Static
   files are public. LAN binding is opt-in (`lan` setting), plain HTTP.
 - **Settings** live in `config.json`; the server's `SETTINGS` table is the list
   the page shows. `lan` restarts the server; `cardIcons` (off by default)

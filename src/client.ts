@@ -98,9 +98,20 @@ const FLY_MS = HEIGHT_MS / 4;
 // a jump easy to see and to measure.
 const EASE_LINEAR = new URLSearchParams(location.search).get('ease') === 'linear';
 
-// A circle-arrow: spinning, it means "being worked on" (a card, a stamp being drawn).
-// Material Symbols' own "refresh" glyph (the font is already loaded for A2UI's icons): a well-drawn arrow.
-const refreshIcon = html`<span class="msym" aria-hidden="true">refresh</span>`;
+// A six-toothed cogwheel: spinning, it means "being worked on" (a card, a stamp being drawn).
+const COG_PATH = (() => {
+  const R = 11, r = 8.2, hole = 3.4, c = 12, pt = (rad: number, deg: number) => {
+    const a = (deg - 90) * Math.PI / 180;
+    return `${(c + rad * Math.cos(a)).toFixed(2)} ${(c + rad * Math.sin(a)).toFixed(2)}`;
+  };
+  let d = '';
+  for (let i = 0; i < 6; i++) {
+    const a = i * 60; // each tooth: up the flank, across the top, down, then along the rim to the next
+    d += `${i ? 'L' : 'M'}${pt(r, a - 17)} L${pt(R, a - 10)} A${R} ${R} 0 0 1 ${pt(R, a + 10)} L${pt(r, a + 17)} A${r} ${r} 0 0 1 ${pt(r, a + 43)} `;
+  }
+  return `${d}Z M${c + hole} ${c} A${hole} ${hole} 0 1 0 ${c - hole} ${c} A${hole} ${hole} 0 1 0 ${c + hole} ${c} Z`;
+})();
+const refreshIcon = html`<svg class="cog" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" stroke="currentColor" stroke-width="1" stroke-linejoin="round" d=${COG_PATH}></path></svg>`;
 
 // A funnel, for the project filter.
 const funnelIcon = svg`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round">
@@ -1694,11 +1705,9 @@ class TopicBoard extends LitElement {
       text-transform: none; white-space: nowrap; direction: ltr; font-feature-settings: 'liga'; -webkit-font-smoothing: antialiased;
       display: inline-block; }
     .working-spin { align-items: center; justify-content: center; }
-    .working-spin .msym { font-size: 25px; }
+    .cog { width: 100%; height: 100%; display: block; }
     .working-spin.small { width: 16px; height: 16px; margin-right: 5px; vertical-align: -3px; color: var(--muted); }
-    .working-spin.small .msym { font-size: 17px; }
     .stamp-spin { align-items: center; justify-content: center; }
-    .stamp-spin .msym { font-size: 22px; }
     /* The stamp floats at the card's top right, so the title row and the body flow beside it: 60px while
        the card is open, 40px (no taller than the title row) while folded. It may overlap the ready strip. */
     .card { display: flow-root; }

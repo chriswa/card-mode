@@ -1399,7 +1399,9 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
        grow upward without going above the fold. A fresh page opens scrolled past it (see afterReload). */
     .headroom { height: max(0px, calc(50vh - 150px)); }
     .card[data-flash] { animation: card-flash var(--flash-ms, 400ms) cubic-bezier(.2, .7, .3, 1); }
-    @keyframes card-flash { from { background-color: color-mix(in srgb, var(--card-tint, var(--card)) 55%, var(--agent-line, #8a8a90)); } }
+    /* Starts bright and fully opaque, then settles to the card's own look: a new card is the agent's to work on,
+       so that's dimmed. */
+    @keyframes card-flash { from { opacity: 1; background-color: color-mix(in srgb, var(--card-tint, var(--card)) 55%, var(--agent-line, #8a8a90)); } }
     .card.ghost { padding: 0; border: 0; background: none; margin-top: -14px; pointer-events: none; } /* see closeGhosts */
     article { scroll-margin-top: 64px; }
     /* The new-topic box: dashed, and tinted with the chosen agent's colour (the colour the new card will be). */

@@ -138,6 +138,14 @@ try {
   board('bob', 'summarized', s1.id, 'summary', '--through', sumThrough);
   ok((await card(s1.id)).waiting, 'a partial summary keeps the card waiting on your later message');
 
+  // The bug button
+  board('bob', 'inbox');
+  const bug = await (await post('/api/user/bug', { agent: 'bob', log: [{ t: 1, e: 'scroll', y: 0 }], snapshot: { scrollY: 0 } })).json();
+  ok((await card(bug.id))?.title === 'Bug report filed' && (await card(bug.id)).waiting, 'the bug button makes a waiting "Bug report filed" card');
+  ok(JSON.parse(fs.readFileSync(bug.file, 'utf8')).log.length === 1, '…and saves the log to a file');
+  ok(board('bob', 'inbox').includes('bug-report'), '…and the agent hears it as bug-report');
+  fs.rmSync(bug.file, { force: true });
+
   // Start & dismiss
   board('bob', 'inbox');
   const sd = await (await post('/api/user/new', { text: 'just do it', agent: 'bob', dismiss: true })).json();

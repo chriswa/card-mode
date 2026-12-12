@@ -101,6 +101,14 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   row and Recently dismissed open). The moment (drafts, scroll, focus + selection,
   click-lock) is saved on `pagehide` to sessionStorage and restored (`saveMoment` /
   `afterReload`). Any new piece of UI state must join one of the two.
+- **Bug button** (top bar): the page keeps a 3-second flight recorder (`rec()` in
+  client.ts: pointer, clicks, named keys only, focus, scroll, renders, anchors,
+  holds, animations, state updates). The button posts it with a snapshot to
+  `/api/user/bug`; the server writes `$TMPDIR/card-mode-bugs/<card>-<ts>.json`,
+  makes a waiting "Bug report filed" card for the first agent, and sends it a
+  `bug-report` event. Add `rec()` calls when adding behaviour worth debugging.
+- The headroom above the new-card box (half a window) lets a started card grow
+  upward without leaving the screen; a fresh visit scrolls past it.
 - **No page colours**: every colour comes from an agent or a project. The
   page's `--accent` is a neutral grey; `themeStyle` sets each card's
   `--accent` to its agent's colour. (Exception kept: the magenta Reload pill.)

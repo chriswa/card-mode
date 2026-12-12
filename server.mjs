@@ -413,6 +413,24 @@ const server = http.createServer(async (req, res) => {
         changed();
         return json(res, 200, {});
       }
+      // The page's bug button: save its log (the last 3 s of events, and a snapshot) to a file, and give the
+      // first agent a card about it, waiting on them.
+      if (parts[2] === 'bug') {
+        const to = state.agents[b.agent] ? b.agent : Object.keys(state.agents)[0];
+        if (!to) return json(res, 400, { error: 'no agent to send it to' });
+        const dir = path.join(os.tmpdir(), 'card-mode-bugs');
+        fs.mkdirSync(dir, { recursive: true });
+        const c = agent.create({ kind: 'concern', title: 'Bug report filed', body: '', agent: to });
+        const file = path.join(dir, `${c.id}-${Date.now()}.json`);
+        fs.writeFileSync(file, JSON.stringify({ log: b.log ?? [], snapshot: b.snapshot ?? {} }, null, 1));
+        c.thread.push({ id: id('m'), role: 'user', text: `Bug report: the page's last 3 seconds of events are in ${file}`, at: now() });
+        c.waiting = true;
+        c.byUser = true;
+        state.order.unshift(c.id);
+        toAgent({ type: 'bug-report', card: c.id, title: c.title, text: `A bug was reported on the page. The last 3 seconds of events (pointer, scroll, focus, renders, holds, animations) and a snapshot of the page are in ${file}. Work out what went wrong; if you can't tell, ask the user on the card. Then retitle the card and fill it in as usual.`, msg: c.thread.at(-1).id });
+        changed();
+        return json(res, 200, { id: c.id, file });
+      }
       if (parts[2] === 'new') {
         // A topic the user starts: it goes straight to the top of what they're reading.
         const text = String(b.text || '').trim();

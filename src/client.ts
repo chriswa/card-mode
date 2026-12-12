@@ -49,6 +49,26 @@ function setTeeth(card: HTMLElement, part?: HTMLElement | null) {
   card.style.setProperty('--teeth-h', `${teeth}px`);
 }
 
+// The flight recorder: the last 3 seconds of what happened on the page (pointer, scrolling, focus, renders,
+// holds, animations), kept for the bug button, which files it with the board for an agent to look at. Typed
+// text is never recorded (only named keys like Enter or Escape).
+const LOG_MS = 3000;
+const flight: { t: number; e: string; [k: string]: unknown }[] = [];
+function rec(e: string, data: Record<string, unknown> = {}) {
+  const t = Math.round(performance.now());
+  flight.push({ t, e, ...data });
+  while (flight.length && t - flight[0]!.t > LOG_MS) flight.shift();
+}
+const cardOf = (ev: Event) => (ev.composedPath().find((n) => n instanceof HTMLElement && n.tagName === 'ARTICLE' && n.id) as HTMLElement | undefined)?.id.slice(5);
+const secOf = (ev: Event) => (ev.composedPath().find((n) => n instanceof HTMLElement && n.dataset?.sec) as HTMLElement | undefined)?.dataset.sec;
+addEventListener('pointermove', (e) => rec('pointermove', { x: e.clientX, y: e.clientY, card: cardOf(e), sec: secOf(e) }), { passive: true, capture: true });
+addEventListener('pointerdown', (e) => rec('pointerdown', { x: e.clientX, y: e.clientY, card: cardOf(e), sec: secOf(e) }), { capture: true });
+addEventListener('wheel', (e) => rec('wheel', { dy: e.deltaY }), { passive: true, capture: true });
+addEventListener('scroll', () => rec('scroll', { y: Math.round(scrollY * 10) / 10 }), { passive: true });
+addEventListener('keydown', (e) => { if (e.key.length > 1 || e.metaKey || e.ctrlKey || e.altKey) rec('key', { key: e.key, alt: e.altKey, meta: e.metaKey }); }, { capture: true });
+addEventListener('focusin', (e) => rec('focus', { card: cardOf(e), sec: secOf(e) }), { capture: true });
+addEventListener('resize', () => rec('resize', { w: innerWidth, h: innerHeight }));
+
 // Card heights ease when content comes and goes (see animateHeights); false switches it off.
 const ANIMATE_HEIGHTS = true;
 // How long height animations take. ?animms=N in the URL overrides it (slow motion, for testing).
@@ -211,7 +231,13 @@ function afterReload(root: ShadowRoot) {
     toastToo = !!sessionStorage.getItem('reloadToast');
     sessionStorage.removeItem('moment'); sessionStorage.removeItem('reloadToast');
   } catch {}
-  if (!saved) return;
+  if (!saved) { // a fresh visit: start with the new-card box just under the top bar, the headroom above it
+    requestAnimationFrame(() => { // once laid out
+      const box = root.getElementById('card-starter');
+      if (box) scrollTo(0, Math.max(0, box.getBoundingClientRect().top + scrollY - 70));
+    });
+    return;
+  }
   root.querySelectorAll('textarea').forEach((ta) => { const v = saved!.drafts[ta.dataset.key!]; if (v) { ta.value = v; fit(ta); } });
   scrollTo(0, saved.y);
   if (saved.locked && board) { (board as unknown as { locked_: PageMoment['locked'] }).locked_ = saved.locked; board.refocus(); }
@@ -419,12 +445,16 @@ class TopicBoard extends LitElement {
       boot = next;
     });
     es.addEventListener('reload', () => { this.stale = true; });
-    es.onmessage = (e) => { this.state = JSON.parse(e.data); };
+    es.onmessage = (e) => {
+      this.state = JSON.parse(e.data);
+      rec('state', { cards: this.state.cards.map((c) => `${c.id}${c.waiting ? '*' : ''}`).join(' ') });
+    };
   }
 
   // Whatever changes above the selected card, it stays where it is on screen: its top, or its
   // bottom while the user is typing in it (so the reply box under their cursor never moves).
   willUpdate(changed: Map<string, unknown>) {
+    rec('render', { changed: [...changed.keys()].join(','), selected: this.selected, hovered: this.hovered, section: this.section, locked: this.locked_ });
     this.measureHeights();
     this.heldAtY = scrollY; // the anchor below is measured now
     if (changed.has('selected') && this.pinned && changed.get('selected') === this.pinned && this.selected !== this.pinned) this.pinned = null;
@@ -438,11 +468,12 @@ class TopicBoard extends LitElement {
     if (this.ghostHold && this.leaving.has(this.ghostHold.id)) { this.anchor = this.ghostHold; return; }
     this.ghostHold = undefined;
     const el = this.selected ? this.shadowRoot?.getElementById(`card-${this.selected}`) : null;
-    if (!el) { this.anchor = this.midAnchor(); return; }
+    if (!el) { this.anchor = this.midAnchor(); rec('anchor', { mid: true, ...this.anchor }); return; }
     const part = this.focusPart(el);
     const typing = part?.dataset.sec === 'reply' && !!(this.shadowRoot!.activeElement && el.contains(this.shadowRoot!.activeElement));
     const r = (part ?? el).getBoundingClientRect();
     this.anchor = { id: this.selected!, key: part?.dataset.sec, edge: typing ? 'bottom' : 'top', at: typing ? r.bottom : r.top };
+    rec('anchor', { ...this.anchor, locked: this.locked_, sticky: this.sticky });
   }
 
   private restored = false;
@@ -487,6 +518,7 @@ class TopicBoard extends LitElement {
   scrollToHold(delta: number) {
     const spacer = this.shadowRoot!.getElementById('top-space');
     if (!spacer) return;
+    if (Math.abs(delta) > 0.5) rec('hold-scroll', { delta: Math.round(delta * 10) / 10, y: Math.round(scrollY), anchor: this.anchor && { ...this.anchor }, spacer: this.topSpace });
     if (delta < 0 && scrollY + delta < 0) {
       this.topSpace += -(scrollY + delta);
       spacer.style.height = `${this.topSpace}px`;
@@ -608,6 +640,7 @@ class TopicBoard extends LitElement {
       if (Math.abs(after - before) < 1) { if (running) { this.anims.delete(el); this.settle(el); } continue; }
       const padBefore = this.pads.get(el.id);
       const padAfter = parseFloat(getComputedStyle(el).paddingTop);
+      rec('anim', { card: el.id.slice(5), from: Math.round(before), to: Math.round(after) });
       this.anims.set(el, { from: before, to: after, start: now,
         ...(padBefore !== undefined && Math.abs(padBefore - padAfter) > 0.5 ? { pFrom: padBefore, pTo: padAfter } : {}) });
       if (padBefore !== undefined && Math.abs(padBefore - padAfter) > 0.5) el.style.paddingTop = el.style.paddingBottom = `${padBefore}px`;
@@ -753,6 +786,8 @@ class TopicBoard extends LitElement {
           <button class="fold-all-btn filter-btn ${this.filterOpen ? 'inverted' : this.projectFilter || this.agentFilter ? 'active' : ''}"
             data-tip=${this.projectFilter || this.agentFilter ? `Showing ${[this.projectFilter, this.state.agents?.[this.agentFilter ?? '']?.name].filter(Boolean).join(' · ')} only` : 'Filter by project or agent'} aria-label="Filter by project or agent"
             @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => { this.filterOpen = !this.filterOpen; try { localStorage.setItem('filterOpen', this.filterOpen ? '1' : ''); } catch {} }}>${funnelIcon}</button>
+          <button class="fold-all-btn" data-tip="Report a bug: sends the last 3 seconds of what happened on the page to an agent" aria-label="Report a bug"
+            @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => void this.reportBug()}><span class="msym bug">bug_report</span></button>
           ${(() => {
             // One button: "+" (expand all) while every card shown is folded; otherwise "−" (collapse all).
             const allFolded = shown.length > 0 && shown.every((c) => this.collapsed.has(c.id));
@@ -771,6 +806,7 @@ class TopicBoard extends LitElement {
       <main class=${this.state.settings?.teeth ? '' : 'no-teeth'} @pointermove=${(e: PointerEvent) => this.gapMove(e)}
         @pointerleave=${() => { if (!this.locked_) { this.hovered = null; this.section = null; this.refocus(); } }}>
         <div id="top-space"></div>
+        <div class="headroom"></div>
         ${this.starter()}
         ${listed.map((c) => ('ghost' in c ? html`<article class="card ghost" id="card-${c.ghost}" data-ghost></article>` : this.card(c)))}
         ${shown.some(snoozed) ? html`<h3 class="section">Snoozed</h3>${shown.filter(snoozed).map((c) => this.card(c))}` : nothing}
@@ -1002,6 +1038,20 @@ class TopicBoard extends LitElement {
   selectingText() {
     const sel = (this.shadowRoot as ShadowRoot & { getSelection?: () => Selection | null }).getSelection?.() ?? getSelection();
     return !!sel && !sel.isCollapsed && sel.toString().trim() !== '';
+  }
+
+  // The bug button: snapshot the flight recorder and the page's state, and file it; the board makes a
+  // "Bug report filed" card for the first agent and tells it where the log is.
+  async reportBug() {
+    const cards = [...(this.shadowRoot?.querySelectorAll<HTMLElement>('main article.card[id]') ?? [])].map((el) => {
+      const r = el.getBoundingClientRect();
+      return { id: el.id.slice(5), top: Math.round(r.top), height: Math.round(r.height), cls: el.className.replace(/\s+/g, ' ').trim(), styleHeight: el.style.height };
+    });
+    const snapshot = { now: Math.round(performance.now()), scrollY, innerHeight, innerWidth, selected: this.selected, hovered: this.hovered,
+      section: this.section, locked: this.locked_, anchor: this.anchor, topSpace: this.topSpace, collapsed: [...this.collapsed],
+      animating: [...this.anims.keys()].map((el) => el.id), animMs: HEIGHT_MS, cards, userAgent: navigator.userAgent };
+    const agent = Object.keys(this.state.agents ?? {})[0];
+    await post('/api/user/bug', { agent, log: flight.slice(), snapshot });
   }
 
   // The card's stamp (setting cardIcons), top-right. Click it for a new one. While one is being drawn
@@ -1252,7 +1302,7 @@ class TopicBoard extends LitElement {
       color: var(--muted); display: flex; align-items: center; justify-content: center; }
     .fold-all-btn:hover { color: var(--fg); background: var(--card); }
     .fold-all-btn svg { width: 16px; height: 16px; }
-    .fold-all-btn.gear .msym { font-size: 19px; }
+    .fold-all-btn.gear .msym, .fold-all-btn .msym.bug { font-size: 19px; }
     .fold-all-btn.inverted { background: var(--fg); color: var(--bg); }
     .fold-all-btn.active { color: var(--accent); } /* a project filter is on (row closed) */
     .filter-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
@@ -1314,6 +1364,9 @@ class TopicBoard extends LitElement {
     .quiet-pill.on { color: var(--fg); border-color: var(--fg); }
     .quiet-pill { border-radius: 999px; padding: 4px 10px; background: none; color: var(--muted); border: 1px solid var(--line); cursor: pointer; font: inherit; font-size: 12px; }
     .card.collapsed { padding-top: 4px; padding-bottom: 4px; }
+    /* Room above the new-card box: scrolled all the way up, the box sits mid-window, so a card you start can
+       grow upward without going above the fold. A fresh page opens scrolled past it (see afterReload). */
+    .headroom { height: max(0px, calc(50vh - 150px)); }
     .card.ghost { padding: 0; border: 0; background: none; margin-top: -14px; pointer-events: none; } /* see closeGhosts */
     article { scroll-margin-top: 64px; }
     /* The new-topic box: dashed, and tinted with the chosen agent's colour (the colour the new card will be). */

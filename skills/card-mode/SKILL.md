@@ -102,6 +102,10 @@ acting on what it printed. Events, one line each,
   first move is `board propose <card> --title T` (it lands at once).
   `new-topic-and-dismiss`: the same, but they dismissed it as they sent it:
   just do it (name it too); reply only if something needs them.
+- `bug-report` — they pressed the page's bug button. The line names a JSON file
+  with the page's last 3 seconds of events and a snapshot; the board already
+  made a "Bug report filed" card for you. Read the log, find the cause (ask on
+  the card if you can't), then retitle the card and work it like any other.
 - `reply`, `reply-and-dismiss`, `revived` — they wrote on a card (`revived`: on
   a dismissed one, bringing it back). The `[mNN]` is that message's id.
 - `answer` — they used an A2UI control: `<event name> {context}`.

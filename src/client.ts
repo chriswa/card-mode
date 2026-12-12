@@ -441,6 +441,7 @@ function flash(el: HTMLElement, grow = false) {
 // A finger doesn't hover: a tap must not make a card "the one you're on" (it would stay that way after the
 // finger lifts). On touch, the hold follows what you type in, else the middle of the screen (midAnchor).
 const touch = (e: PointerEvent) => e.pointerType === 'touch';
+const COARSE = matchMedia('(pointer: coarse)').matches; // a touchscreen is the main pointer
 
 // The reply box grows with its text, up to eight lines, then scrolls; and shrinks back.
 function fit(ta: HTMLTextAreaElement) {
@@ -1666,7 +1667,35 @@ class TopicBoard extends LitElement {
           this.requestUpdate();
           void post(`/api/user/setPriority/${c.id}`, { priority: n });
         }
-      }}>${editing ? html`P<span class="prio-digit prio-caret">_</span>` : html`P<span class="prio-digit">${c.priority}</span>`}</span>`;
+      }}>${editing ? html`P<span class="prio-digit prio-caret">_</span>` : html`P<span class="prio-digit">${c.priority}</span>`}${COARSE ? this.prioPad(c, close) : nothing}</span>`;
+  }
+  // On a touchscreen the badge has no keyboard of its own: an invisible digits-only field over it brings up the
+  // number pad (tapped directly, so iOS allows it). One digit sets the priority and puts the pad away. Once the
+  // pad is up, the badge is scrolled to the middle of the space left above it.
+  prioPad(c: Card, close: () => void) {
+    return html`<input class="prio-pad" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" aria-label="Priority, 0 to 9"
+      @click=${(e: Event) => e.stopPropagation()}
+      @focus=${(e: Event) => {
+        this.editingPrio = c.id; this.requestUpdate();
+        const el = e.target as HTMLInputElement, vv = visualViewport;
+        if (!vv) return;
+        const centre = () => { const r = el.getBoundingClientRect(); scrollBy({ top: r.top + r.height / 2 - (vv.offsetTop + vv.height / 2) }); };
+        vv.addEventListener('resize', centre, { once: true });
+        setTimeout(() => vv.removeEventListener('resize', centre), 1500);
+      }}
+      @blur=${(e: Event) => { (e.target as HTMLInputElement).value = ''; close(); }}
+      @input=${(e: Event) => {
+        const el = e.target as HTMLInputElement, d = el.value.match(/[0-9]/)?.[0];
+        el.value = '';
+        if (d === undefined) return;
+        const n = Number(d);
+        if (this.selected === c.id) this.frozenPriority = n;
+        c.priority = n;
+        this.editingPrio = null;
+        el.blur();
+        this.requestUpdate();
+        void post(`/api/user/setPriority/${c.id}`, { priority: n });
+      }}>`;
   }
 
   // Theme: follow the system (default), or always light or dark. Kept in this browser (localStorage), and
@@ -2198,6 +2227,8 @@ class TopicBoard extends LitElement {
     .untitled { color: var(--muted); font-style: italic; font-weight: normal; }
     .head h2 .prio { margin-right: 4px; cursor: pointer; }
     .prio.editing { color: var(--fg); border-color: var(--accent); outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent); }
+    .prio { position: relative; }
+    .prio-pad { position: absolute; inset: -6px; width: calc(100% + 12px); opacity: 0; font-size: 16px; border: 0; padding: 0; background: transparent; color: transparent; caret-color: transparent; }
     .prio-digit { display: inline-block; width: 1ch; text-align: center; } /* the digit and the edit caret take the same width: editing doesn't resize the badge */
     .prio-caret { animation: prio-blink 1s steps(1) infinite; }
     @keyframes prio-blink { 50% { opacity: 0; } }

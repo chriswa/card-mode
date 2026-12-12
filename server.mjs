@@ -402,7 +402,9 @@ const server = http.createServer(async (req, res) => {
     if ((parts[0] === 'api' || parts[0] === 'icons') && !authorized(req, url)) return json(res, 401, { error: 'token required' });
     if (url.pathname === '/api/state') return json(res, 200, publicState());
     // Which server this is: `board serve` restarts one started from other code (an older plugin version).
-    if (url.pathname === '/api/info') return json(res, 200, { root: ROOT, version: VERSION, service: AS_SERVICE, pid: process.pid });
+    // build: when the page's code last changed (a woken-up page compares it with its own, see client.ts).
+    if (url.pathname === '/api/info') return json(res, 200, { root: ROOT, version: VERSION, service: AS_SERVICE, pid: process.pid,
+      build: fs.statSync(path.join(ROOT, 'public', 'app.js')).mtimeMs });
     // The Settings panel.
     if (url.pathname === '/api/settings' && req.method === 'GET') {
       return json(res, 200, { settings: Object.entries(SETTINGS).map(([key, s]) => ({ key, ...s, value: settingValue(key) })),

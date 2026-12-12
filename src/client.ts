@@ -269,6 +269,19 @@ function saveMoment() {
     settings: b.settingsOpen ? { y: scrollY, boardY: b.boardY } : null }; // Settings open (a board restart reloads the page): reopen it
   try { sessionStorage.setItem('moment', JSON.stringify(moment)); } catch {}
 }
+// A page woken up (phone unlocked, app switched back to) checks whether the page's code changed while it
+// slept (it missed the live 'reload' then) and reloads if so.
+let build: number | undefined;
+const fetchBuild = async () => {
+  try { return (await (await fetch('/api/info', { headers: { 'x-card-mode-token': TOKEN } })).json()).build as number; } catch { return undefined; }
+};
+void fetchBuild().then((b) => { build = b; });
+const checkBuild = async () => {
+  const now = await fetchBuild();
+  if (now !== undefined && build !== undefined && now !== build) reloadPage();
+};
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') void checkBuild(); });
+addEventListener('pageshow', (e) => { if (e.persisted) void checkBuild(); });
 function reloadPage() {
   try { sessionStorage.setItem('reloadToast', '1'); } catch {}
   location.reload(); // pagehide saves the moment

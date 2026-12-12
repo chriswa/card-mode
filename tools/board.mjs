@@ -7,11 +7,14 @@
 //        (--project overrides your registered project for this card)
 //        Priority: 0–9, lower first (P0 most urgent). Pick P4–P9 yourself (default P5); P0–P3 only when the user
 //        asks for it, with --user-asked. (The user can also set it on the page.)
-//   board reply <card> <text> (--done [R] | --needs-you ASK | --working W)
+//   board reply <card> <text> (--done [R] | --needs-you ASK | --working W) [--body B]
 //        Every reply says where the card stands, and you must pick one:
 //        --done [R]    you've done what was asked and nothing needs the user: proposes dismissal (R: why)
 //        --needs-you ASK   you're blocked on the user — ASK says plainly what you need (a question, a choice, a review)
 //        --working W   a check-in: you're still on it (W: what you're doing); follow up when finished
+//        --body B      required while a summary is pending (the user pressed Summarize while you were working):
+//                      B is the card rewritten with the whole thread, this reply included; the thread before it folds
+//                      away. It stays required until you reply without --working.
 //   board snooze <card> (--for 15m|2h|3d | --until <date/time> | --wake)
 //        when the user asks you to snooze a card: --for counts down on the badge, --until names the time
 //        (anything Date can parse, e.g. 2026-12-07T09:00 — work out 'tomorrow 9am' in the user's local time)
@@ -167,7 +170,7 @@ switch (cmd) {
       console.error('board reply: say where the card stands — exactly one of --done [reason], --needs-you "<what you need from the user>", --working <what>');
       process.exit(2);
     }
-    await post(`/api/agent/reply/${rest[0]}`, { text: rest.slice(1).join(' '), working: o.working, needs: o['needs-you'] });
+    await post(`/api/agent/reply/${rest[0]}`, { text: rest.slice(1).join(' '), working: o.working, needs: o['needs-you'], ...(o.body !== undefined && { body: String(o.body) }) });
     if (o.done !== undefined) await post(`/api/agent/propose/${rest[0]}`, { dismiss: true, reason: o.done === true ? 'Done.' : o.done });
     break;
   }
@@ -326,7 +329,7 @@ switch (cmd) {
         const { events } = await (await api(`/api/agent/inbox?wait=50${me() ? `&agent=${me()}` : ''}`)).json();
         for (const e of events) {
           const what = e.type === 'answer' ? `${e.action?.name ?? 'action'} ${JSON.stringify(e.action?.context ?? {})}`
-            : e.type === 'summarize' ? `through ${e.through}` : e.text ?? '';
+            : e.type === 'summarize' ? `through ${e.through}${e.whileWorking ? ` (you're still working on it: until you reply without --working, every reply needs --body with the card rewritten)` : ''}` : e.text ?? '';
           // [mNN]: the message's id, for --through when you fold the thread.
           console.log(`BOARD ${e.type} on ${e.card} "${e.title || '(untitled: propose a title)'}"${e.msg ? ` [${e.msg}]` : ''}${what ? `: ${what}` : ''}`);
         }

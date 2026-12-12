@@ -9,6 +9,9 @@ import DOMPurify from 'dompurify';
 // GFM-ish: tables and ~~strike~~ are markdown-it defaults; breaks keeps a single newline a line break,
 // as the old pre-wrap text did; linkify turns bare URLs into links.
 const md = markdownit({ html: false, breaks: true, linkify: true, typographer: false });
+// Only addresses with a scheme (https://…) become links: 'fuzzy' linking would turn file names like SKILL.md or
+// build.sh into links to made-up websites (.md and .sh are real top-level domains).
+md.linkify.set({ fuzzyLink: false, fuzzyEmail: false });
 md.disable('image');
 const SAFE_URL = /^(https?:|mailto:)/i;
 md.validateLink = (url) => SAFE_URL.test(url.trim());

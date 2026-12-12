@@ -22,11 +22,11 @@ type Card = {
 };
 type Agent = { key: string; name: string; color: string; icon: boolean; project?: string;
   status?: 'connected' | 'disconnected' | 'unresponsive'; lastSeen?: string };
-type Settings = { settings: { key: string; label: string; restart: boolean; value: boolean }[]; service: boolean; serviceInstalled: boolean;
+type Settings = { settings: { key: string; label: string; restart: boolean; kind?: 'agent'; value: boolean | string | null }[]; service: boolean; serviceInstalled: boolean;
   platform: string; connect: { lan: boolean; urls: string[] } | null };
 type State = { cards: Card[]; order: string[]; dismissed?: Card[]; agents?: Record<string, Agent>;
   projects?: Record<string, { name: string; icon?: string }>;
-  settings?: { cardIcons: boolean; teeth?: boolean }; stamping?: string[] };
+  settings?: { cardIcons: boolean; teeth?: boolean; bugAgent?: string | null }; stamping?: string[] };
 
 // Each agent's colour theme: its messages' background, and its card outlines.
 const THEMES: Record<string, { bg: string; line: string }> = {
@@ -361,7 +361,8 @@ class TopicBoard extends LitElement {
     this.pickerOpen = false;
     try { this.projectFilter = localStorage.getItem('projectFilter') || null; } catch { this.projectFilter = null; }
     try { this.agentFilter = localStorage.getItem('agentFilter') || null; } catch { this.agentFilter = null; }
-    try { this.filterOpen = !!localStorage.getItem('filterOpen'); } catch { this.filterOpen = false; }
+    // Open unless this browser has closed it (never chosen: open).
+    try { this.filterOpen = localStorage.getItem('filterOpen') !== ''; } catch { this.filterOpen = true; }
     try { this.dismissedView = !!localStorage.getItem('dismissedView'); } catch { this.dismissedView = false; }
     this.confirmDelete = null;
     // A click outside every card takes the cursor out of any reply box (which held its card).
@@ -476,9 +477,9 @@ class TopicBoard extends LitElement {
       this.refocus();
       if (card && this.selected === id) setTeeth(card, this.focusPart(card));
     }, { passive: true });
-    // ⌥B: the bug button, from anywhere (the moment you see something wrong).
+    // ⌥B: the bug button, from anywhere (the moment you see something wrong). Only while the button is there.
     addEventListener('keydown', (e) => {
-      if (!e.altKey || e.metaKey || e.ctrlKey || e.code !== 'KeyB') return;
+      if (!e.altKey || e.metaKey || e.ctrlKey || e.code !== 'KeyB' || !this.bugAgent) return;
       e.preventDefault();
       void this.reportBug();
     });
@@ -1040,8 +1041,8 @@ class TopicBoard extends LitElement {
           <button class="fold-all-btn ${this.dismissedView ? 'inverted' : ''}" data-tip=${this.dismissedView ? 'Back to your board' : 'Dismissed cards'}
             aria-label="Dismissed cards" @pointerdown=${(e: Event) => e.preventDefault()}
             @click=${() => this.showDismissed(!this.dismissedView)}><span class="msym bug">delete</span></button>
-          <button class="fold-all-btn" data-tip="Report a bug: sends the last 3 seconds of what happened on the page to an agent (⌥B)" aria-label="Report a bug"
-            @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => void this.reportBug()}><span class="msym bug">bug_report</span></button>
+          ${this.bugAgent ? html`<button class="fold-all-btn" data-tip="Report a bug: sends the last 3 seconds of what happened on the page to ${this.bugAgent.name} (⌥B)" aria-label="Report a bug"
+            @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => void this.reportBug()}><span class="msym bug">bug_report</span></button>` : nothing}
 `}
         <button class="fold-all-btn gear ${this.settingsOpen ? 'inverted' : ''}" data-tip="Settings" aria-label="Settings"
           @click=${() => this.toggleSettings()}><span class="msym">settings</span></button>
@@ -1286,7 +1287,7 @@ class TopicBoard extends LitElement {
   // `board config`). A setting that restarts the board is ridden out: the page reconnects.
   settingsSheet() {
     const st = this.settingsOpen!;
-    const set = async (key: string, value: boolean) => {
+    const set = async (key: string, value: boolean | string | null) => {
       await fetch('/api/settings', { method: 'POST', headers: { 'content-type': 'application/json', 'x-card-mode-token': TOKEN },
         body: JSON.stringify({ key, value }) });
       setTimeout(() => void this.showSettings(), 1500);
@@ -1299,7 +1300,7 @@ class TopicBoard extends LitElement {
     const toggle = (key: string, note?: unknown) => {
       const x = st.settings.find((y) => y.key === key);
       if (!x) return nothing;
-      return html`<label class="row"><input type="checkbox" .checked=${x.value}
+      return html`<label class="row"><input type="checkbox" .checked=${x.value === true}
         @change=${(e: Event) => set(x.key, (e.target as HTMLInputElement).checked)}> ${x.label}${x.restart ? html` <span class="muted">(restarts the board)</span>` : nothing}</label>${note ?? nothing}`;
     };
     const phone = st.connect;
@@ -1322,6 +1323,7 @@ class TopicBoard extends LitElement {
       <h3>Cards</h3>
       ${toggle('cardIcons')}
       ${toggle('teeth')}
+      ${this.bugAgentPicker(set)}
       ${st.platform === 'darwin' ? html`<h3>Running</h3>
         <div class="row">${st.serviceInstalled
           ? html`Runs at login (launchd service). <button class="quiet-pill" @click=${() => service(false)}>Uninstall login service</button>`
@@ -1386,9 +1388,38 @@ class TopicBoard extends LitElement {
     return !!sel && !sel.isCollapsed && sel.toString().trim() !== '';
   }
 
+  // Settings → Send bug reports to: nobody (no bug button), or one of the agents. Read from the live state, so
+  // the agents listed and the choice stay current while Settings is open.
+  bugAgentPicker(set: (key: string, value: string | null) => Promise<void>) {
+    const chosen = this.state.settings?.bugAgent ?? null;
+    const agents = Object.values(this.state.agents ?? {});
+    const pick = (key: string | null) => {
+      this.state = { ...this.state, settings: { cardIcons: false, ...this.state.settings, bugAgent: key } }; // at once; the server confirms
+      void set('bugAgent', key);
+    };
+    const note = (t: string) => html`<span class="note">(${t})</span>`;
+    return html`<h3>Bug reports</h3>
+      <div class="row">Send bug reports to</div>
+      <nav class="filter-bar bug-to">
+        <button class="chip ${chosen ? '' : 'on'}" @click=${() => pick(null)}>Nobody</button>
+        ${agents.map((a) => html`<button class="chip agent-chip ${chosen === a.key ? 'on' : ''}" style=${themeStyle(a)}
+          @click=${() => pick(a.key)}>${agentIcon(a)}${a.name}${a.status === 'disconnected' ? note('disconnected') : nothing}</button>`)}
+        ${chosen && !this.state.agents?.[chosen] ? html`<button class="chip on">${chosen}${note('gone')}</button>` : nothing}
+      </nav>
+      <p class="muted">The bug button (⌥B) in the top bar files the page's last 3 seconds with this agent. It's there only
+        while the agent is connected.</p>`;
+  }
+
+  // The agent bug reports go to (Settings), while it's registered and not disconnected: the bug button shows.
+  get bugAgent() {
+    const a = this.state.agents?.[this.state.settings?.bugAgent ?? ''];
+    return a && a.status !== 'disconnected' ? a : null;
+  }
+
   // The bug button: snapshot the flight recorder and the page's state, and file it; the board makes a
-  // "Bug report filed" card for the first agent and tells it where the log is.
+  // "Bug report filed" card for the agent chosen in Settings and tells it where the log is.
   async reportBug() {
+    if (!this.bugAgent) return;
     const cards = [...(this.shadowRoot?.querySelectorAll<HTMLElement>('main article.card[id]') ?? [])].map((el) => {
       const r = el.getBoundingClientRect();
       return { id: el.id.slice(5), top: Math.round(r.top), height: Math.round(r.height), cls: el.className.replace(/\s+/g, ' ').trim(), styleHeight: el.style.height };
@@ -1396,8 +1427,7 @@ class TopicBoard extends LitElement {
     const snapshot = { now: Math.round(performance.now()), scrollY, innerHeight, innerWidth, selected: this.selected, hovered: this.hovered,
       section: this.section, locked: this.locked_, anchor: this.anchor, topSpace: this.topSpace, collapsed: [...this.collapsed],
       animating: [...this.anims.keys()].map((el) => el.id), animMs: HEIGHT_MS, cards, userAgent: navigator.userAgent };
-    const agent = Object.keys(this.state.agents ?? {})[0];
-    await post('/api/user/bug', { agent, log: flight.slice(), snapshot });
+    await post('/api/user/bug', { log: flight.slice(), snapshot });
   }
 
   // The priority badge, always shown. Click it and type a digit (0 is the most urgent) to set it: the card
@@ -1750,6 +1780,8 @@ class TopicBoard extends LitElement {
     .agent-chip.on { background: var(--agent-bg); color: var(--fg); border-color: var(--agent-line); box-shadow: 0 0 0 1px var(--agent-line); }
     .chip img { width: 18px; height: 18px; }
     .filter-bar + .filter-bar { margin-top: 6px; }
+    .bug-to { margin-top: -4px; }
+    .bug-to .note { opacity: .65; }
     .pick.fixed { cursor: default; padding: 0 10px; }
     .chip .project-badge { margin: 0; width: 18px; height: 18px; vertical-align: 0; }
     .chip .project-badge img, .chip .project-badge svg { width: 18px; height: 18px; }

@@ -33,12 +33,15 @@ const TOKEN = fs.readFileSync(TOKEN_FILE, 'utf8').trim();
 // Settings (`board config`): `lan: true` also listens on the local network, for a phone.
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 const config = (() => { try { return JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')); } catch { return {}; } })();
-// The settings the Settings panel shows. `restart`: the server must restart to take it up.
+// The settings the Settings panel shows. `restart`: the server must restart to take it up. Settings are
+// on/off, except `kind: 'agent'`: an agent's key, or null for nobody.
 const SETTINGS = {
   lan: { label: 'Reachable from my phone (local network)', restart: true },
   cardIcons: { label: 'Stamp each card with a small symbol (uses Claude)', restart: false },
   teeth: { label: 'Show scroll-lock teeth (beside what the board is holding still)', restart: false },
+  bugAgent: { label: 'Send bug reports to', restart: false, kind: 'agent' },
 };
+const settingValue = (key) => SETTINGS[key].kind === 'agent' ? (typeof config[key] === 'string' ? config[key] : null) : config[key] === true;
 const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude-plugin', 'plugin.json'), 'utf8')).version;
 // Running as the login service (launchd sets this in the service's environment).
 const AS_SERVICE = process.env.CARD_MODE_SERVICE === '1';
@@ -88,7 +91,7 @@ function publicState() {
   const dismissed = state.cards.filter((c) => c.dismissed).sort((a, b) => (b.dismissedAt ?? '').localeCompare(a.dismissedAt ?? '')).slice(0, 50);
   const agentsOut = Object.fromEntries(Object.entries(agents).map(([k, a]) => [k, { ...a, status: agentStatus(k), lastSeen: new Date(liveOf(k).seen).toISOString() }]));
   return { cards: state.cards.filter((c) => !c.dismissed), order: state.order, dismissed, agents: agentsOut, projects: state.projects ?? {},
-    settings: { cardIcons: config.cardIcons === true, teeth: config.teeth === true }, stamping: [...drawing] };
+    settings: { cardIcons: config.cardIcons === true, teeth: config.teeth === true, bugAgent: settingValue('bugAgent') }, stamping: [...drawing] };
 }
 
 // ---------- live updates ----------
@@ -402,13 +405,14 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/info') return json(res, 200, { root: ROOT, version: VERSION, service: AS_SERVICE, pid: process.pid });
     // The Settings panel.
     if (url.pathname === '/api/settings' && req.method === 'GET') {
-      return json(res, 200, { settings: Object.entries(SETTINGS).map(([key, s]) => ({ key, ...s, value: config[key] === true })),
+      return json(res, 200, { settings: Object.entries(SETTINGS).map(([key, s]) => ({ key, ...s, value: settingValue(key) })),
         service: AS_SERVICE, serviceInstalled: fs.existsSync(PLIST), platform: process.platform });
     }
     if (url.pathname === '/api/settings' && req.method === 'POST') {
       const b = await body(req);
-      if (!Object.hasOwn(SETTINGS, b.key) || typeof b.value !== 'boolean') return json(res, 400, { error: 'unknown setting' });
-      config[b.key] = b.value;
+      if (!Object.hasOwn(SETTINGS, b.key)) return json(res, 400, { error: 'unknown setting' });
+      if (SETTINGS[b.key].kind === 'agent' ? b.value !== null && typeof b.value !== 'string' : typeof b.value !== 'boolean') return json(res, 400, { error: 'bad value' });
+      if (b.value === null) delete config[b.key]; else config[b.key] = b.value;
       fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 1) + '\n');
       json(res, 200, { restarting: SETTINGS[b.key].restart });
       if (SETTINGS[b.key].restart) restartSoon(); else changed();
@@ -454,10 +458,11 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, {});
       }
       // The page's bug button: save its log (the last 3 s of events, and a snapshot) to a file, and give the
-      // first agent a card about it, waiting on them.
+      // agent chosen in Settings (`bugAgent`) a card about it, waiting on them.
       if (parts[2] === 'bug') {
-        const to = state.agents[b.agent] ? b.agent : Object.keys(state.agents)[0];
-        if (!to) return json(res, 400, { error: 'no agent to send it to' });
+        const to = settingValue('bugAgent');
+        if (!to || !state.agents[to]) return json(res, 400, { error: 'no agent chosen for bug reports (Settings)' });
+        if (agentStatus(to) === 'disconnected') return json(res, 400, { error: 'the bug-report agent is disconnected' });
         const dir = path.join(os.tmpdir(), 'card-mode-bugs');
         fs.mkdirSync(dir, { recursive: true });
         const c = agent.create({ kind: 'concern', title: 'Bug report filed', body: '', agent: to });

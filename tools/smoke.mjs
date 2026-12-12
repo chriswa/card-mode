@@ -156,10 +156,19 @@ try {
   ok((await post('/api/user/new', { text: 'hi', agent: 'carl' })).status === 400, 'no new cards for a disconnected agent');
   ok((await post(`/api/user/deleteCard/${carlCard}`, {})).status === 200 && !(await card(carlCard)), "a disconnected agent's card can be deleted");
 
-  // The bug button
+  // The bug button: reports go to the agent chosen in Settings (bugAgent), and only while it's connected
   board('bob', 'inbox');
-  const bug = await (await post('/api/user/bug', { agent: 'bob', log: [{ t: 1, e: 'scroll', y: 0 }], snapshot: { scrollY: 0 } })).json();
+  const bugLog = { log: [{ t: 1, e: 'scroll', y: 0 }], snapshot: { scrollY: 0 } };
+  ok((await state()).settings.bugAgent === null, 'no agent gets bug reports by default');
+  ok((await post('/api/user/bug', bugLog)).status === 400, 'a bug report with no agent chosen is refused');
+  ok((await post('/api/settings', { key: 'bugAgent', value: true })).status === 400, 'bugAgent takes an agent key or null');
+  await post('/api/settings', { key: 'bugAgent', value: 'carl' });
+  ok((await post('/api/user/bug', bugLog)).status === 400, 'a bug report for a disconnected agent is refused');
+  await post('/api/settings', { key: 'bugAgent', value: 'bob' }); // not the first agent (Alice)
+  ok((await state()).settings.bugAgent === 'bob', 'the chosen bug agent is in the state');
+  const bug = await (await post('/api/user/bug', bugLog)).json();
   ok((await card(bug.id))?.title === 'Bug report filed' && (await card(bug.id)).waiting, 'the bug button makes a waiting "Bug report filed" card');
+  ok((await card(bug.id)).agent === 'bob', '…for the agent chosen in Settings');
   ok(JSON.parse(fs.readFileSync(bug.file, 'utf8')).log.length === 1, '…and saves the log to a file');
   ok(board('bob', 'inbox').includes('bug-report'), '…and the agent hears it as bug-report');
   fs.rmSync(bug.file, { force: true });

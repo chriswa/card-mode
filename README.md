@@ -88,7 +88,9 @@ The top bar, left to right:
   to one there and it comes back to your board, and the board takes you with it.
 - **Bug** (⌥B): something on the page looked wrong? Press it right away. It
   files the page's last 3 seconds (pointer, scrolling, every card's position)
-  with the board and hands it to an agent on a "Bug report filed" card.
+  with the board and hands it to the agent you chose in Settings → **Send bug
+  reports to**, on a "Bug report filed" card. The button is there only while
+  that agent is connected (so not at all until you pick one).
 - **Gear**: Settings.
 
 On the cards:
@@ -136,6 +138,8 @@ leave this off (the board speaks plain HTTP).
   Light or Dark. Kept per browser.
 - **Show scroll-lock teeth** (`teeth`): the small sawtooth marks beside whatever
   the board is holding still for you. Off by default.
+- **Send bug reports to** (`bugAgent`): Nobody (the default: no bug button) or
+  one of your agents, which then gets what the Bug button files.
 - **Run at login** (macOS): the launchd service above.
 - `devWatch` (`board config devWatch true`, then `board service install`): the
   login service runs the server with `node --watch`, so it restarts on every

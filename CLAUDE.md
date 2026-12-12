@@ -91,7 +91,8 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   big triangle was removed for space). `.fold` is the class of the small text links in threads.
 - Collapse all / Expand all is one VS Code-style icon (stacked boxes): − collapses
   all, + (shown once every visible card is folded) expands all;
-  in the top bar (⌥F too), left of the Settings gear. Left of them, a funnel opens rows (inside the sticky top bar) of
+  in the top bar (⌥F too), left of the Settings gear. Left of them, a funnel opens rows (open until the browser
+  first closes them; inside the sticky top bar) of
   project chips (All projects, or one: icon + name); the choice is kept per
   browser (localStorage `projectFilter`), and the funnel turns accent-coloured
   while a filter is on with the row closed (closing the row now resets both filters). A second row lists agents (only
@@ -119,8 +120,11 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   client.ts: pointer, clicks, named keys only, focus, scroll, renders, anchors,
   holds, animations, state updates). The button posts it with a snapshot to
   `/api/user/bug`; the server writes `$TMPDIR/card-mode-bugs/<card>-<ts>.json`,
-  makes a waiting "Bug report filed" card for the first agent, and sends it a
-  `bug-report` event. Add `rec()` calls when adding behaviour worth debugging.
+  makes a waiting "Bug report filed" card for the agent in Settings → Send bug
+  reports to (`bugAgent` in config.json, default none; 400 if none or it's
+  disconnected), and sends it a `bug-report` event. The button (and ⌥B) exists
+  only while that agent is registered and not disconnected. Add `rec()` calls
+  when adding behaviour worth debugging.
 - The headroom above the new-card box (half a window) lets a started card grow
   upward without leaving the screen; a fresh visit scrolls past it.
 - **No page colours**: every colour comes from an agent or a project. The

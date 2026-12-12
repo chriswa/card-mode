@@ -177,7 +177,7 @@ and reloads its hooks module when you save. Then:
 
 - **The page** (`src/client.ts`): `npx esbuild src/client.ts --bundle --minify
   --format=esm --outfile=public/app.js --watch=forever` rebuilds on save, and the
-  open board shows a magenta **Reload** button (your drafts are kept).
+  open board reloads itself (your drafts, scroll and focus are kept) and says so at the top.
 - **The server** (`server.mjs`): `board restart`. Or once,
   `board config devWatch true` and `board service install`: the login service
   then restarts the server on every save.

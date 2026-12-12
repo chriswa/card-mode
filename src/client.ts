@@ -232,7 +232,7 @@ const drafts = new Map<string, string>();
 // Everything survives a reload. Lasting choices (folded cards, filters, the agent picked for the next card,
 // whether the filter rows and Recently dismissed are open) live in localStorage as they change. The rest of
 // the moment (drafts, scroll position, what's focused or locked) is saved to sessionStorage as the page goes
-// away, however it goes (the Reload button, ⌘R, closing the tab), and put back when it comes back.
+// away, however it goes (an automatic reload after a new build, ⌘R, closing the tab), and put back when it comes back.
 type PageMoment = { drafts: Record<string, string>; y: number; focus: { key: string; start: number; end: number } | null;
   locked: { card: string; key: string | null } | null };
 function saveMoment() {
@@ -290,11 +290,10 @@ function fit(ta: HTMLTextAreaElement) {
 }
 
 class TopicBoard extends LitElement {
-  static properties = { state: { state: true }, stale: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, filterOpen: { state: true }, locked: { state: true }, settingsOpen: { state: true } };
+  static properties = { state: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, filterOpen: { state: true }, locked: { state: true }, settingsOpen: { state: true } };
   // `declare`, not initialized fields: a class field would shadow Lit's reactive accessor.
   declare state: State;
   declare shown: Map<string, number>; // how many folded messages each card is showing
-  declare stale: boolean; // a newer version of the page is available
   declare collapsed: Set<string>; // cards shown as just their title row
   declare selected: string | null; // the card under the mouse, or being typed in: it doesn't move
   declare locked: boolean; // the token is missing or wrong
@@ -331,7 +330,6 @@ class TopicBoard extends LitElement {
     super();
     this.state = { cards: [], order: [] };
     this.shown = new Map();
-    this.stale = false;
     let saved: string[] = [];
     try { saved = JSON.parse(localStorage.getItem('collapsed') || '[]'); } catch {}
     this.collapsed = new Set(saved);
@@ -484,15 +482,15 @@ class TopicBoard extends LitElement {
       const r = await fetch('/api/state', { headers: { 'x-card-mode-token': TOKEN } }).catch(() => null);
       if (r?.status === 401) this.locked = true;
     };
-    // Development: a new build or a restarted server lights a Reload button; the user reloads when
-    // they're ready (drafts and scroll are kept).
+    // A new build or a restarted server: reload straight away (drafts, scroll, focus and the rest are kept),
+    // with a toast saying so.
     let boot: string | undefined;
     es.addEventListener('boot', (e) => {
       const next = (e as MessageEvent).data;
-      if (boot && boot !== next) this.stale = true;
+      if (boot && boot !== next) reloadPage();
       boot = next;
     });
-    es.addEventListener('reload', () => { this.stale = true; });
+    es.addEventListener('reload', () => reloadPage());
     es.onmessage = (e) => {
       this.state = JSON.parse(e.data);
       rec('state', { cards: this.state.cards.map((c) => `${c.id}${c.waiting ? '*' : ''}`).join(' ') });
@@ -954,7 +952,6 @@ class TopicBoard extends LitElement {
       ${this.deleteModal()}
       <header class="bar">
         <h1><img class="logo" src="/favicon.svg" alt="">Card Mode</h1>
-        ${this.stale ? html`<button class="pill stale" data-tip="This page has changed: reload when ready (drafts are kept)" @click=${reloadPage}>Reload</button>` : nothing}
         <span class="spacer"></span>
         ${this.settingsOpen ? nothing : html`
           <button class="fold-all-btn filter-btn ${this.filterOpen ? 'inverted' : this.projectFilter || this.agentFilter ? 'active' : ''}"
@@ -1602,7 +1599,6 @@ class TopicBoard extends LitElement {
     .bar .filters .filter-bar:first-child { margin-top: 4px; }
     .logo { width: 26px; height: 26px; }
     .spacer { flex: 1; }
-    .pill.stale { background: #d1209a; }
     .pill { border-radius: 999px; padding: 4px 12px; background: var(--accent); color: var(--on-accent); border: 0; cursor: pointer; }
     main { display: flex; flex-direction: column; gap: 14px; margin-top: 14px; }
     .empty { color: var(--muted); }

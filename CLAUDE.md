@@ -125,7 +125,7 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   upward without leaving the screen; a fresh visit scrolls past it.
 - **No page colours**: every colour comes from an agent or a project. The
   page's `--accent` is a neutral grey; `themeStyle` sets each card's
-  `--accent` to its agent's colour. (Exception kept: the magenta Reload pill.)
+  `--accent` to its agent's colour.
 - **Card heights animate** (200ms) in our own rAF loop (`animateHeights`/`step`), not CSS,
   so `hold()` can re-correct the scroll lock every frame (your own scrolling mid-animation
   moves the hold point). The held card animates too; folding shrinks the card with its
@@ -141,7 +141,9 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   own (`setupTips`).
 - **Settings is its own view** (cards hidden, button inverted, click again to
   close); the phone QR code lives there (no Phone button any more).
-- Top bar: logo + "Card Mode", magenta Reload (when `app.js` changed), spacer,
+- A new build (`app.js` changed) or a restarted server reloads the page by itself
+  (`reloadPage`), with a "Reloaded with the latest changes" toast at the top.
+- Top bar: logo + "Card Mode", spacer,
   funnel, collapse/expand-all, Settings gear (inverted while open). Hide working
   was removed. Teeth are off unless Settings → Show scroll-lock teeth.
 - The owner checks visuals closely: verify UI changes zoomed in, in Chrome,

@@ -49,6 +49,13 @@ function setTeeth(card: HTMLElement, part?: HTMLElement | null) {
   card.style.setProperty('--teeth-h', `${teeth}px`);
 }
 
+// When you last scrolled the page yourself (wheel, touch, scrolling keys): see hold().
+let lastUserScroll = -Infinity;
+for (const ev of ['wheel', 'touchmove'] as const) addEventListener(ev, () => { lastUserScroll = performance.now(); }, { passive: true, capture: true });
+addEventListener('keydown', (e) => {
+  if (['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown', ' '].includes(e.key) && (e.target as HTMLElement | null)?.tagName !== 'TEXTAREA') lastUserScroll = performance.now();
+}, { capture: true });
+
 // The flight recorder: the last 3 seconds of what happened on the page (pointer, scrolling, focus, renders,
 // holds, animations), kept for the bug button, which files it with the board for an agent to look at. Typed
 // text is never recorded (only named keys like Enter or Escape).
@@ -293,6 +300,18 @@ class TopicBoard extends LitElement {
   private pinned: string | null = null; // a topic the user just started: on top until focus leaves it
   private topSpace = 0; // room borrowed above the board so the selected card needn't move up
   // frac: hold the point that far down the element (0 top, 1 bottom) at `at` (used for a dismissed card's gap).
+  private bottomSpace = 0;
+  // Give back borrowed room below the deck as far as it's out of view (never moving what you see).
+  private giveBackBelow() {
+    if (!this.bottomSpace || this.anims.size) return;
+    const below = this.shadowRoot?.getElementById('bottom-space');
+    if (!below) return;
+    const unseen = document.documentElement.scrollHeight - (scrollY + innerHeight); // page below the window
+    const give = Math.min(this.bottomSpace, Math.max(0, unseen));
+    if (give < 1) return;
+    this.bottomSpace -= give;
+    below.style.height = `${this.bottomSpace}px`;
+  }
   private anchor?: { id: string; key?: string; edge: 'top' | 'bottom'; at: number; frac?: number };
   constructor() {
     super();
@@ -393,6 +412,7 @@ class TopicBoard extends LitElement {
       }
     }, { passive: true });
     addEventListener('pagehide', saveMoment);
+    addEventListener('scroll', () => this.giveBackBelow(), { passive: true });
     // The mouse in the side gutters (or the gaps between cards) hovers whatever is at the same height in the
     // middle of the column, as if the pointer were centred: the section there, else the nearest card. Only
     // for hovering: clicks in the gutter still let go of everything, and a lock or typing wins.
@@ -481,8 +501,8 @@ class TopicBoard extends LitElement {
     this.heldAtY = scrollY;
     if (this.ghostHold && this.leaving.has(this.ghostHold.id)) { this.anchor = this.ghostHold; return; }
     this.ghostHold = undefined;
-    const el = this.selected ? this.shadowRoot?.getElementById(`card-${this.selected}`) : null;
-    if (!el) { this.anchor = this.midAnchor(); rec('anchor', { mid: true, ...this.anchor }); return; }
+    const el = this.selected && !this.leaving.has(this.selected) ? this.shadowRoot?.getElementById(`card-${this.selected}`) : null;
+    if (!el) { this.anchor = this.edgeAnchor() ?? this.midAnchor(); rec('anchor', { mid: true, ...this.anchor }); return; }
     const part = this.focusPart(el);
     const typing = part?.dataset.sec === 'reply' && !!(this.shadowRoot!.activeElement && el.contains(this.shadowRoot!.activeElement));
     const r = (part ?? el).getBoundingClientRect();
@@ -532,6 +552,13 @@ class TopicBoard extends LitElement {
   scrollToHold(delta: number) {
     const spacer = this.shadowRoot!.getElementById('top-space');
     if (!spacer) return;
+    // Holding needs the page to scroll further down than it can (the deck got shorter at the bottom, say a
+    // dismissed last card closing up): borrow room below, given back once it's out of view (giveBackBelow).
+    if (delta > 0) {
+      const max = document.documentElement.scrollHeight - innerHeight;
+      const below = this.shadowRoot!.getElementById('bottom-space');
+      if (below && scrollY + delta > max) { this.bottomSpace += scrollY + delta - max; below.style.height = `${this.bottomSpace}px`; }
+    }
     if (Math.abs(delta) > 0.5) rec('hold-scroll', { delta: Math.round(delta * 10) / 10, y: Math.round(scrollY), anchor: this.anchor && { ...this.anchor }, spacer: this.topSpace });
     if (delta < 0 && scrollY + delta < 0) {
       this.topSpace += -(scrollY + delta);
@@ -562,6 +589,18 @@ class TopicBoard extends LitElement {
   }
   // With nothing held, the view still shouldn't jump: hold whatever is at the middle of the window (the
   // section under that point, else its card). Not while the spacer above is borrowed (it is being given back).
+  // With the pointer above the deck (over the headroom) hold the new-card box's top; below the deck, the
+  // last card's bottom: what's next to the pointer stays where it is.
+  private edgeAnchor(): typeof this.anchor {
+    const y = this.pointerY;
+    if (y === undefined || this.dismissedView || !this.shadowRoot) return undefined;
+    const starter = this.shadowRoot.getElementById('card-starter');
+    if (starter && y < starter.getBoundingClientRect().top) return { id: 'starter', edge: 'top', at: starter.getBoundingClientRect().top };
+    const cards = [...this.shadowRoot.querySelectorAll<HTMLElement>('main article.card[id]:not([data-ghost])')];
+    const last = cards.at(-1);
+    if (last && y > last.getBoundingClientRect().bottom) return { id: last.id.slice(5), edge: 'bottom', at: last.getBoundingClientRect().bottom };
+    return undefined;
+  }
   private midAnchor(): typeof this.anchor {
     if (this.topSpace || !this.shadowRoot) return undefined;
     const y = innerHeight / 2;
@@ -569,7 +608,7 @@ class TopicBoard extends LitElement {
     let card = hit?.closest<HTMLElement>('article.card[id]');
     if (!card) { // the middle falls in a gap or margin: the card nearest it
       let best = Infinity;
-      for (const c of this.shadowRoot.querySelectorAll<HTMLElement>('main article.card[id]')) {
+      for (const c of this.shadowRoot.querySelectorAll<HTMLElement>('main article.card[id]:not([data-ghost])')) {
         const r = c.getBoundingClientRect();
         const d = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
         if (d < best) { best = d; card = c; hit = c; }
@@ -588,8 +627,10 @@ class TopicBoard extends LitElement {
   private heldAtY?: number; // scrollY right after our last correction (or when the anchor was taken)
   private hold() {
     if (!this.anchor) return;
-    // You scrolled since then (mid-animation): that's yours, not drift. Move the hold point with you.
-    if (this.heldAtY !== undefined && scrollY !== this.heldAtY) this.anchor.at -= scrollY - this.heldAtY;
+    // You scrolled since then (mid-animation): that's yours, not drift. Move the hold point with you. Only a
+    // real scroll of yours counts (wheel, touch, keys): the browser also moves the page itself when it gets
+    // shorter at the bottom, and that's exactly the drift to undo.
+    if (this.heldAtY !== undefined && scrollY !== this.heldAtY && performance.now() - lastUserScroll < 400) this.anchor.at -= scrollY - this.heldAtY;
     const card = this.shadowRoot!.getElementById(`card-${this.anchor.id}`);
     // The part that was held; if it has gone (a message folded away), the card itself.
     const el = card && ((this.anchor.key && card.querySelector<HTMLElement>(`[data-sec="${CSS.escape(this.anchor.key)}"]`)) || card);
@@ -607,8 +648,9 @@ class TopicBoard extends LitElement {
   // Set ANIMATE_HEIGHTS to false to switch it all off.
   private heights = new Map<string, number>(); // card id -> height before this render
   // Dismissed cards closing up (see render and closeGhosts), in their old place in the list.
-  private leaving = new Map<string, { index: number; h: number; started: boolean }>();
+  private leaving = new Map<string, { index: number; h: number; started: boolean; snoozed?: boolean }>();
   private lastShownIds: string[] = [];
+  private lastSnoozedIds: string[] = [];
   private ghostHold?: { id: string; edge: 'top'; at: number; frac: number };
   private pointerY?: number;
   // When you last started a topic: the new-topic box's height, and where its reply bar's bottom was on screen.
@@ -777,6 +819,7 @@ class TopicBoard extends LitElement {
     }
   }
   updated() {
+    this.giveBackBelow();
     // A box re-created with a draft in it (a card unfolded) gets its full height back.
     this.shadowRoot!.querySelectorAll('textarea').forEach((ta) => { if (ta.value && ta.scrollHeight > ta.clientHeight + 2) fit(ta); });
     this.stripeHeights();
@@ -830,15 +873,30 @@ class TopicBoard extends LitElement {
     shown.forEach(feed);
     this.shownCards = shown;
     // Cards that just left (dismissed) stay a moment as empty "ghosts" in their old place, closing up.
+    // (Positions are kept per section, the main list and Snoozed, so a snoozed card's ghost closes up in
+    // the Snoozed section where it was.)
     const nowIds = new Set(shown.map((c) => c.id));
     for (const [i, id] of this.lastShownIds.entries()) {
       if (!nowIds.has(id) && !this.leaving.has(id) && this.state.dismissed?.some((d) => d.id === id) && ANIMATE_HEIGHTS) {
-        this.leaving.set(id, { index: i, h: this.heights.get(`card-${id}`) ?? 0, started: false });
+        const inSnoozed = this.lastSnoozedIds.includes(id);
+        const index = inSnoozed ? this.lastSnoozedIds.indexOf(id) : this.lastShownIds.filter((x) => !this.lastSnoozedIds.includes(x)).indexOf(id);
+        this.leaving.set(id, { index, h: this.heights.get(`card-${id}`) ?? 0, started: false, snoozed: inSnoozed });
       }
     }
     this.lastShownIds = shown.map((c) => c.id);
+    this.lastSnoozedIds = shown.filter(snoozed).map((c) => c.id);
     const listed: (Card | { ghost: string })[] = shown.filter((c) => !snoozed(c));
-    for (const [id, g] of [...this.leaving].sort((a, b) => a[1].index - b[1].index)) listed.splice(Math.min(g.index, listed.length), 0, { ghost: id });
+    const listedSnoozed: (Card | { ghost: string })[] = shown.filter(snoozed);
+    for (const [id, g] of [...this.leaving].sort((a, b) => a[1].index - b[1].index)) {
+      const into = g.snoozed ? listedSnoozed : listed;
+      into.splice(Math.min(g.index, into.length), 0, { ghost: id });
+    }
+    // A ghost is born at its card's full height (plus the gap its negative margin takes back), so the page
+    // never sees it at nothing: at the bottom of the page, even one frame shorter makes the browser scroll up.
+    const item = (c: Card | { ghost: string }) => ('ghost' in c
+      ? html`<article class="card ghost" id="card-${c.ghost}" data-ghost
+          style="height: ${(this.leaving.get(c.ghost)?.h ?? 0) + 14}px; box-sizing: border-box; overflow-y: clip"></article>`
+      : this.card(c));
     return html`
       <div class="tip" id="tip" role="tooltip"></div>
       <header class="bar">
@@ -878,8 +936,9 @@ class TopicBoard extends LitElement {
           ${(this.state.dismissed ?? []).length ? (this.state.dismissed ?? []).map((c) => this.card(c, true)) : html`<p class="view-note">Nothing dismissed yet.</p>`}` : html`
           <div class="headroom"></div>
           ${this.starter()}
-          ${listed.map((c) => ('ghost' in c ? html`<article class="card ghost" id="card-${c.ghost}" data-ghost></article>` : this.card(c)))}
-          ${shown.some(snoozed) ? html`<h3 class="section">Snoozed</h3>${shown.filter(snoozed).map((c) => this.card(c))}` : nothing}`}
+          ${listed.map(item)}
+          ${listedSnoozed.length ? html`<h3 class="section">Snoozed</h3>${listedSnoozed.map(item)}` : nothing}`}
+        <div id="bottom-space"></div>
       </main>`}`;
   }
 

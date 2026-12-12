@@ -37,7 +37,11 @@ export async function runAnimSelfTest(board: Board, ms: number) {
     let scrolled = false;
     while (performance.now() - t0 < ms + 300) {
       const t = (await frame()) - t0;
-      if (opts.scrollAt !== undefined && !scrolled && t > opts.scrollAt) { scrollBy(0, opts.scrollBy!); scrolled = true; }
+      if (opts.scrollAt !== undefined && !scrolled && t > opts.scrollAt) {
+        window.dispatchEvent(new WheelEvent('wheel', { deltaY: opts.scrollBy })); // it's you scrolling (see hold())
+        scrollBy(0, opts.scrollBy!);
+        scrolled = true;
+      }
       const el = held();
       frames.push({ t, h: new Map(cards().map((c) => [c.id, c.getBoundingClientRect().height])), heldTop: el ? el.getBoundingClientRect().top : null, y: scrollY });
     }

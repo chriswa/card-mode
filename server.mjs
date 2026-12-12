@@ -92,7 +92,7 @@ function publicState() {
   // iconV: when the agent's icon file last changed, so the page asks for the new one (same URL, else cached).
   const iconV = (k) => { try { return Math.round(fs.statSync(path.join(ICONS, `${k}.png`)).mtimeMs); } catch { return undefined; } };
   const agentsOut = Object.fromEntries(Object.entries(agents).map(([k, a]) => [k, { ...a, status: agentStatus(k), lastSeen: new Date(liveOf(k).seen).toISOString(),
-    ...(liveOf(k).context !== undefined ? { context: liveOf(k).context } : {}), ...(a.icon ? { iconV: iconV(k) } : {}) }]));
+    ...((liveOf(k).context ?? a.context) !== undefined ? { context: liveOf(k).context ?? a.context } : {}), ...(a.icon ? { iconV: iconV(k) } : {}) }]));
   return { cards: state.cards.filter((c) => !c.dismissed), order: state.order, dismissed, agents: agentsOut, projects: state.projects ?? {},
     settings: { cardIcons: config.cardIcons === true, teeth: config.teeth === true, bugAgent: settingValue('bugAgent') }, stamping: [...drawing] };
 }
@@ -617,7 +617,8 @@ const server = http.createServer(async (req, res) => {
       if (typeof b.agent !== 'string' || !Object.hasOwn(state.agents, b.agent)) return json(res, 404, { error: 'unknown agent' });
       if (!Number.isFinite(b.tokens) || b.tokens < 0) return json(res, 400, { error: 'tokens must be a number' });
       const l = liveOf(b.agent), tokens = Math.round(b.tokens);
-      if (l.context !== tokens) { l.context = tokens; broadcast(); }
+      // Kept with the agent too (saved), so a board restart doesn't blank it until the agent's next turn.
+      if (l.context !== tokens) { l.context = tokens; state.agents[b.agent].context = tokens; save(); broadcast(); }
       return json(res, 200, {});
     }
     // /api/agent/<action>/<card?>

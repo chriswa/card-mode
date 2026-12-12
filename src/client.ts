@@ -1266,7 +1266,7 @@ class TopicBoard extends LitElement {
         ${snoozed(c) ? html`<div class="snooze-bar" data-tip=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</div>` : nothing}
         <div class="head" data-sec="head">
           <h2><span class="title-hit" @click=${(e: MouseEvent) => this.titleClick(c.id, e)}><span class="badges">${this.prioBadge(c)}${this.filtered() ? nothing : this.projectBadge(c)}${this.onlyAgent ? this.agentWarn(c.agent) : this.agentBadge(c.agent)}${(c.working || c.waiting || c.summarizing) && !gone
-            ? html`<span class="working-spin" data-tip=${c.working ? `Working: ${c.working}` : c.summarizing ? 'Summarizing' : 'Waiting for the agent'}>${refreshIcon}</span>` : nothing}</span><span class="title-text">${c.title || html`<span class="untitled">Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></span></h2>
+            ? html`<span class="working-spin" data-tip=${c.working ? `Working: ${c.working}` : c.summarizing ? 'Summarizing' : 'Waiting for the agent'}>${refreshIcon}</span>` : nothing}</span><span class="title-text ${!c.title || c.title.length <= 18 ? 'short' : ''}">${c.title || html`<span class="untitled">Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></span></h2>
           <span class="slot">${corner}</span>
         </div>
         ${this.collapsed.has(c.id) ? nothing : this.cardBody(c, gone, proposing, surface)}
@@ -2392,6 +2392,7 @@ class TopicBoard extends LitElement {
       .head h2 .title-hit { flex-wrap: wrap; }
       .head h2 .badges { flex: 0 1 auto; flex-wrap: wrap; height: auto; min-height: 24px; row-gap: 4px; }
       .head h2 .title-text { flex: 1 1 12em; }
+      .head h2 .title-text.short { flex-basis: auto; } /* a short title (or 'Choosing a title…') stays beside the badges whenever it fits whole */
       .card > .stamp-btn, .card > .stamp, .card > .stamp-btn .stamp { width: 40px; height: 40px; }
       .card > .stamp-btn, .card > .stamp { margin: -4px -4px 4px 8px; }
       /* A reply box with something in it: the text gets the whole width, the buttons a line below it. */

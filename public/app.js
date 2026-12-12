@@ -1206,7 +1206,7 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
         ${this.stamp(e,n)}
         ${$c(e)?S`<div class="snooze-bar" data-tip=${new Date(e.snooze.until).toLocaleString()}>${Y4(e.snooze)}</div>`:T}
         <div class="head" data-sec="head">
-          <h2><span class="title-hit" @click=${l=>this.titleClick(e.id,l)}><span class="badges">${this.prioBadge(e)}${this.filtered()?T:this.projectBadge(e)}${this.onlyAgent?this.agentWarn(e.agent):this.agentBadge(e.agent)}${(e.working||e.waiting||e.summarizing)&&!n?S`<span class="working-spin" data-tip=${e.working?`Working: ${e.working}`:e.summarizing?"Summarizing":"Waiting for the agent"}>${wm}</span>`:T}</span><span class="title-text">${e.title||S`<span class="untitled">Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></span></h2>
+          <h2><span class="title-hit" @click=${l=>this.titleClick(e.id,l)}><span class="badges">${this.prioBadge(e)}${this.filtered()?T:this.projectBadge(e)}${this.onlyAgent?this.agentWarn(e.agent):this.agentBadge(e.agent)}${(e.working||e.waiting||e.summarizing)&&!n?S`<span class="working-spin" data-tip=${e.working?`Working: ${e.working}`:e.summarizing?"Summarizing":"Waiting for the agent"}>${wm}</span>`:T}</span><span class="title-text ${!e.title||e.title.length<=18?"short":""}">${e.title||S`<span class="untitled">Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></span></h2>
           <span class="slot">${c}</span>
         </div>
         ${this.collapsed.has(e.id)?T:this.cardBody(e,n,r,u)}
@@ -1709,6 +1709,7 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
       .head h2 .title-hit { flex-wrap: wrap; }
       .head h2 .badges { flex: 0 1 auto; flex-wrap: wrap; height: auto; min-height: 24px; row-gap: 4px; }
       .head h2 .title-text { flex: 1 1 12em; }
+      .head h2 .title-text.short { flex-basis: auto; } /* a short title (or 'Choosing a title…') stays beside the badges whenever it fits whole */
       .card > .stamp-btn, .card > .stamp, .card > .stamp-btn .stamp { width: 40px; height: 40px; }
       .card > .stamp-btn, .card > .stamp { margin: -4px -4px 4px 8px; }
       /* A reply box with something in it: the text gets the whole width, the buttons a line below it. */

@@ -126,6 +126,12 @@ const foldAllIcon = (expand: boolean) => svg`<svg viewBox="0 0 16 16" fill="none
   <path d="M4.5 2.5h8a1 1 0 0 1 1 1v8"/><rect x="2.5" y="4.5" width="9" height="9" rx="1"/>
   <path d="M4.8 9h4.4${expand ? 'M7 6.8v4.4' : ''}"/></svg>`;
 
+// An eye peeking between unseen lids: the almond of the opening, with the iris cut off at top and bottom.
+const eyeIcon = svg`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round">
+  <defs><clipPath id="eye-open"><path d="M1.5 8C3.3 5.2 5.5 4 8 4s4.7 1.2 6.5 4c-1.8 2.8-4 4-6.5 4S3.3 10.8 1.5 8Z"/></clipPath></defs>
+  <path d="M1.5 8C3.3 5.2 5.5 4 8 4s4.7 1.2 6.5 4c-1.8 2.8-4 4-6.5 4S3.3 10.8 1.5 8Z"/>
+  <circle cx="8" cy="8" r="3" fill="currentColor" stroke="none" clip-path="url(#eye-open)"/></svg>`;
+
 // A bin with a lid and ribs, for the Dismissed view (drawn like the funnel and fold-all icons).
 const trashIcon = svg`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round">
   <path d="M2.3 4.2h11.4M6.1 4.2V2.5h3.8v1.7M3.7 4.2l.8 9.3a1 1 0 0 0 1 .9h5a1 1 0 0 0 1-.9l.8-9.3M6.6 6.8v5M9.4 6.8v5"/></svg>`;
@@ -464,7 +470,7 @@ function fit(ta: HTMLTextAreaElement) {
 }
 
 class TopicBoard extends LitElement {
-  static properties = { state: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, confirmCompact: { state: true }, qrShown: { state: true }, qrVia: { state: true }, barHidden: { state: true }, barLeaving: { state: true }, locked: { state: true }, settingsOpen: { state: true } };
+  static properties = { state: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, confirmCompact: { state: true }, qrShown: { state: true }, qrVia: { state: true }, barHidden: { state: true }, undim: { state: true }, barLeaving: { state: true }, locked: { state: true }, settingsOpen: { state: true } };
   // `declare`, not initialized fields: a class field would shadow Lit's reactive accessor.
   declare state: State;
   declare shown: Map<string, number>; // how many folded messages each card is showing
@@ -519,6 +525,7 @@ class TopicBoard extends LitElement {
     // Open unless this browser has closed it (never chosen: open).
     try { this.dismissedView = !!localStorage.getItem('dismissedView'); } catch { this.dismissedView = false; }
     try { this.barHidden = !!localStorage.getItem('barHidden'); } catch { this.barHidden = false; }
+    try { this.undim = !!localStorage.getItem('undim'); } catch { this.undim = false; } // the eye: busy cards outlined, not dimmed
     this.barLeaving = false;
     this.confirmDelete = null;
     this.confirmCompact = null;
@@ -1195,6 +1202,10 @@ class TopicBoard extends LitElement {
           : html`<img class="logo" src="/favicon.svg" alt="">`}<span class="title-name">${APP?.board || 'Card Mode'}</span></h1>
         <span class="spacer"></span>
         <span class="bar-buttons">${this.settingsOpen ? nothing : html`
+          <button class="fold-all-btn ${this.undim ? 'inverted' : ''}" aria-pressed=${this.undim}
+            data-tip=${this.undim ? 'Busy cards: dashed outline (click to dim them instead)' : 'Busy cards: dimmed (click for a dashed outline instead)'}
+            aria-label="Show busy cards undimmed" @pointerdown=${(e: Event) => e.preventDefault()}
+            @click=${() => { this.undim = !this.undim; try { localStorage.setItem('undim', this.undim ? '1' : ''); } catch {} }}>${eyeIcon}</button>
           ${(() => {
             // One button: "+" (expand all) while every card shown is folded; otherwise "−" (collapse all).
             const allFolded = shown.length > 0 && shown.every((c) => this.collapsed.has(c.id));
@@ -1225,7 +1236,7 @@ class TopicBoard extends LitElement {
       })()}
       ${this.locked ? html`<div class="main-note">${lockedNote}</div>` : nothing}
       ${this.settingsOpen ? this.settingsSheet() : html`
-      <main class=${this.state.settings?.teeth ? '' : 'no-teeth'} @pointermove=${(e: PointerEvent) => this.gapMove(e)}
+      <main class="${this.state.settings?.teeth ? '' : 'no-teeth'} ${this.undim ? 'undim' : ''}" @pointermove=${(e: PointerEvent) => this.gapMove(e)}
         @pointerleave=${(e: PointerEvent) => { if (!touch(e) && !this.locked_) { this.hovered = null; this.section = null; this.refocus(); } }}>
         <div id="top-space"></div>
         ${this.dismissedView ? html`
@@ -1317,6 +1328,7 @@ class TopicBoard extends LitElement {
   }
   // The delete confirmation (a modal over the board).
   declare confirmDelete: string | null;
+  declare undim: boolean; // the eye button: busy cards get a dashed outline instead of being dimmed
   declare qrVia: 'tailscale' | 'wifi'; // which address the phone QR code holds, when there are both
   declare qrShown: boolean; // the phone QR code in Settings is showing (hidden until asked for)
   deleteModal() {
@@ -2084,6 +2096,9 @@ class TopicBoard extends LitElement {
       background-color: color-mix(in srgb, var(--card-tint, var(--card)) 45%, var(--bg));
       border-color: color-mix(in srgb, var(--line) 45%, var(--bg)); }
     main > .card.busy:not(.proposed) > *, main > .card.summarizing > * { opacity: .45; }
+    /* The eye button: no dimming, a dashed outline instead, so a busy card stays easy to read. */
+    main.undim > .card.busy:not(.proposed), main.undim > .card.summarizing { background-color: var(--card-tint, var(--card)); border-color: var(--line); outline: 1.5px dashed var(--muted); outline-offset: 3px; }
+    main.undim > .card.busy:not(.proposed) > *, main.undim > .card.summarizing > * { opacity: 1; }
     /* Focused (hovered or typed in): a column of triangles down each side, pointing in. */
     .card { position: relative; }
     .card.selected { z-index: 3; } /* gliding cards pass behind the one you're on */

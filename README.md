@@ -1,5 +1,13 @@
 # Card Mode
 
+<p align="center"><img src="docs/screenshots/01-busy-board.png" alt="A Card Mode board: three agents across three projects, cards waiting on you, cards being worked on, and a question with choices" width="640"></p>
+
+| Start a topic | Reply | Dismiss |
+| --- | --- | --- |
+| <img src="docs/screenshots/03b-new-card-typed.png" alt="The New Card box with an agent picked and a topic typed" width="280"> | <img src="docs/screenshots/04b-reply-sent-agent-working.png" alt="A card after replying: the agent is working on it" width="280"> | <img src="docs/screenshots/05-dismiss-mid-flight.png" alt="A finished card flying off to the right as it's dismissed" width="280"> |
+
+More in [`docs/screenshots`](docs/screenshots).
+
 Talk to Claude Code through a board of **topic cards** in your browser instead
 of the terminal. Each topic gets its own card with its own thread, so several
 things can be in flight at once without one long, tangled chat:

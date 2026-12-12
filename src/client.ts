@@ -340,7 +340,25 @@ class TopicBoard extends LitElement {
     root.addEventListener('pointerdown', outside);
     root.addEventListener('focusin', outside);
     addEventListener('keydown', (e) => { if (e.key === 'Escape') this.pickerOpen = false; });
-    addEventListener('pointermove', (e) => { this.pointerY = e.clientY; }, { passive: true });
+    // The general rule: with nothing locked or being typed in, the hold follows the pointer. Cards and
+    // sections do that through hovering; a closing gap (a dismissed card's ghost) has no hover of its own,
+    // so moving over it re-aims the hold at the gap's point under the pointer, and moving off it hands the
+    // hold back to whatever you're now over.
+    addEventListener('pointermove', (e) => {
+      this.pointerY = e.clientY;
+      const g = this.ghostHold;
+      if (!g || this.locked_ || this.typing()) return;
+      const el = this.shadowRoot?.getElementById(`card-${g.id}`);
+      const r = el?.getBoundingClientRect();
+      if (r && r.height > 0 && e.clientY >= r.top && e.clientY <= r.bottom) {
+        g.at = e.clientY;
+        g.frac = (e.clientY - r.top) / r.height;
+        this.heldAtY = scrollY;
+      } else {
+        this.ghostHold = undefined;
+        this.takeAnchor();
+      }
+    }, { passive: true });
     addEventListener('pagehide', saveMoment);
     // The mouse in the side gutters (or the gaps between cards) hovers whatever is at the same height in the
     // middle of the column, as if the pointer were centred: the section there, else the nearest card. Only
@@ -576,10 +594,14 @@ class TopicBoard extends LitElement {
       }
       el.style.height = '';
       el.style.paddingTop = el.style.paddingBottom = '';
+      // Measure with the reply box back in the flow (while pinned it doesn't count toward the height).
+      const wasPinned = el.hasAttribute('data-growing');
+      el.removeAttribute('data-growing');
       const after = el.getBoundingClientRect().height;
       const running = this.anims.get(el);
       if (running && Math.abs(running.to - after) < 1) { // same target: let it run on
         el.style.height = `${before}px`;
+        if (wasPinned) el.setAttribute('data-growing', '');
         if (running.pFrom !== undefined) el.style.paddingTop = el.style.paddingBottom = `${this.pads.get(el.id)}px`;
         continue;
       }

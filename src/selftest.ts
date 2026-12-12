@@ -189,6 +189,7 @@ export async function runAnimSelfTest(board: Board, ms: number) {
       const problems: string[] = [];
       const t0 = performance.now();
       let seen = 0;
+      const hs: number[] = [];
       while (performance.now() - t0 < ms + 1000) {
         await frame();
         const card = cards().find((c) => !before.has(c.id));
@@ -196,10 +197,17 @@ export async function runAnimSelfTest(board: Board, ms: number) {
         if (!card || !form) continue;
         seen++;
         const f = form.getBoundingClientRect(), c = card.getBoundingClientRect();
+        hs.push(c.height);
         if (f.bottom > c.bottom + 0.5 || f.top < c.top - 0.5) { problems.push(`reply bar outside its card (clipped) at ${Math.round(performance.now() - t0)}ms`); break; }
         if (Math.abs(f.bottom - startBottom) > 1.5) { problems.push(`reply bar moved ${(f.bottom - startBottom).toFixed(1)}px`); break; }
       }
       if (!seen) problems.push('the new card never appeared');
+      // Its growth eases all the way: no jump at the end (a target measured short, then corrected).
+      const total = Math.abs(hs.at(-1)! - hs[0]!), allowed = 1 - (1 - Math.min(1, 50 / ms)) ** 3 + 0.05;
+      for (let i = 1; i < hs.length; i++) {
+        const d = Math.abs(hs[i]! - hs[i - 1]!);
+        if (d > Math.max(8, total * allowed)) { problems.push(`new card's height snapped ${d.toFixed(1)}px in one frame`); break; }
+      }
       record('starting a card keeps its reply bar visible and still', problems);
     }
   }

@@ -24,7 +24,9 @@ type Card = {
 };
 type Agent = { key: string; name: string; color: string; icon: boolean; iconV?: number; project?: string;
   status?: 'connected' | 'disconnected' | 'unresponsive'; lastSeen?: string;
-  context?: number }; // tokens in its session's context window, as its hooks module last reported
+  context?: number; // tokens in its session's context window, as its hooks module last reported
+  compact?: 'queued' | 'compacting'; // a compact the user asked for: waiting for its session to take it, or under way
+  compactError?: string }; // the last compact failed (shown for 2 minutes)
 type Settings = { settings: { key: string; label: string; restart: boolean; kind?: 'agent'; value: boolean | string | null }[]; service: boolean; serviceInstalled: boolean;
   platform: string; connect: { lan: boolean; urls: string[] } | null };
 type State = { cards: Card[]; order: string[]; dismissed?: Card[]; agents?: Record<string, Agent>;
@@ -269,16 +271,18 @@ const drafts = new Map<string, string>();
 // the moment (drafts, scroll position, what's focused or locked) is saved to sessionStorage as the page goes
 // away, however it goes (an automatic reload after a new build, ⌘R, closing the tab), and put back when it comes back.
 type PageMoment = { drafts: Record<string, string>; y: number; focus: { key: string; start: number; end: number } | null;
-  locked: { card: string; key: string | null } | null; settings?: { y: number; boardY: number; qr?: boolean } | null };
+  locked: { card: string; key: string | null } | null; settings?: { y: number; boardY: number; qr?: boolean } | null;
+  compact?: string | null }; // the compact confirmation open for this agent
 function saveMoment() {
   const root = board?.shadowRoot;
   if (!root) return;
   root.querySelectorAll('textarea').forEach((ta) => { if (ta.value) drafts.set(ta.dataset.key!, ta.value); else drafts.delete(ta.dataset.key!); });
   const active = root.activeElement as HTMLTextAreaElement | null;
   const focus = active?.tagName === 'TEXTAREA' && active.dataset.key ? { key: active.dataset.key, start: active.selectionStart, end: active.selectionEnd } : null;
-  const b = board as unknown as { locked_: PageMoment['locked']; settingsOpen: unknown; boardY: number };
+  const b = board as unknown as { locked_: PageMoment['locked']; settingsOpen: unknown; boardY: number; confirmCompact: string | null };
   const moment: PageMoment = { drafts: Object.fromEntries([...drafts].filter(([, v]) => v)), y: scrollY, focus, locked: b.locked_ ?? null,
-    settings: b.settingsOpen ? { y: scrollY, boardY: b.boardY, qr: !!(b as unknown as { qrShown: boolean }).qrShown } : null }; // Settings open (a board restart reloads the page): reopen it
+    settings: b.settingsOpen ? { y: scrollY, boardY: b.boardY, qr: !!(b as unknown as { qrShown: boolean }).qrShown } : null, // Settings open (a board restart reloads the page): reopen it
+    compact: b.confirmCompact };
   try { sessionStorage.setItem('moment', JSON.stringify(moment)); } catch {}
 }
 // A page woken up (phone unlocked, app switched back to) checks whether the page's code changed while it
@@ -321,6 +325,7 @@ function afterReload(root: ShadowRoot) {
     const b = board as unknown as { toggleSettings(): Promise<void>; qrShown: boolean; updateComplete: Promise<unknown> };
     void b.toggleSettings().then(async () => { b.qrShown = !!qr; await b.updateComplete; scrollTo(0, y); });
   } else scrollTo(0, saved.y);
+  if (saved.compact && board) (board as unknown as { confirmCompact: string | null }).confirmCompact = saved.compact;
   if (saved.locked && board) { (board as unknown as { locked_: PageMoment['locked'] }).locked_ = saved.locked; board.refocus(); }
   if (saved.focus) {
     const ta = [...root.querySelectorAll<HTMLTextAreaElement>('textarea')].find((t) => t.dataset.key === saved!.focus!.key);
@@ -360,7 +365,7 @@ function fit(ta: HTMLTextAreaElement) {
 }
 
 class TopicBoard extends LitElement {
-  static properties = { state: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, qrShown: { state: true }, barHidden: { state: true }, barLeaving: { state: true }, locked: { state: true }, settingsOpen: { state: true } };
+  static properties = { state: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, confirmCompact: { state: true }, qrShown: { state: true }, barHidden: { state: true }, barLeaving: { state: true }, locked: { state: true }, settingsOpen: { state: true } };
   // `declare`, not initialized fields: a class field would shadow Lit's reactive accessor.
   declare state: State;
   declare shown: Map<string, number>; // how many folded messages each card is showing
@@ -417,6 +422,7 @@ class TopicBoard extends LitElement {
     try { this.barHidden = !!localStorage.getItem('barHidden'); } catch { this.barHidden = false; }
     this.barLeaving = false;
     this.confirmDelete = null;
+    this.confirmCompact = null;
     this.qrShown = false;
     // A click outside every card takes the cursor out of any reply box (which held its card).
     addEventListener('pointerdown', (e) => {
@@ -478,7 +484,7 @@ class TopicBoard extends LitElement {
     const outside = (e: Event) => { if (this.pickerOpen && !e.composedPath().some((n) => n instanceof HTMLElement && n.classList.contains('picker'))) this.pickerOpen = false; };
     root.addEventListener('pointerdown', outside);
     root.addEventListener('focusin', outside);
-    addEventListener('keydown', (e) => { if (e.key === 'Escape') { this.pickerOpen = false; this.confirmDelete = null; } });
+    addEventListener('keydown', (e) => { if (e.key === 'Escape') { this.pickerOpen = false; this.confirmDelete = null; this.confirmCompact = null; } });
     // The general rule: with nothing locked or being typed in, the hold follows the pointer. Cards and
     // sections do that through hovering; a closing gap (a dismissed card's ghost) has no hover of its own,
     // so moving over it re-aims the hold at the gap's point under the pointer, and moving off it hands the
@@ -1096,6 +1102,7 @@ class TopicBoard extends LitElement {
     return html`
       <div class="tip" id="tip" role="tooltip"></div>
       ${this.deleteModal()}
+      ${this.compactModal()}
       <header class="bar ${this.barHidden ? 'gone' : ''}">
         <h1><img class="logo" src="/favicon.svg" alt="">Card Mode</h1>
         <span class="spacer"></span>
@@ -1231,6 +1238,41 @@ class TopicBoard extends LitElement {
           <button class="quiet-pill" @click=${close}>Cancel</button>
           <button class="danger-btn" @click=${async () => { close(); await post(`/api/user/deleteCard/${id}`); }}>Delete card</button>
         </div>
+      </div></div>`;
+  }
+  // Compacting an agent's session (like typing /compact there), from the compact button on its filter chip.
+  // The board queues it; the session's hooks module takes it between turns. While it waits you can call it off.
+  declare confirmCompact: string | null;
+  private compactShown?: Agent['compact']; // the phase the open compact dialog last showed
+  compactModal() {
+    const a = this.state.agents?.[this.confirmCompact ?? ''];
+    const close = () => { this.confirmCompact = null; };
+    // Left open through the compaction: once it ends, the dialog goes (rather than offering another).
+    const was = this.compactShown;
+    this.compactShown = a?.compact;
+    if (!a || (was === 'compacting' && !a.compact)) { if (this.confirmCompact) queueMicrotask(close); this.compactShown = undefined; return nothing; }
+    if (a.compact === 'compacting') return html`<div class="modal-back" @click=${close}>
+      <div class="modal" role="dialog" aria-modal="true" @click=${(e: Event) => e.stopPropagation()}>
+        <h3>Compacting ${a.name}'s context…</h3>
+        <p>Its session is compacting now (this can't be called off); the new size shows on its chip when it's done.</p>
+        <div class="modal-buttons"><button class="quiet-pill" @click=${close}>Close</button></div>
+      </div></div>`;
+    const ask = async (body: object) => { close(); rec('compact', { agent: a.key, ...body }); await post(`/api/user/compact/${a.key}`, body); };
+    const size = a.context === undefined ? '' : ` (now ${Math.round(a.context / 1000)}k tokens)`;
+    return html`<div class="modal-back" @click=${close}>
+      <div class="modal" role="dialog" aria-modal="true" @click=${(e: Event) => e.stopPropagation()}>
+        <h3>Compact ${a.name}'s context?</h3>
+        ${a.compact === 'queued'
+          ? html`<p>Already asked: waiting for ${a.name}'s session to pick it up, which it does between turns.</p>
+            <div class="modal-buttons">
+              <button class="quiet-pill" @click=${close}>Keep waiting</button>
+              <button class="quiet-pill" @click=${() => void ask({ cancel: true })}>Don't compact</button>
+            </div>`
+          : html`<p>Like typing /compact in its session: the conversation so far is replaced by a summary, freeing room${size}. It happens between turns; ${a.name} carries on afterwards.</p>
+            <div class="modal-buttons">
+              <button class="quiet-pill" @click=${close}>Cancel</button>
+              <button class="modal-go" @click=${() => void ask({})}>Compact</button>
+            </div>`}
       </div></div>`;
   }
   // The Dismissed view's cards; one you're bringing back stays in its place until the view switches.
@@ -1656,11 +1698,24 @@ class TopicBoard extends LitElement {
       this.agentFilter = a;
       try { localStorage.setItem('projectFilter', p ?? ''); localStorage.setItem('agentFilter', a ?? ''); } catch {}
     };
-    const agentChip = (a: (typeof agents)[number]) => html`<button
+    // The context figure after the name; while a compact is pending, that instead (until the new figure arrives).
+    // (A spinner, not words: the sidebar has no room for "compacting…" beside a name.)
+    const ctx = (a: (typeof agents)[number]) => a.compact
+      ? html`<span class="ctx compacting" data-tip=${a.compact === 'queued' ? `Compacting… (waiting for ${a.name}'s session to be between turns)` : `Compacting… (${a.name}'s session is on it)`}><span class="msym">progress_activity</span></span>`
+      : html`${a.context === undefined ? nothing
+        : html`<span class="ctx" data-tip=${`${a.name}'s context: ${a.context.toLocaleString()} tokens`}>(${Math.round(a.context / 1000)}k)</span>`}${a.compactError
+        ? html`<span class="ctx compact-failed" data-tip=${`Compact failed: ${a.compactError}`}><span class="msym">error</span></span>` : nothing}`;
+    // Each connected agent's chip has a compact button at its end: a button of its own beside the chip, so the
+    // chip's click still filters. Sidebar: shown on hover or focus, or with the agent picked (always on touch
+    // screens). Phone rows, which have no room to spare: only beside the picked agent (tap it, then compact).
+    const compactButton = (a: (typeof agents)[number]) => a.status === 'disconnected' ? nothing
+      : html`<button class="chip-act" aria-label=${`Compact ${a.name}'s context`}
+        data-tip=${a.compact ? 'Compacting…' : `Compact ${a.name}'s context…`}
+        @click=${() => { this.confirmCompact = a.key; }}><span class="msym">compress</span></button>`;
+    const agentChip = (a: (typeof agents)[number]) => html`<span class="agent-item ${this.agentFilter === a.key ? 'on' : ''}"><button
       class="chip agent-chip ${this.agentFilter === a.key ? 'on' : ''} ${a.status === 'disconnected' ? 'off' : ''}" style=${themeStyle(a)}
       data-tip=${a.status === 'disconnected' ? 'Disconnected: its listener stopped' : nothing}
-      @click=${() => (this.agentFilter === a.key ? set(null, null) : set(a.project ?? null, a.key))}>${agentIcon(a)}<span class="chip-name">${a.name}</span>${a.context === undefined ? nothing
-        : html`<span class="ctx" data-tip=${`${a.name}'s context: ${a.context.toLocaleString()} tokens`}>(${Math.round(a.context / 1000)}k)</span>`}</button>`;
+      @click=${() => (this.agentFilter === a.key ? set(null, null) : set(a.project ?? null, a.key))}>${agentIcon(a)}<span class="chip-name">${a.name}</span>${ctx(a)}</button>${compactButton(a)}</span>`;
     const projectChip = (p: string) => html`<button class="chip ${this.projectFilter === p && !this.agentFilter ? 'on' : ''}"
       @click=${() => (this.projectFilter === p && !this.agentFilter ? set(null, null) : set(p, null))}>${this.projectMark(p)}<span class="chip-name">${p}</span></button>`;
     const allChip = html`<button class="chip all ${this.projectFilter || this.agentFilter ? '' : 'on'}" @click=${() => set(null, null)}>All projects</button>`;
@@ -1930,6 +1985,20 @@ class TopicBoard extends LitElement {
     .agent-chip.on, .agent-chip.on:hover { background: var(--fg); color: var(--bg); border-color: var(--fg); }
     .chip img { width: 18px; height: 18px; }
     .chip .ctx { margin-left: -2px; color: var(--muted); opacity: .75; font-variant-numeric: tabular-nums; }
+    /* An agent's chip and its compact button (sidebar: on hover/focus/picked, always on touch screens; phone rows:
+       only beside the picked agent, so the rows keep their room). */
+    .agent-item { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; min-width: 0; }
+    .chip-act { flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted);
+      display: inline-grid; place-items: center; cursor: pointer; opacity: 0; }
+    .chip-act .msym { font-size: 17px; }
+    .agent-item:hover .chip-act, .agent-item.on .chip-act, .chip-act:focus-visible { opacity: 1; }
+    .filter-agents .agent-item:not(.on) .chip-act { display: none; }
+    .chip-act:hover { background: var(--chip); color: var(--fg); }
+    .chip .ctx.compacting { display: inline-grid; place-items: center; opacity: 1; }
+    .chip .ctx.compact-failed { display: inline-grid; place-items: center; }
+    .chip .ctx.compact-failed .msym { font-size: 15px; }
+    .chip .ctx.compacting .msym { font-size: 15px; animation: stamp-spin 1.2s linear infinite; }
+    @media (hover: none) { .chip-act { opacity: .85; } }
     .filter-bar + .filter-bar { margin-top: 6px; }
     /* Funnel rows: project chip in the first column, its agents wrapping in the second (so they indent past it). */
     .filter-grid { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 8px; align-items: start; }
@@ -2018,6 +2087,7 @@ class TopicBoard extends LitElement {
     .agent-warn.bad { border-color: #e05252; color: #e05252; }
     .agent-warn .msym { font-size: 15px; }
     .corner.danger, .danger-btn { background: #c93c3c; color: #fff; border: 0; }
+    .modal-go { background: var(--fg); color: var(--bg); border: 0; height: 32px; padding: 0 14px; border-radius: 6px; font: inherit; font-size: 13px; cursor: pointer; }
     .danger-btn { height: 32px; padding: 0 14px; border-radius: 6px; font: inherit; font-size: 13px; cursor: pointer; }
     .menu li.off { opacity: .5; cursor: not-allowed; }
     .menu li.off .off-icon { margin-left: auto; font-size: 16px; color: #e05252; }
@@ -2243,6 +2313,7 @@ class TopicBoard extends LitElement {
          and across to each agent; the last one's line turns the corner (rounded) instead of carrying on. */
       .side-filters .tree-row { --tree-line: color-mix(in srgb, var(--muted) 55%, var(--bg)); position: relative; box-sizing: border-box; width: 100%; padding-left: 36px; display: flex; }
       .side-filters .tree-row .agent-chip { max-width: 100%; }
+      .side-filters .agent-item .chip { flex: 0 1 auto; min-width: 0; }
       .side-filters .tree-row::before { content: ''; position: absolute; left: 18px; top: -6px; bottom: -1px; border-left: 1.5px solid var(--tree-line); }
       .side-filters .tree-row::after { content: ''; position: absolute; left: 18px; top: 50%; width: 14px; border-top: 1.5px solid var(--tree-line); }
       .side-filters .tree-row.last::before { bottom: auto; height: calc(50% + 6px); border-bottom: 1.5px solid var(--tree-line); border-bottom-left-radius: 7px; width: 14px; }

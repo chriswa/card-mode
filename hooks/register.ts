@@ -118,6 +118,73 @@ async function reportContext($: EngineInterface) {
 }
 const reportSoon = ($: EngineInterface) => void reportContext($).catch(() => {})
 
+// Compacting from the board: the user asks on the page (the agent's chip in the filter), the board queues
+// it, and this module, polling while the session is between turns, runs `$.session.compact()` (what
+// /compact does) and tells the board how it went. Polling, because a board agent spends most of its
+// time idle (its `board next` listener runs in the background, no turn open), and nothing else wakes
+// this module then. A turn of the main loop holds polling off, since compacting rejects mid-turn; a
+// request that arrives during one is taken right after it ends.
+const COMPACT_POLL_MS = 3000
+const COMPACT_TRIES = 3 // a compact that rejects (a turn began just then) is tried again, this many times in all
+let compactTimer: { cancel: () => void } | undefined
+let turnStarted = 0 // when the main loop's open turn began (0: none open); a turn that never reported its end stops holding polls off after 30 minutes
+let polling = false
+const tries = new Map<string, number>() // request id -> compacts attempted
+
+async function boardCall(where: NonNullable<ReturnType<typeof boardAgent>>, $: EngineInterface, method: string, body?: object) {
+  const res = await $.http.fetch(`${where.origin}/api/agent/compact${method === 'GET' ? `?agent=${encodeURIComponent(where.agent)}` : ''}`, {
+    method,
+    headers: { 'content-type': 'application/json', 'x-card-mode-token': where.token },
+    ...(body ? { body: JSON.stringify({ agent: where.agent, ...body }) } : {}),
+  })
+  return res.ok ? (JSON.parse(res.text || '{}') as { request?: { id: string } | null }) : {}
+}
+
+// One look at the board: is a compact waiting for this session? If so, run it and report back.
+async function checkCompact($: EngineInterface) {
+  if (polling || (turnStarted !== 0 && Date.now() - turnStarted < 30 * 60000)) return
+  const where = boardAgent(await read($, boardUrl))
+  if (where === null) return
+  polling = true
+  try {
+    const id = (await boardCall(where, $, 'GET')).request?.id
+    if (!id) return
+    const tried = (tries.get(id) ?? 0) + 1
+    tries.set(id, tried)
+    if (tried === 1) await boardCall(where, $, 'POST', { id, phase: 'started' })
+    let result
+    try {
+      result = await $.session.compact()
+    } catch (err) {
+      if (tried < COMPACT_TRIES) return // most likely a turn began; the next look tries again
+      tries.delete(id)
+      await boardCall(where, $, 'POST', { id, error: err instanceof Error ? err.message : String(err) })
+      return
+    }
+    tries.delete(id)
+    if (result.skip !== undefined) {
+      await boardCall(where, $, 'POST', { id, error: `skipped: ${result.skip}` })
+      return
+    }
+    const tokens = result.tokensAfter ?? (await $.session.usage()).context.tokens
+    await boardCall(where, $, 'POST', { id, done: true, ...(tokens === undefined ? {} : { tokens }) })
+  } finally {
+    polling = false
+  }
+}
+const checkCompactSoon = ($: EngineInterface) => void checkCompact($).catch(() => {})
+
+// The poll's timer, started by whichever hook runs first in this copy of the module (a hot reload drops
+// the old copy's timers, and `session.start` doesn't fire again then).
+function pollCompacts($: EngineInterface) {
+  if (compactTimer !== undefined) return
+  try {
+    compactTimer = $.clock.every(COMPACT_POLL_MS, () => checkCompactSoon($))
+  } catch {
+    // no clock: compacts are still picked up at the end of each turn
+  }
+}
+
 // Each consumer clears the flag, so one discarded reply yields one denial.
 async function takePending($: EngineInterface) {
   if (!(await read($, pending))) return false
@@ -157,6 +224,7 @@ export const register: Register = on => {
       },
     })
     if (await read($, muted)) $.ui.status(statusText(await read($, boardUrl)))
+    pollCompacts($)
     return next(e)
   })
 
@@ -180,21 +248,40 @@ export const register: Register = on => {
     if (await read($, muted)) {
       if (url) await mute($, url) // a new board link still reaches the status line
       reportSoon($)
+      pollCompacts($)
       return { result: alreadyMuted }
     }
     const how = typeof e.channel === 'string' ? e.channel : ''
     await mute($, url)
     reportSoon($)
+    pollCompacts($)
     return { result: mutedNotice(how.trim()) }
   })
 
   // After each of the main loop's turns, the board hears this session's context usage (once the
   // mute tool has named the board agent; muted or not, since an unmuted agent is still on the board).
   // Not awaited: the turn never waits on the board.
+  // A compact the board asked for meanwhile is taken just after the turn, once the session is between turns.
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
-    if (e.agentId === undefined) reportSoon($)
+    if (e.agentId === undefined) {
+      turnStarted = 0
+      reportSoon($)
+      pollCompacts($)
+      try {
+        $.clock.after(500, () => checkCompactSoon($))
+      } catch {}
+    }
     return done
+  })
+
+  // The main loop's turn: no compacting until it ends.
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined) {
+      turnStarted = Date.now()
+      pollCompacts($)
+    }
+    return next(e)
   })
 
   // Mutes a spawned session from its first prompt, and tells Claude about a reply

@@ -1,4 +1,4 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 
 // Everything beneath the plugin is stubbed: these hooks stand for the engine.
 const engine = (on: any, statuses: (string | undefined)[]) => {
@@ -88,6 +88,95 @@ test("a subagent's turn reports nothing, nor does a link without the token", asy
   expect(sent.length).toBe(0)
   await $.tool.call({ tool: 'mcp__card-mode__mute_text_output', url: 'http://127.0.0.1:48231/?agent=juniper' } as any)
   await $.turn.complete(turn)
+  await settle()
+  expect(sent.length).toBe(0)
+})
+
+// Compacting from the board: a mocked clock drives the poll; the board's answers and the compaction are stubbed.
+const compacting = (on: any, board: { queued: string[]; sent: any[] }, compact: () => any) => {
+  engine(on, [])
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 125432, window: 200000, percent: 63 }, rateLimits: [] } }))
+  on('turn.complete', (_: unknown, e: any) => ({ text: e.answer }))
+  const clock = mock.clock(on)
+  const calls = { compacts: 0 }
+  on('http.fetch', (_: unknown, e: any) => {
+    if (!String(e.url).includes('/api/agent/compact')) return { value: { status: 200, ok: true, headers: {}, text: '{}' } }
+    if (e.init?.method === 'GET') {
+      const id = board.queued[0]
+      return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ request: id ? { id } : null }) } }
+    }
+    const b = JSON.parse(e.init.body)
+    board.sent.push(b)
+    if (b.done || b.error) board.queued.shift()
+    return { value: { status: 200, ok: true, headers: {}, text: '{}' } }
+  })
+  on('session.compact', () => { calls.compacts++; return compact() })
+  on('turn.start', () => ({ turnId: 't1' }))
+  return { clock, calls }
+}
+const linked = async ($: any) => {
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__card-mode__mute_text_output', url: 'http://127.0.0.1:48231/?t=tok&agent=juniper' } as any)
+}
+
+test('a compact the user asked for on the board is run while idle, and the board hears the new size', async ($, on) => {
+  const board = { queued: ['x1'], sent: [] as any[] }
+  const { clock, calls } = compacting(on, board, () => ({ messages: [{ role: 'user', text: 'the summary', toolUses: [], toolResults: [] }], tokensBefore: 150000, tokensAfter: 30000 }))
+  await linked($)
+  await clock.advance(3000)
+  await settle()
+  expect(calls.compacts).toBe(1)
+  expect(board.sent).toEqual([
+    { agent: 'juniper', id: 'x1', phase: 'started' },
+    { agent: 'juniper', id: 'x1', done: true, tokens: 30000 },
+  ])
+  await clock.advance(6000)
+  await settle()
+  expect(calls.compacts).toBe(1) // taken once
+})
+
+test('no compact mid-turn: it waits for the turn to end', async ($, on) => {
+  const board = { queued: ['x2'], sent: [] as any[] }
+  const { clock, calls } = compacting(on, board, () => ({ messages: [{ role: 'user', text: 'the summary', toolUses: [], toolResults: [] }], tokensAfter: 1000 }))
+  await linked($)
+  await $.turn.start({ text: 'hi', turnId: 't1' } as any)
+  await clock.advance(9000)
+  await settle()
+  expect(calls.compacts).toBe(0)
+  await $.turn.complete(turn)
+  await clock.advance(500)
+  await settle()
+  expect(calls.compacts).toBe(1)
+  expect(board.sent.at(-1)).toEqual({ agent: 'juniper', id: 'x2', done: true, tokens: 1000 })
+})
+
+test('a compaction a hook skips is reported as a failure', async ($, on) => {
+  const board = { queued: ['x3'], sent: [] as any[] }
+  const { clock } = compacting(on, board, () => ({ skip: 'not now' }))
+  await linked($)
+  await clock.advance(3000)
+  await settle()
+  expect(board.sent.at(-1)).toEqual({ agent: 'juniper', id: 'x3', error: 'skipped: not now' })
+})
+
+test('a compaction that keeps failing is tried three times, then reported', async ($, on) => {
+  const board = { queued: ['x4'], sent: [] as any[] }
+  const { clock, calls } = compacting(on, board, () => { throw new Error('boom') })
+  await linked($)
+  for (let i = 0; i < 4; i++) { await clock.advance(3000); await settle() }
+  expect(calls.compacts).toBe(3)
+  expect(board.sent[0]).toEqual({ agent: 'juniper', id: 'x4', phase: 'started' })
+  expect(board.sent.length).toBe(2)
+  expect(board.sent[1]?.id).toBe('x4')
+  expect(typeof board.sent[1]?.error).toBe('string')
+})
+
+test('without a board link the poll asks the board nothing', async ($, on) => {
+  const sent: any[] = []
+  reporting(on, sent)
+  const clock = mock.clock(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.advance(9000)
   await settle()
   expect(sent.length).toBe(0)
 })

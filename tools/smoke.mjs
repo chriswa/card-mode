@@ -154,6 +154,30 @@ try {
   ok((await post('/api/agent/context', { agent: 'alice', tokens: 'lots' })).status === 400, '…and a figure that is not a number');
   ok((await fetch(base + '/api/agent/context', { method: 'POST', body: '{"agent":"alice","tokens":1}' })).status === 401, '…and a report without the token');
 
+  // Compacting from the board: the page asks, the session's hooks module polls, starts, reports
+  const pollCompact = async (k) => (await (await fetch(`${base}/api/agent/compact?agent=${k}`, authed())).json()).request;
+  ok((await pollCompact('alice')) === null, 'no compact waiting until the user asks');
+  ok((await fetch(base + '/api/user/compact/alice', { method: 'POST', body: '{}' })).status === 401, 'asking for a compact needs the token');
+  ok((await post('/api/user/compact/nobody', {})).status === 404, '…and a known agent');
+  const compactAsked = await (await post('/api/user/compact/alice', {})).json();
+  ok((await state()).agents.alice.compact === 'queued', 'a compact asked for shows as queued on the agent');
+  ok((await pollCompact('alice'))?.id === compactAsked.id && (await pollCompact('bob')) === null, "the agent's session sees it (only that agent's)");
+  ok((await (await post('/api/user/compact/alice', {})).json()).id === compactAsked.id, 'asking again while one waits queues no second');
+  await post('/api/agent/compact', { agent: 'alice', id: compactAsked.id, phase: 'started' });
+  ok((await state()).agents.alice.compact === 'compacting', 'started: the state says compacting');
+  await post('/api/user/compact/alice', { cancel: true });
+  ok((await state()).agents.alice.compact === 'compacting', 'a compact already under way is not cancelled');
+  await post('/api/agent/compact', { agent: 'alice', id: compactAsked.id, done: true, tokens: 31000 });
+  ok(!('compact' in (await state()).agents.alice) && (await state()).agents.alice.context === 31000, 'done: no longer pending, and the new context size is shown');
+  const again = await (await post('/api/user/compact/alice', {})).json();
+  await post('/api/agent/compact', { agent: 'alice', id: again.id, error: 'skipped: busy' });
+  ok((await state()).agents.alice.compactError === 'skipped: busy' && !('compact' in (await state()).agents.alice), 'a failure is reported on the agent');
+  const third = await (await post('/api/user/compact/alice', {})).json();
+  ok(!('compactError' in (await state()).agents.alice), 'asking again clears the failure');
+  await post('/api/user/compact/alice', { cancel: true });
+  ok((await pollCompact('alice')) === null && !('compact' in (await state()).agents.alice), 'a queued compact can be cancelled');
+  ok((await (await post('/api/agent/compact', { agent: 'alice', id: third.id, done: true })).json()).stale === true, "a cancelled request's late report changes nothing");
+
   // A newly registered agent isn't forgotten before it has made a card or listened (the board may have been up for hours).
   board('fresh', 'register', '--name', 'Fresh');
   ok((await (await fetch(base + '/api/state', authed())).json()).agents.fresh?.status === 'connected', 'a newly registered agent counts as connected');

@@ -103,6 +103,9 @@ again to bring the bar back).
 - **Filter**: show one project's cards or one agent's: "All projects", then
   each project with its agents under it (on a phone, beside it). With an agent
   picked, new cards go to that agent. Tap the picked one again for all projects.
+  An agent's chip shows how full its session's context is ("(125k)"); the
+  button at its end (on hover in the sidebar; on a phone, beside the picked
+  agent) **compacts** that session, as if you typed `/compact` there.
 - **Fold all / unfold all** (⌥F): folds every card you can see to its title
   row, or opens them all. Click a card's title to fold just that one.
 - **Trash**: the Dismissed view, a page of your recently dismissed cards. Reply
@@ -175,7 +178,7 @@ MIT: use it, change it, remix it. See `LICENSE`.
 | Path | What it is |
 | --- | --- |
 | `skills/card-mode/SKILL.md` | The `/card-mode` skill: how an agent works the board |
-| `hooks/register.ts` | Mutes the terminal while Card Mode is on, with the board link in the status line |
+| `hooks/register.ts` | Mutes the terminal while Card Mode is on, with the board link in the status line; reports the session's context size to the board and compacts it when you ask from the board |
 | `server.mjs` | The board server (Node, no dependencies) |
 | `tools/board.mjs` | The agent's command-line tool (`board --help`) |
 | `public/` | The page; `public/app.js` is built from `src/client.ts` |

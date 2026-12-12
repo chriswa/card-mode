@@ -6,7 +6,8 @@ declare module 'claude-code' {
       // A reply was discarded and Claude has not been told yet.
       pending: boolean
       // The board link this session's cards are at, shown in the status line while muted. Its `t` and
-      // `agent` also say where to report the session's context usage after each turn.
+      // `agent` also say where to report the session's context usage after each turn, and where to poll for
+      // compacts the user asks for on the board.
       url: string
     }
   }

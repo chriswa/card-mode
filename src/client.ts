@@ -1701,8 +1701,13 @@ class TopicBoard extends LitElement {
     .card.turn { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
     .card.turn .reply textarea { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
     /* Only cards waiting on the user are at full strength (and whichever one is focused). */
-    main > .card { transition: opacity .2s ease; } /* dimming and undimming fade, not snap */
-    main > .card:not(.starter):not(.turn):not(.proposed), main > .card.summarizing { opacity: .45; } /* summarizing is the agent working too */ /* agent's turn: dim, even under the mouse */
+    /* Dimming fades the card's contents and blends its colours toward the page, but the card itself stays opaque,
+       so a card gliding behind it never shows through. */
+    main > .card, main > .card > * { transition: opacity .2s ease, background-color .2s ease, border-color .2s ease; } /* fade, not snap */
+    main > .card:not(.starter):not(.turn):not(.proposed), main > .card.summarizing { /* summarizing is the agent working too; agent's turn: dim, even under the mouse */
+      background-color: color-mix(in srgb, var(--card-tint, var(--card)) 45%, var(--bg));
+      border-color: color-mix(in srgb, var(--line) 45%, var(--bg)); }
+    main > .card:not(.starter):not(.turn):not(.proposed) > *, main > .card.summarizing > * { opacity: .45; }
     /* Focused (hovered or typed in): a column of triangles down each side, pointing in. */
     .card { position: relative; }
     .card.selected { z-index: 3; } /* gliding cards pass behind the one you're on */
@@ -1753,7 +1758,8 @@ class TopicBoard extends LitElement {
       mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7.5' height='12'%3E%3Cpolygon points='7.5,0 0,6 7.5,12'/%3E%3C/svg%3E"); }
     .gone { margin-top: 18px; display: flex; flex-direction: column; gap: 10px; }
     .gone .fold { align-self: flex-start; font-size: 13px; color: var(--muted); }
-    .card.dismissed { opacity: .6; }
+    .card.dismissed { background-color: color-mix(in srgb, var(--card-tint, var(--card)) 60%, var(--bg)); }
+    .card.dismissed > * { opacity: .6; }
     .settings { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin-top: 18px; }
     .settings h3 { margin: 10px 0 0; font-size: 15px; }
     .themes { display: flex; gap: 12px; }
@@ -1832,7 +1838,7 @@ class TopicBoard extends LitElement {
     .card.ghost { padding: 0; border: 0; background: none; margin-top: -14px; pointer-events: none; } /* see closeGhosts */
     article { scroll-margin-top: 64px; }
     /* The new-topic box: dashed, and tinted with the chosen agent's colour (the colour the new card will be). */
-    .card.starter { background: var(--card-tint, none); border-style: dashed; padding: 8px 10px; margin-bottom: 14px; } /* twice the usual gap below it */
+    .card.starter { background: var(--card-tint, var(--bg)); border-style: dashed; padding: 8px 10px; margin-bottom: 14px; } /* twice the usual gap below it */
     .card.starter .reply { margin-top: 0; }
     .head { display: flex; align-items: flex-start; gap: 8px; min-height: 30px; }
     .head h2 { font-size: 15px; margin: 0; flex: 1; line-height: 24px; padding-top: 4px; }

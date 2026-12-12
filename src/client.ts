@@ -2132,7 +2132,7 @@ class TopicBoard extends LitElement {
       .side-filters .chip { max-width: 100%; box-sizing: border-box; flex: none; }
       .side-filters .chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
       .side-filters .chip > :not(.chip-name) { flex: none; }
-      .side-filters .agent-chip { margin-left: 20px; max-width: calc(100% - 20px); }
+      .side-filters .agent-chip { margin-left: 36px; max-width: calc(100% - 36px); } /* well in from their project: whose they are reads at a glance */
       .side-filters .agent-chip.off { opacity: .5; }
       .side-filters > .chip:not(.agent-chip, .all), .side-filters .filter-none { margin-top: 7px; }
       .side-filters .filter-none { padding: 0 2px; height: 26px; }

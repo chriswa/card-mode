@@ -253,14 +253,16 @@ const drafts = new Map<string, string>();
 // the moment (drafts, scroll position, what's focused or locked) is saved to sessionStorage as the page goes
 // away, however it goes (an automatic reload after a new build, ⌘R, closing the tab), and put back when it comes back.
 type PageMoment = { drafts: Record<string, string>; y: number; focus: { key: string; start: number; end: number } | null;
-  locked: { card: string; key: string | null } | null };
+  locked: { card: string; key: string | null } | null; settings?: { y: number; boardY: number } | null };
 function saveMoment() {
   const root = board?.shadowRoot;
   if (!root) return;
   root.querySelectorAll('textarea').forEach((ta) => { if (ta.value) drafts.set(ta.dataset.key!, ta.value); else drafts.delete(ta.dataset.key!); });
   const active = root.activeElement as HTMLTextAreaElement | null;
   const focus = active?.tagName === 'TEXTAREA' && active.dataset.key ? { key: active.dataset.key, start: active.selectionStart, end: active.selectionEnd } : null;
-  const moment: PageMoment = { drafts: Object.fromEntries([...drafts].filter(([, v]) => v)), y: scrollY, focus, locked: (board as unknown as { locked_: PageMoment['locked'] }).locked_ ?? null };
+  const b = board as unknown as { locked_: PageMoment['locked']; settingsOpen: unknown; boardY: number };
+  const moment: PageMoment = { drafts: Object.fromEntries([...drafts].filter(([, v]) => v)), y: scrollY, focus, locked: b.locked_ ?? null,
+    settings: b.settingsOpen ? { y: scrollY, boardY: b.boardY } : null }; // Settings open (a board restart reloads the page): reopen it
   try { sessionStorage.setItem('moment', JSON.stringify(moment)); } catch {}
 }
 function reloadPage() {
@@ -284,7 +286,11 @@ function afterReload(root: ShadowRoot) {
   }
   for (const [k, v] of Object.entries(saved.drafts)) drafts.set(k, v);
   root.querySelectorAll('textarea').forEach((ta) => { const v = saved!.drafts[ta.dataset.key!]; if (v) { ta.value = v; fit(ta); } });
-  scrollTo(0, saved.y);
+  if (saved.settings && board) {
+    const { y, boardY } = saved.settings;
+    scrollTo(0, boardY);
+    void (board as unknown as { toggleSettings(): Promise<void> }).toggleSettings().then(() => scrollTo(0, y));
+  } else scrollTo(0, saved.y);
   if (saved.locked && board) { (board as unknown as { locked_: PageMoment['locked'] }).locked_ = saved.locked; board.refocus(); }
   if (saved.focus) {
     const ta = [...root.querySelectorAll<HTMLTextAreaElement>('textarea')].find((t) => t.dataset.key === saved!.focus!.key);

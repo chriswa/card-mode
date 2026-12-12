@@ -46,10 +46,6 @@ then `/card-mode` again)? Keep that key, name and colour; don't register again
 under a new name. Skip to giving the link and muting.
 
 Use the name the user already knows you by:
-- Inside a terminal multiplexer (`$TERMINAL_ID` set):
-  `eval "$TERMINAL_CLI agent-name \"$TERMINAL_ID\""` — use that name
-  if it has one; if it prints `{}`, pick a name and
-  `eval "$TERMINAL_CLI set-agent-name \"$TERMINAL_ID\" <Name> --gender feminine|masculine"`.
 - On voice (`/voice`): the same name as there.
 - Otherwise a distinctive two- or three-syllable name not already on the board
   (`board cards` lists every card with its `agent`).

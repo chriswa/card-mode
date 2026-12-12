@@ -11,12 +11,11 @@ things can be in flight at once without one long, tangled chat:
 - What you're looking at never moves or changes under you: the part of a card
   under your mouse (a message, the body, the reply box), the part you clicked
   (held until you click outside the cards), or the reply box you're typing in.
-  Everything else updates and re-sorts around it. Teeth beside the card mark
-  what's held.
+  Everything else updates, re-sorts and animates around it.
 - Several Claude sessions can share one board, each with its own name, colour
-  and icon. `?agent=<name>` in the URL shows just one of them. There is one
-  board per computer: sessions from every project show up on it, told apart by
-  agent name.
+  and icon, and optionally a project (with its own icon). There is one board per
+  computer: sessions from every project show up on it, and you can filter by
+  project or agent.
 
 While Card Mode is on, the session's plain-text replies are muted in the
 terminal, so Claude talks to you only on the board. The status line shows the
@@ -77,6 +76,37 @@ of the board (pick which agent it's for).
 - In its own window: in Chrome, ⋮ → Cast, save and share → **Install page as
   app** gives Card Mode a window, a Dock icon and a ⌘-Tab entry.
 
+### The board
+
+The top bar, left to right:
+
+- **Funnel**: filter by project and by agent. With an agent picked, new cards
+  go to that agent.
+- **Fold all / unfold all** (⌥F): folds every card you can see to its title
+  row, or opens them all. Click a card's title to fold just that one.
+- **Trash**: the Dismissed view, a page of your recently dismissed cards. Reply
+  to one there and it comes back to your board, and the board takes you with it.
+- **Bug** (⌥B): something on the page looked wrong? Press it right away. It
+  files the page's last 3 seconds (pointer, scrolling, every card's position)
+  with the board and hands it to an agent on a "Bug report filed" card.
+- **Gear**: Settings.
+
+On the cards:
+
+- **Priority**: every card shows one (P5 by default; lower comes first). Click
+  it and type a digit, 0 to 9, to change it; the card re-sorts at once. Agents
+  pick P4–P9 themselves and only go higher when you ask.
+- **Summarize** folds a long thread into the card; **Dismiss** puts a card away
+  (it flies off to the right). A card the agent thinks is finished shows a
+  striped "Ready to dismiss" bar.
+- **New Card** at the top starts a topic with the agent you pick; **Send &
+  dismiss** hands it over without keeping a card.
+- **Snooze**: ask the agent ("snooze this until tomorrow 9am"). A snoozed card
+  moves to a Snoozed section with a white bar saying until when, and comes back
+  by itself.
+- Drafts, folded cards, filters, the scroll position and what you're typing in
+  all survive a reload.
+
 ### On your phone
 
 The board can also listen on your local network (same Wi-Fi, or Tailscale):
@@ -113,7 +143,9 @@ leave this off (the board speaks plain HTTP).
 | `server.mjs` | The board server (Node, no dependencies) |
 | `tools/board.mjs` | The agent's command-line tool (`board --help`) |
 | `public/` | The page; `public/app.js` is built from `src/client.ts` |
-| `samples/` | Example A2UI questions and card bodies |
+| `samples/` | Example A2UI questions and card bodies; `seed.sh` fills a board with sample cards |
+| `tools/smoke.mjs` | The end-to-end test (`npm test`) |
+| `tools/anim-test.mjs`, `src/selftest.ts` | In-browser checks of the animations and the scroll lock |
 
 ## Hacking on it
 
@@ -145,6 +177,7 @@ Checks:
 
 ```bash
 npm test                  # end-to-end checks on a private board (its own port and data)
+node tools/anim-test.mjs  # prints a link: open it in Chrome to run the animation checks (slow, linear)
 claude plugin test .      # the terminal mute's tests
 claude plugin validate .  # the plugin manifest and hooks module
 ```

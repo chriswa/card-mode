@@ -78,6 +78,11 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
 - **Context size per agent**: the hooks module reports `$.session.usage().context.tokens`
   after each main turn to `POST /api/agent/context` (board URL, token and agent key read from
   the link the skill gave the mute tool); in memory only; shown as "(125k)" on filter chips.
+- **Compact from the board**: the button at an agent chip's end (modal confirm) posts
+  `/api/user/compact/<agent>`; the server queues it in memory (`compact: queued|compacting` on the
+  agent, `compactError` for 2 min, gives up after 10). The hooks module polls `GET /api/agent/compact`
+  every 3s on a `$.clock.every` timer (idle agents have no turn to hook; held off mid-turn, since
+  `$.session.compact()` rejects then), compacts, and reports back with the new size. Agents never hear of it.
 
 ## Page behaviour the owner cares about
 

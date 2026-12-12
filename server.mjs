@@ -92,7 +92,8 @@ function publicState() {
   // iconV: when the agent's icon file last changed, so the page asks for the new one (same URL, else cached).
   const iconV = (k) => { try { return Math.round(fs.statSync(path.join(ICONS, `${k}.png`)).mtimeMs); } catch { return undefined; } };
   const agentsOut = Object.fromEntries(Object.entries(agents).map(([k, a]) => [k, { ...a, status: agentStatus(k), lastSeen: new Date(liveOf(k).seen).toISOString(),
-    ...((liveOf(k).context ?? a.context) !== undefined ? { context: liveOf(k).context ?? a.context } : {}), ...(a.icon ? { iconV: iconV(k) } : {}) }]));
+    ...((liveOf(k).context ?? a.context) !== undefined ? { context: liveOf(k).context ?? a.context } : {}), ...(a.icon ? { iconV: iconV(k) } : {}),
+    ...(liveOf(k).compact ? { compact: liveOf(k).compact.phase } : {}), ...(liveOf(k).compactError ? { compactError: liveOf(k).compactError.text } : {}) }]));
   return { cards: state.cards.filter((c) => !c.dismissed), order: state.order, dismissed, agents: agentsOut, projects: state.projects ?? {},
     settings: { cardIcons: config.cardIcons === true, teeth: config.teeth === true, bugAgent: settingValue('bugAgent') }, stamping: [...drawing] };
 }
@@ -124,7 +125,7 @@ function broadcast() {
 // working on them); otherwise disconnected. A connected agent that has left a message of yours unread for
 // 2 minutes is unresponsive.
 // Disconnected agents with no open cards are forgotten after 10 minutes; `board leave` says goodbye now.
-const live = new Map(); // agent key -> { polls, seen (ms), acted (ms), context (tokens) }
+const live = new Map(); // agent key -> { polls, seen (ms), acted (ms), context (tokens), compact, compactError }
 const STARTED = Date.now();
 const liveOf = (k) => live.get(k) ?? live.set(k, { polls: 0, seen: STARTED, acted: STARTED }).get(k);
 function agentStatus(k) {
@@ -169,8 +170,19 @@ setInterval(() => {
     const open = state.cards.some((c) => !c.dismissed && c.agent === k);
     if (agentStatus(k) === 'disconnected' && !open && (l.left || t - l.seen > 10 * 60000)) { note(`forgot agent ${k} (no open cards${l.left ? ', said leave' : ', quiet 10 min'})`); delete state.agents[k]; live.delete(k); save(); }
   }
+  // A compact nobody picked up (the session's hooks module isn't running: an old plugin, or the session
+  // closed) or never reported back gives up after 10 minutes; a failure is shown for 2.
+  let expired = false;
+  for (const [k, l] of live) {
+    if (l.compact && t - l.compact.at > 10 * 60000) {
+      l.compactError = { text: l.compact.phase === 'queued' ? 'its session never picked the request up' : 'its session never said how it went', at: t };
+      note(`compact for ${k} gave up: ${l.compactError.text}`);
+      delete l.compact; expired = true;
+    }
+    if (l.compactError && t - l.compactError.at > 2 * 60000) { delete l.compactError; expired = true; }
+  }
   const now = JSON.stringify(Object.keys(state.agents).map((k) => [k, agentStatus(k)]));
-  if (now !== lastStatuses) { lastStatuses = now; broadcast(); }
+  if (now !== lastStatuses || expired) { lastStatuses = now; broadcast(); }
 }, 5000).unref();
 
 // ---------- the agent's inbox ----------
@@ -510,6 +522,20 @@ const server = http.createServer(async (req, res) => {
         changed();
         return json(res, 200, {});
       }
+      // Compact an agent's session (like typing /compact there): queued here until the session's hooks module,
+      // which polls between turns, takes it (/api/agent/compact). `cancel` drops one not yet taken.
+      if (parts[2] === 'compact') {
+        const k = parts[3];
+        if (!k || !Object.hasOwn(state.agents, k)) return json(res, 404, { error: 'unknown agent' });
+        const l = liveOf(k);
+        if (b.cancel) {
+          if (l.compact?.phase === 'queued') { delete l.compact; broadcast(); }
+          return json(res, 200, {});
+        }
+        if (agentStatus(k) === 'disconnected') return json(res, 400, { error: 'that agent is disconnected' });
+        if (!l.compact) { l.compact = { id: id('x'), at: Date.now(), phase: 'queued' }; delete l.compactError; note(`compact asked for ${k}`); broadcast(); }
+        return json(res, 200, { id: l.compact.id });
+      }
       if (parts[2] === 'take-new') {
         const fresh = state.cards.filter((c) => !c.dismissed && !state.order.includes(c.id)).map((c) => c.id);
         state.order.push(...fresh);
@@ -639,6 +665,28 @@ const server = http.createServer(async (req, res) => {
       if (!fs.existsSync(f)) { res.writeHead(404); return res.end(); }
       res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-cache' });
       return fs.createReadStream(f).pipe(res);
+    }
+    // A compact the user asked for (/api/user/compact): the agent's session's hooks module polls for it
+    // (GET), then says it started, and how it went (`done` with the new context size, or `error`).
+    if (url.pathname === '/api/agent/compact') {
+      if (req.method === 'GET') {
+        const k = url.searchParams.get('agent');
+        const c = k && Object.hasOwn(state.agents, k) ? live.get(k)?.compact : undefined;
+        return json(res, 200, { request: c ? { id: c.id } : null });
+      }
+      const b = await body(req);
+      if (typeof b.agent !== 'string' || !Object.hasOwn(state.agents, b.agent)) return json(res, 404, { error: 'unknown agent' });
+      const l = liveOf(b.agent);
+      if (!l.compact || l.compact.id !== b.id) return json(res, 200, { stale: true }); // cancelled, or given up on
+      if (b.phase === 'started') l.compact.phase = 'compacting';
+      else {
+        delete l.compact;
+        if (b.error) { l.compactError = { text: String(b.error).slice(0, 300), at: Date.now() }; note(`compact for ${b.agent} failed: ${l.compactError.text}`); }
+        else note(`compact for ${b.agent} done${Number.isFinite(b.tokens) ? ` (${Math.round(b.tokens)} tokens)` : ''}`);
+        if (Number.isFinite(b.tokens) && b.tokens >= 0) { l.context = Math.round(b.tokens); state.agents[b.agent].context = l.context; save(); }
+      }
+      broadcast();
+      return json(res, 200, {});
     }
     // The agent's session reports how full its context window is (tokens), after each turn: the plugin's
     // hooks module does it, not the agent (hooks/register.ts). In memory only, like liveness.

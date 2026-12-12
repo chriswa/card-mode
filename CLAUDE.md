@@ -96,6 +96,11 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   project is the card's `project`, else its agent's (`board register
   --project`); the icon is set only when the user asks (`board project <name>
   --icon f.svg|f.png`, kept in `state.projects`); without one, a folder.
+- **Standing rule: everything survives a reload.** Lasting UI choices go in
+  localStorage as they change (folded cards, filters, the next card's agent, filter
+  row and Recently dismissed open). The moment (drafts, scroll, focus + selection,
+  click-lock) is saved on `pagehide` to sessionStorage and restored (`saveMoment` /
+  `afterReload`). Any new piece of UI state must join one of the two.
 - **No page colours**: every colour comes from an agent or a project. The
   page's `--accent` is a neutral grey; `themeStyle` sets each card's
   `--accent` to its agent's colour. (Exception kept: the magenta Reload pill.)

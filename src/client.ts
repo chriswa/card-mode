@@ -183,19 +183,43 @@ function yourTurn(c: Card) {
   return !!(c.ask && !c.ask.answered) || c.kind === 'decision' || c.kind === 'question';
 }
 
-function reloadPage() {
+// Everything survives a reload. Lasting choices (folded cards, filters, the agent picked for the next card,
+// whether the filter rows and Recently dismissed are open) live in localStorage as they change. The rest of
+// the moment (drafts, scroll position, what's focused or locked) is saved to sessionStorage as the page goes
+// away, however it goes (the Reload button, ⌘R, closing the tab), and put back when it comes back.
+type PageMoment = { drafts: Record<string, string>; y: number; focus: { key: string; start: number; end: number } | null;
+  locked: { card: string; key: string | null } | null };
+function saveMoment() {
+  const root = board?.shadowRoot;
+  if (!root) return;
   const drafts: Record<string, string> = {};
-  board?.shadowRoot?.querySelectorAll('textarea').forEach((ta) => { if (ta.value) drafts[ta.dataset.key!] = ta.value; });
-  try { sessionStorage.setItem('reloaded', JSON.stringify({ drafts, y: scrollY })); } catch {}
-  location.reload();
+  root.querySelectorAll('textarea').forEach((ta) => { if (ta.value) drafts[ta.dataset.key!] = ta.value; });
+  const active = root.activeElement as HTMLTextAreaElement | null;
+  const focus = active?.tagName === 'TEXTAREA' && active.dataset.key ? { key: active.dataset.key, start: active.selectionStart, end: active.selectionEnd } : null;
+  const moment: PageMoment = { drafts, y: scrollY, focus, locked: (board as unknown as { locked_: PageMoment['locked'] }).locked_ ?? null };
+  try { sessionStorage.setItem('moment', JSON.stringify(moment)); } catch {}
 }
-// After a reload: put drafts and the scroll position back, and show a toast.
+function reloadPage() {
+  try { sessionStorage.setItem('reloadToast', '1'); } catch {}
+  location.reload(); // pagehide saves the moment
+}
 function afterReload(root: ShadowRoot) {
-  let saved: { drafts: Record<string, string>; y: number } | undefined;
-  try { saved = JSON.parse(sessionStorage.getItem('reloaded') || 'null') ?? undefined; sessionStorage.removeItem('reloaded'); } catch {}
+  let saved: PageMoment | undefined;
+  let toastToo = false;
+  try {
+    saved = JSON.parse(sessionStorage.getItem('moment') || 'null') ?? undefined;
+    toastToo = !!sessionStorage.getItem('reloadToast');
+    sessionStorage.removeItem('moment'); sessionStorage.removeItem('reloadToast');
+  } catch {}
   if (!saved) return;
   root.querySelectorAll('textarea').forEach((ta) => { const v = saved!.drafts[ta.dataset.key!]; if (v) { ta.value = v; fit(ta); } });
   scrollTo(0, saved.y);
+  if (saved.locked && board) { (board as unknown as { locked_: PageMoment['locked'] }).locked_ = saved.locked; board.refocus(); }
+  if (saved.focus) {
+    const ta = [...root.querySelectorAll<HTMLTextAreaElement>('textarea')].find((t) => t.dataset.key === saved!.focus!.key);
+    if (ta) { ta.focus({ preventScroll: true }); ta.setSelectionRange(saved.focus.start, saved.focus.end); }
+  }
+  if (!toastToo) return;
   const toast = document.createElement('div');
   toast.className = 'toast';
   toast.textContent = 'Reloaded with the latest changes';
@@ -242,7 +266,7 @@ class TopicBoard extends LitElement {
     this.state = { cards: [], order: [] };
     this.shown = new Map();
     this.stale = false;
-    this.showGone = false;
+    try { this.showGone = !!localStorage.getItem('showGone'); } catch { this.showGone = false; }
     let saved: string[] = [];
     try { saved = JSON.parse(localStorage.getItem('collapsed') || '[]'); } catch {}
     this.collapsed = new Set(saved);
@@ -254,7 +278,7 @@ class TopicBoard extends LitElement {
     this.pickerOpen = false;
     try { this.projectFilter = localStorage.getItem('projectFilter') || null; } catch { this.projectFilter = null; }
     try { this.agentFilter = localStorage.getItem('agentFilter') || null; } catch { this.agentFilter = null; }
-    this.filterOpen = false;
+    try { this.filterOpen = !!localStorage.getItem('filterOpen'); } catch { this.filterOpen = false; }
     // A click outside every card takes the cursor out of any reply box (which held its card).
     addEventListener('pointerdown', (e) => {
       if (e.composedPath().some((n) => n instanceof HTMLElement && n.tagName === 'ARTICLE' && n.id)) return;
@@ -317,6 +341,7 @@ class TopicBoard extends LitElement {
     root.addEventListener('focusin', outside);
     addEventListener('keydown', (e) => { if (e.key === 'Escape') this.pickerOpen = false; });
     addEventListener('pointermove', (e) => { this.pointerY = e.clientY; }, { passive: true });
+    addEventListener('pagehide', saveMoment);
     // The mouse in the side gutters (or the gaps between cards) hovers whatever is at the same height in the
     // middle of the column, as if the pointer were centred: the section there, else the nearest card. Only
     // for hovering: clicks in the gutter still let go of everything, and a lock or typing wins.
@@ -699,7 +724,7 @@ class TopicBoard extends LitElement {
         ${this.settingsOpen ? nothing : html`
           <button class="fold-all-btn filter-btn ${this.filterOpen ? 'inverted' : this.projectFilter || this.agentFilter ? 'active' : ''}"
             data-tip=${this.projectFilter || this.agentFilter ? `Showing ${[this.projectFilter, this.state.agents?.[this.agentFilter ?? '']?.name].filter(Boolean).join(' · ')} only` : 'Filter by project or agent'} aria-label="Filter by project or agent"
-            @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => { this.filterOpen = !this.filterOpen; }}>${funnelIcon}</button>
+            @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => { this.filterOpen = !this.filterOpen; try { localStorage.setItem('filterOpen', this.filterOpen ? '1' : ''); } catch {} }}>${funnelIcon}</button>
           ${(() => {
             // One button: "+" (expand all) while every card shown is folded; otherwise "−" (collapse all).
             const allFolded = shown.length > 0 && shown.every((c) => this.collapsed.has(c.id));
@@ -784,7 +809,7 @@ class TopicBoard extends LitElement {
     if (!gone.length) return nothing;
     return html`
       <section class="gone">
-        <button class="fold" @click=${() => { this.showGone = !this.showGone; }}>${this.showGone ? '▾' : '▸'} Recently dismissed</button>
+        <button class="fold" @click=${() => { this.showGone = !this.showGone; try { localStorage.setItem('showGone', this.showGone ? '1' : ''); } catch {} }}>${this.showGone ? '▾' : '▸'} Recently dismissed</button>
         ${this.showGone ? gone.map((c) => this.card(c, true)) : nothing}
       </section>`;
   }

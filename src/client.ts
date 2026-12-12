@@ -73,6 +73,8 @@ addEventListener('resize', () => rec('resize', { w: innerWidth, h: innerHeight }
 const ANIMATE_HEIGHTS = true;
 // How long height animations take. ?animms=N in the URL overrides it (slow motion, for testing).
 const HEIGHT_MS = Number(new URLSearchParams(location.search).get('animms')) || 400;
+// A dismissed card flies off in a quarter of that (100ms at the normal speed; slowed along with ?animms).
+const FLY_MS = HEIGHT_MS / 4;
 // Ease in and out (slow start, quick middle, slow finish). ?ease=linear for testing: constant speed makes
 // a jump easy to see and to measure.
 const EASE_LINEAR = new URLSearchParams(location.search).get('ease') === 'linear';
@@ -697,7 +699,7 @@ class TopicBoard extends LitElement {
       height: `${rect.height}px`, margin: '0', boxSizing: 'border-box', pointerEvents: 'none', zIndex: '4' });
     this.shadowRoot!.append(clone);
     const a = clone.animate([{ transform: 'translateX(0)' }, { transform: `translateX(${innerWidth - rect.left + 60}px)` }],
-      { duration: HEIGHT_MS, easing: 'cubic-bezier(.55, 0, .9, .45)' }); // ease-in: slow start, accelerating out
+      { duration: FLY_MS, easing: 'cubic-bezier(.55, 0, .9, .45)' }); // ease-in: slow start, accelerating out
     a.onfinish = a.oncancel = () => clone.remove();
   }
 
@@ -730,7 +732,7 @@ class TopicBoard extends LitElement {
       const flyer = this.flyers.get(id);
       this.flyers.delete(id);
       if (flyer) this.flyOff(flyer.clone, flyer.rect);
-      this.anims.set(el, { from, to: 0, start: performance.now() + (flyer ? HEIGHT_MS : 0), done: () => { this.leaving.delete(id); this.requestUpdate(); } });
+      this.anims.set(el, { from, to: 0, start: performance.now() + (flyer ? FLY_MS : 0), done: () => { this.leaving.delete(id); this.requestUpdate(); } });
     }
     if (this.anims.size && !this.frame) this.frame = requestAnimationFrame((t) => this.step(t));
   }

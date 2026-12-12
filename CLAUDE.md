@@ -76,8 +76,9 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   cards get a red Delete (modal confirm; `/api/user/deleteCard`, the only hard
   delete). Gone agents with no open cards are forgotten after 10 min.
 - **Forgotten working lines**: a card with `working` set that its agent hasn't touched (any
-  `/api/agent/<action>/<card>`) for 5 min gets one `stale-working` event in the agent's inbox (not
-  for disconnected agents), then nothing until the agent touches the card again. In memory only (the
+  `/api/agent/<action>/<card>`) for 5 min gets a `stale-working` event in the agent's inbox (not
+  for disconnected agents), repeated every 5 min up to 10 times, then the board gives up; touching the
+  card resets the clock and the count. In memory only (the
   clock starts at server start); `BOARD_STALE_WORKING_MS` overrides for testing. These events don't
   count toward `unresponsive`.
 - **Context size per agent**: the hooks module reports `$.session.usage().context.tokens`

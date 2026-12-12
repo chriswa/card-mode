@@ -195,23 +195,25 @@ setInterval(() => {
 }, 5000).unref();
 
 // A forgotten working line: a card still says the agent is on it, but the agent hasn't touched the card
-// (reply, working, propose…) for 5 minutes. Its inbox gets one `stale-working` event, so its listener wakes
-// it; not again until it touches the card (which restarts the clock). In memory only: after a restart the
+// (reply, working, propose…) for 5 minutes. Its inbox gets a `stale-working` event, so its listener wakes
+// it; again every 5 minutes, up to 10 times, then the board gives up (the user can prompt it on the card).
+// Touching the card restarts the clock and the count. In memory only: after a restart the
 // clock starts from the restart. Agents that are disconnected aren't told (they'd find it on return, stale).
 const STALE_WORKING_MS = Number(process.env.BOARD_STALE_WORKING_MS || 5 * 60000);
-const touched = new Map(); // card id -> { at (ms), told }
-const touch = (c) => touched.set(c.id, { at: Date.now(), told: false });
+const STALE_WORKING_TRIES = 10;
+const touched = new Map(); // card id -> { at (ms): last touch or reminder, told: reminders since the last touch }
+const touch = (c) => touched.set(c.id, { at: Date.now(), told: 0 });
 function staleWorking(t) {
   for (const c of state.cards) {
     if (c.dismissed || !c.working || !c.agent || !state.agents[c.agent]) continue;
-    const s = touched.get(c.id) ?? touched.set(c.id, { at: STARTED, told: false }).get(c.id);
-    if (s.told || t - s.at < STALE_WORKING_MS || agentStatus(c.agent) === 'disconnected') continue;
-    s.told = true;
+    const s = touched.get(c.id) ?? touched.set(c.id, { at: STARTED, told: 0 }).get(c.id);
+    if (s.told >= STALE_WORKING_TRIES || t - s.at < STALE_WORKING_MS || agentStatus(c.agent) === 'disconnected') continue;
+    s.told++; s.at = t;
     const mins = Math.round(STALE_WORKING_MS / 60000);
     const quiet = mins >= 1 ? `${mins} minute${mins === 1 ? '' : 's'}` : `${Math.round(STALE_WORKING_MS / 1000)} seconds`;
     toAgent({ type: 'stale-working', card: c.id, title: c.title,
-      text: `still marked working ("${c.working}") with no update for ${quiet}: reply, or refresh the line with board working` });
-    note(`stale-working sent to ${c.agent} for ${c.id} (working "${c.working}")`);
+      text: `still marked working ("${c.working}") with no update for over ${quiet}${s.told > 1 ? ` (reminder ${s.told} of ${STALE_WORKING_TRIES})` : ''}: reply, or refresh the line with board working` });
+    note(`stale-working ${s.told}/${STALE_WORKING_TRIES} sent to ${c.agent} for ${c.id} (working "${c.working}")`);
   }
 }
 

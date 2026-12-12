@@ -111,10 +111,11 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   in the top bar (⌥F too), left of the Settings gear. **Desktop** (wider than 1080px, `WIDE`): no funnel; the filter is always
   shown in the sidebar under the buttons, as a list: "All projects", each project on its own line with its
   agents one per line indented below it, "No project" for the rest (`sideFilters()`; same data and clicks
-  as the phone's rows, from `filterModel()`). **Phone width**: rows always shown inside the sticky top bar
-  (no funnel; the bar itself can be hidden): "All projects" (clears both filters), then a grid row per
-  project: its chip (icon + name) in the first column, its agents' chips wrapping in the second (so wrapped
-  ones indent past the project chip); agents without a project get a "No project" row; disconnected agents
+  as the phone's Agents screen, from `filterModel()`). **Phone width**: no filter on the board; the same
+  tree is the **Agents screen** (robot button, `agentsOpen`, `agentsScreen()` = `sideFilters(true)`, which also
+  shows each agent's disconnected/no-response warning); picking keeps the screen open. A filter that's on
+  replaces the logo + board name at the bar's top left (`filterTitle()`: project icon, agent badge, × to drop
+  it; tapping it opens Agents), and the robot button gets a dot. Disconnected agents
   are dimmed but still pickable. Picking a project shows its cards; picking an agent shows only its cards (its
   project too) and fixes the new-card box's recipient to it (`onlyAgent`: the URL's `?agent=`, else this).
   Tapping the picked project or agent again goes back to all projects. The choice is kept per browser
@@ -172,7 +173,12 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   and marks the end of the last line, where `mdText()` writes the " (5m)" `<rel-time>`. Styles under `.md`;
   thread bubbles are `.thread > li` (a bare `.thread li` would hit list items inside messages).
 - **Settings is its own view** (cards hidden, button inverted, click again to
-  close); the phone QR code lives there (no Phone button any more).
+  close); the phone QR code lives there (no Phone button any more). Phone width: **Agents** is a second such
+  screen (robot button, left of the gear); the two buttons never move and you can go straight from one to the
+  other; while either is open the other bar buttons give way to a "back to your cards" button (three cards)
+  left of them (`closeScreen`). The open screen survives a reload (`saveMoment`: `settings` / `agents`).
+  Desktop has no Agents screen (the sidebar is it): the robot and cards buttons are hidden, and widening the
+  window past `WIDE` closes it.
 - A new build (`app.js` changed) or a restarted server reloads the page by itself
   (`reloadPage`), with a "Reloaded with the latest changes" toast at the top.
 - **The live feed never goes stale silently** (`liveFeed` in client.ts): `/api/events` sends a `ping`
@@ -181,17 +187,10 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   fresh one (full state first). A connection that died quietly (laptop asleep, network change) never
   errors, so this is the only way out. Down for 3s+ (or a missed ping): a small "Reconnecting…" pill
   at the bottom. Same `boot` on reconnect = no reload; a new one still reloads.
-- Top bar (phone width): logo + "Card Mode", spacer,
-  collapse/expand-all, trash, bug, Settings gear (inverted while open). Hide working
-  was removed. Teeth are off unless Settings → Show scroll-lock teeth.
-- **Hiding the phone's top bar** (`toggleBar`): a round button fixed in the bar's top-right corner
-  (`.bar-toggle`, outside the header; the bar keeps a `.bar-room` gap for it) slides the bar up and drops it
-  from the layout (`.bar.gone`, display: none), then floats there over the cards (menu icon) to bring it
-  back. localStorage `barHidden`; phone CSS only (the desktop sidebar ignores it). The cards never move: the
-  render that adds/removes the bar holds the anchor like any other, near the top the page can't scroll far
-  enough so the headroom grows by the shortfall (`barRoom`; the spacer would be handed back later with a
-  jump), and `keepCardsAt` corrects whatever's left. The slide is a transform on the sticky bar, so it
-  shifts nothing; no fade (a see-through bar over cards reads as a mess).
+- Top bar (phone width): one row, always shown (it can't be hidden any more): logo + "Card Mode" (in the app,
+  the board's name; cut short with …), or the filter title; then eye, collapse/expand-all, trash, bug, robot
+  (Agents), Settings gear (inverted while open). Hide working was removed. Teeth are off unless Settings → Show
+  scroll-lock teeth. Its height is `--bar-h` and `topInset()` (the visible area starts below it).
 - **Desktop: the top bar is a left sidebar** (the same `<header class="bar">`, restyled by the
   `@media (width > 1080px)` block, `WIDE` = sidebar + full cards column, so narrower windows get the phone
   layout rather than shrinking cards; JS twin `desktop()`): fixed, full height, scrolls on its own; logo +

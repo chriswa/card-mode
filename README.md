@@ -96,16 +96,17 @@ of the board (pick which agent it's for).
 
 On a computer the controls live in a sidebar on the left: the logo, the
 buttons below, and under them the filter, always shown. On a phone they're a
-bar across the top, with the filter always shown under it; the round button
-in the bar's corner hides the bar so the cards get the whole screen (tap it
-again to bring the bar back).
+single row across the top, and the filter has a screen of its own: the robot
+button (beside the Settings gear) opens **Agents**, and the cards button
+takes you back to the board.
 
 - **Filter**: show one project's cards or one agent's: "All projects", then
-  each project with its agents under it (on a phone, beside it). With an agent
-  picked, new cards go to that agent. Tap the picked one again for all projects.
-  An agent's chip shows how full its session's context is ("(125k)"); the
-  button at its end (on hover in the sidebar; on a phone, beside the picked
-  agent) **compacts** that session, as if you typed `/compact` there.
+  each project with its agents under it. With an agent picked, new cards go to
+  that agent. Tap the picked one again for all projects. On a phone, the
+  filter that's on shows at the top left in place of the board's name, with
+  an × to drop it. An agent's chip shows how full its session's context is
+  ("(125k)"); the button at its end (on hover in the sidebar; always on a
+  touch screen) **compacts** that session, as if you typed `/compact` there.
 - **Fold all / unfold all** (⌥F): folds every card you can see to its title
   row, or opens them all. Click a card's title to fold just that one.
 - **Trash**: the Dismissed view, a page of your recently dismissed cards. Reply

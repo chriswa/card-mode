@@ -28,7 +28,7 @@ type Agent = { key: string; name: string; color: string; icon: boolean; iconV?: 
   compact?: 'queued' | 'compacting'; // a compact the user asked for: waiting for its session to take it, or under way
   compactError?: string }; // the last compact failed (shown for 2 minutes)
 type Settings = { settings: { key: string; label: string; restart: boolean; kind?: 'agent'; value: boolean | string | null }[]; service: boolean; serviceInstalled: boolean;
-  platform: string; connect: { lan: boolean; urls: string[] } | null };
+  platform: string; connect: { lan: boolean; urls: string[]; tailscaleControl?: string | null } | null };
 type State = { cards: Card[]; order: string[]; dismissed?: Card[]; agents?: Record<string, Agent>;
   projects?: Record<string, { name: string; icon?: string }>;
   settings?: { cardIcons: boolean; teeth?: boolean; bugAgent?: string | null }; stamping?: string[] };
@@ -185,6 +185,13 @@ const APP = (() => {
 const toApp = (message: { type: string; [k: string]: unknown }) =>
   (window as unknown as { webkit?: { messageHandlers?: { cardModeApp?: { postMessage(m: unknown): void } } } })
     .webkit?.messageHandlers?.cardModeApp?.postMessage(message);
+// A phone that opened the Tailscale QR code in its browser: the code's &tsc= (the tailnet's control server) is
+// for the Card Mode app, not the page. Drop it from the address.
+if (new URLSearchParams(location.search).has('tsc')) {
+  const params = new URLSearchParams(location.search);
+  params.delete('tsc');
+  history.replaceState(null, '', `${location.pathname}?${params}${location.hash}`);
+}
 const withToken = (url: string) => `${url}${url.includes('?') ? '&' : '?'}t=${encodeURIComponent(TOKEN)}`;
 
 const post = (url: string, body: unknown = {}) => {
@@ -1561,15 +1568,18 @@ class TopicBoard extends LitElement {
       const ts = phone.urls.filter(tailscale), wifi = phone.urls.filter((u) => !tailscale(u));
       const via = ts.length && wifi.length ? this.qrVia : ts.length ? 'tailscale' : 'wifi';
       const pick = (via === 'tailscale' ? ts : wifi);
+      // A tailnet with its own control server (Headscale, say): the Tailscale code names it (&tsc=…), so the
+      // phone app joins that tailnet with nothing to type but the sign-in. Only in the code, nowhere else.
+      const coded = via === 'tailscale' && phone.tailscaleControl ? `${pick[0]}&tsc=${encodeURIComponent(phone.tailscaleControl)}` : pick[0]!;
       const qr = qrcode(0, 'M');
-      qr.addData(pick[0]!);
+      qr.addData(coded);
       qr.make();
       const others = phone.urls.filter((u) => u !== pick[0]);
       const sw = wifi.length ? html`<div class="qr-via" role="radiogroup">
           ${(['tailscale', 'wifi'] as const).map((v) => html`<button role="radio" aria-checked=${via === v} class=${via === v ? 'on' : ''}
             ?disabled=${v === 'tailscale' && !ts.length} @click=${() => { this.qrVia = v; }}>${v === 'tailscale' ? 'Tailscale' : 'Wi-Fi'}</button>`)}</div>` : nothing;
       const how = via === 'tailscale'
-        ? html`Works anywhere, through Tailscale (${new URL(pick[0]!).hostname}). In the Card Mode app, scan it and pick a tailnet (New tailnet…, then sign in); the tailnet must let the phone reach this computer on port ${new URL(pick[0]!).port}.`
+        ? html`Works anywhere, through Tailscale (${new URL(pick[0]!).hostname}). In the Card Mode app, scan it and sign in to the tailnet when asked; the tailnet must let the phone reach this computer on port ${new URL(pick[0]!).port}.`
         : html`Works on the same Wi-Fi (${new URL(pick[0]!).hostname}). Scan it with the phone's camera, or in the Card Mode app with no tailnet.${ts.length ? nothing : html` <b>Tailscale not detected</b> on this computer: with Tailscale running here, the board can also be reached from anywhere.`}`;
       // Behind a button: the code carries the board's key, and onlookers could scan it off the screen.
       qrBlock = this.qrShown ? html`${sw}<div class="qr">${unsafeSVG(qr.createSvgTag({ cellSize: 5, margin: 2, scalable: true }))}</div>

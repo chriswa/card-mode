@@ -5,7 +5,8 @@ declare module 'claude-code' {
       muted: boolean
       // A reply was discarded and Claude has not been told yet.
       pending: boolean
-      // The board link this session's cards are at, shown in the status line while muted.
+      // The board link this session's cards are at, shown in the status line while muted. Its `t` and
+      // `agent` also say where to report the session's context usage after each turn.
       url: string
     }
   }

@@ -89,7 +89,8 @@ function publicState() {
   const agents = state.agents;
   // The last 10 dismissed, newest first: shown collapsed at the bottom, revived by a reply.
   const dismissed = state.cards.filter((c) => c.dismissed).sort((a, b) => (b.dismissedAt ?? '').localeCompare(a.dismissedAt ?? '')).slice(0, 50);
-  const agentsOut = Object.fromEntries(Object.entries(agents).map(([k, a]) => [k, { ...a, status: agentStatus(k), lastSeen: new Date(liveOf(k).seen).toISOString() }]));
+  const agentsOut = Object.fromEntries(Object.entries(agents).map(([k, a]) => [k, { ...a, status: agentStatus(k), lastSeen: new Date(liveOf(k).seen).toISOString(),
+    ...(liveOf(k).context !== undefined ? { context: liveOf(k).context } : {}) }]));
   return { cards: state.cards.filter((c) => !c.dismissed), order: state.order, dismissed, agents: agentsOut, projects: state.projects ?? {},
     settings: { cardIcons: config.cardIcons === true, teeth: config.teeth === true, bugAgent: settingValue('bugAgent') }, stamping: [...drawing] };
 }
@@ -121,7 +122,7 @@ function broadcast() {
 // working on them); otherwise disconnected. A connected agent that has left a message of yours unread for
 // 2 minutes is unresponsive.
 // Disconnected agents with no open cards are forgotten after 10 minutes; `board leave` says goodbye now.
-const live = new Map(); // agent key -> { polls, seen (ms), acted (ms) }
+const live = new Map(); // agent key -> { polls, seen (ms), acted (ms), context (tokens) }
 const STARTED = Date.now();
 const liveOf = (k) => live.get(k) ?? live.set(k, { polls: 0, seen: STARTED, acted: STARTED }).get(k);
 function agentStatus(k) {
@@ -578,6 +579,16 @@ const server = http.createServer(async (req, res) => {
       if (!fs.existsSync(f)) { res.writeHead(404); return res.end(); }
       res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-cache' });
       return fs.createReadStream(f).pipe(res);
+    }
+    // The agent's session reports how full its context window is (tokens), after each turn: the plugin's
+    // hooks module does it, not the agent (hooks/register.ts). In memory only, like liveness.
+    if (url.pathname === '/api/agent/context' && req.method === 'POST') {
+      const b = await body(req);
+      if (typeof b.agent !== 'string' || !Object.hasOwn(state.agents, b.agent)) return json(res, 404, { error: 'unknown agent' });
+      if (!Number.isFinite(b.tokens) || b.tokens < 0) return json(res, 400, { error: 'tokens must be a number' });
+      const l = liveOf(b.agent), tokens = Math.round(b.tokens);
+      if (l.context !== tokens) { l.context = tokens; broadcast(); }
+      return json(res, 200, {});
     }
     // /api/agent/<action>/<card?>
     if (parts[0] === 'api' && parts[1] === 'agent' && req.method === 'POST') {

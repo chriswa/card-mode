@@ -75,6 +75,9 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   for 2 min (read-but-unanswered is just work, not a warning). Disconnected agents can't receive new cards; their
   cards get a red Delete (modal confirm; `/api/user/deleteCard`, the only hard
   delete). Gone agents with no open cards are forgotten after 10 min.
+- **Context size per agent**: the hooks module reports `$.session.usage().context.tokens`
+  after each main turn to `POST /api/agent/context` (board URL, token and agent key read from
+  the link the skill gave the mute tool); in memory only; shown as "(125k)" on filter chips.
 
 ## Page behaviour the owner cares about
 

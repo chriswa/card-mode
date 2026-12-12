@@ -21,7 +21,8 @@ type Card = {
   icon?: string; // the card's stamp: an SVG Claude drew from the title (setting cardIcons)
 };
 type Agent = { key: string; name: string; color: string; icon: boolean; project?: string;
-  status?: 'connected' | 'disconnected' | 'unresponsive'; lastSeen?: string };
+  status?: 'connected' | 'disconnected' | 'unresponsive'; lastSeen?: string;
+  context?: number }; // tokens in its session's context window, as its hooks module last reported
 type Settings = { settings: { key: string; label: string; restart: boolean; kind?: 'agent'; value: boolean | string | null }[]; service: boolean; serviceInstalled: boolean;
   platform: string; connect: { lan: boolean; urls: string[] } | null };
 type State = { cards: Card[]; order: string[]; dismissed?: Card[]; agents?: Record<string, Agent>;
@@ -1587,7 +1588,8 @@ class TopicBoard extends LitElement {
     const agentChips = (list: typeof agents) => html`<div class="filter-agents">${(only ? [] : list).map((a) => html`<button
       class="chip agent-chip ${this.agentFilter === a.key ? 'on' : ''} ${a.status === 'disconnected' ? 'off' : ''}" style=${themeStyle(a)}
       data-tip=${a.status === 'disconnected' ? 'Disconnected: its listener stopped' : nothing}
-      @click=${() => set(a.project ?? null, a.key)}>${agentIcon(a)}${a.name}</button>`)}</div>`;
+      @click=${() => set(a.project ?? null, a.key)}>${agentIcon(a)}${a.name}${a.context === undefined ? nothing
+        : html`<span class="ctx" data-tip=${`${a.name}'s context: ${a.context.toLocaleString()} tokens`}>(${Math.round(a.context / 1000)}k)</span>`}</button>`)}</div>`;
     const loose = agents.filter((a) => !a.project);
     return html`<nav class="filter-bar filter-grid">
       <button class="chip all ${this.projectFilter || this.agentFilter ? '' : 'on'}" @click=${() => set(null, null)}>All projects</button>
@@ -1831,6 +1833,7 @@ class TopicBoard extends LitElement {
     .agent-chip:hover { background: color-mix(in srgb, var(--agent-line) 40%, var(--agent-bg)); border-color: var(--agent-line); }
     .agent-chip.on, .agent-chip.on:hover { background: var(--fg); color: var(--bg); border-color: var(--fg); }
     .chip img { width: 18px; height: 18px; }
+    .chip .ctx { margin-left: -2px; color: var(--muted); opacity: .75; font-variant-numeric: tabular-nums; }
     .filter-bar + .filter-bar { margin-top: 6px; }
     /* Funnel rows: project chip in the first column, its agents wrapping in the second (so they indent past it). */
     .filter-grid { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 8px; align-items: start; }

@@ -38,3 +38,46 @@ test('a no-op shell command is refused while muted', async ($, on) => {
   const r = await $.tool.call({ tool: 'Bash', command: 'true' } as any)
   expect((r as any).deny).toBeTruthy()
 })
+
+// The context report: usage and the network stubbed, every request the hook makes recorded.
+const reporting = (on: any, sent: any[]) => {
+  engine(on, [])
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 125432, window: 200000, percent: 63 }, rateLimits: [] } }))
+  on('http.fetch', (_: unknown, e: any) => { sent.push(e); return { value: { status: 200, ok: true, headers: {}, text: '{}' } } })
+  on('turn.complete', (_: unknown, e: any) => ({ text: e.answer }))
+}
+const turn = { answer: '', durationMs: 1, isAborted: false, turnId: 't1', reason: 'completed' } as any
+const settle = () => new Promise(r => setTimeout(r, 50))
+
+test('after a turn the board hears the context usage, as the agent the mute link names', async ($, on) => {
+  const sent: any[] = []
+  reporting(on, sent)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__card-mode__mute_text_output', url: 'http://127.0.0.1:48231/?t=tok&agent=juniper' } as any)
+  await settle()
+  expect(sent.length).toBe(1) // muting reports at once
+  sent.length = 0
+  await $.turn.complete(turn)
+  await settle()
+  expect(sent.length).toBe(1)
+  expect(sent[0]?.url).toBe('http://127.0.0.1:48231/api/agent/context')
+  expect(sent[0]?.init.method).toBe('POST')
+  expect(sent[0]?.init.headers['x-card-mode-token']).toBe('tok')
+  expect(JSON.parse(sent[0]?.init.body)).toEqual({ agent: 'juniper', tokens: 125432 })
+})
+
+test("a subagent's turn reports nothing, nor does a link without the token", async ($, on) => {
+  const sent: any[] = []
+  reporting(on, sent)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__card-mode__mute_text_output', url: 'http://127.0.0.1:48231/?t=tok&agent=juniper' } as any)
+  await settle()
+  sent.length = 0
+  await $.turn.complete({ ...turn, agentId: 'a1' })
+  await settle()
+  expect(sent.length).toBe(0)
+  await $.tool.call({ tool: 'mcp__card-mode__mute_text_output', url: 'http://127.0.0.1:48231/?agent=juniper' } as any)
+  await $.turn.complete(turn)
+  await settle()
+  expect(sent.length).toBe(0)
+})

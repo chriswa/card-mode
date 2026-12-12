@@ -86,6 +86,33 @@ async function mute($: EngineInterface, url?: string) {
   $.ui.status(statusText(await read($, boardUrl)))
 }
 
+// The board agent this session is, read from the link the skill hands the mute tool (`board url
+// --agent <key>`: `http://127.0.0.1:48231/?t=<token>&agent=<key>`), so the session can report to it.
+function boardAgent(link: string) {
+  try {
+    const u = new URL(link)
+    const token = u.searchParams.get('t'), agent = u.searchParams.get('agent')
+    return token && agent ? { origin: u.origin, token, agent } : null
+  } catch {
+    return null
+  }
+}
+
+// Tells the board how full this session's context window is; the page shows it in the agent filter.
+// Best effort: a board that is down or has forgotten the agent just misses one figure.
+async function reportContext($: EngineInterface) {
+  const where = boardAgent(await read($, boardUrl))
+  if (where === null) return
+  const tokens = (await $.session.usage()).context.tokens
+  if (tokens === undefined) return
+  await $.http.fetch(`${where.origin}/api/agent/context`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-card-mode-token': where.token },
+    body: JSON.stringify({ agent: where.agent, tokens }),
+  })
+}
+const reportSoon = ($: EngineInterface) => void reportContext($).catch(() => {})
+
 // Each consumer clears the flag, so one discarded reply yields one denial.
 async function takePending($: EngineInterface) {
   if (!(await read($, pending))) return false
@@ -147,11 +174,22 @@ export const register: Register = on => {
     const url = typeof e.url === 'string' ? e.url.trim() : ''
     if (await read($, muted)) {
       if (url) await mute($, url) // a new board link still reaches the status line
+      reportSoon($)
       return { result: alreadyMuted }
     }
     const how = typeof e.channel === 'string' ? e.channel : ''
     await mute($, url)
+    reportSoon($)
     return { result: mutedNotice(how.trim()) }
+  })
+
+  // After each of the main loop's turns, the board hears this session's context usage (once the
+  // mute tool has named the board agent; muted or not, since an unmuted agent is still on the board).
+  // Not awaited: the turn never waits on the board.
+  on('turn.complete', async ($, e, next) => {
+    const done = await next(e)
+    if (e.agentId === undefined) reportSoon($)
+    return done
   })
 
   // Mutes a spawned session from its first prompt, and tells Claude about a reply

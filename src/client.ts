@@ -625,6 +625,13 @@ class TopicBoard extends LitElement {
       // grows from the box's height (it's your message, moving into a card of its own).
       let before = this.heights.get(el.id);
       if (before === undefined) {
+        // A new card flashes: its background starts brighter (mixed toward its agent's colour) and eases back.
+        el.style.setProperty('--flash-ms', `${HEIGHT_MS}ms`);
+        el.removeAttribute('data-flash');
+        void el.offsetWidth;
+        el.setAttribute('data-flash', '');
+        const done = (e: AnimationEvent) => { if (e.animationName !== 'card-flash') return; el.removeAttribute('data-flash'); el.removeEventListener('animationend', done); };
+        el.addEventListener('animationend', done);
         const from = this.startedFrom && performance.now() - this.startedFrom.at < 5000 ? this.startedFrom : undefined;
         if (from) { this.startedFrom = undefined; this.holdNew = { id: el.id.slice(5), at: from.replyBottom }; }
         before = from ? from.h : 0;
@@ -1403,6 +1410,8 @@ class TopicBoard extends LitElement {
     /* Room above the new-card box: scrolled all the way up, the box sits mid-window, so a card you start can
        grow upward without going above the fold. A fresh page opens scrolled past it (see afterReload). */
     .headroom { height: max(0px, calc(50vh - 150px)); }
+    .card[data-flash] { animation: card-flash var(--flash-ms, 400ms) cubic-bezier(.2, .7, .3, 1); }
+    @keyframes card-flash { from { background-color: color-mix(in srgb, var(--card-tint, var(--card)) 55%, var(--agent-line, #8a8a90)); } }
     .card.ghost { padding: 0; border: 0; background: none; margin-top: -14px; pointer-events: none; } /* see closeGhosts */
     article { scroll-margin-top: 64px; }
     /* The new-topic box: dashed, and tinted with the chosen agent's colour (the colour the new card will be). */

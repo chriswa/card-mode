@@ -65,6 +65,12 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   to set it (`/api/user/setPriority`, agent not told); the card re-sorts at once.
 - Agents listen with `board next` as a background Bash process that exits on
   one event (not Monitor: 30-minute cap), then re-arm it.
+- **Agent liveness** (server, in memory only): the inbox long-poll is the
+  heartbeat. `disconnected` = no open poll for 60s (or `board leave`);
+  `unresponsive` = connected but no agent action for 30s after the user's last
+  message on a waiting card. Disconnected agents can't receive new cards; their
+  cards get a red Delete (modal confirm; `/api/user/deleteCard`, the only hard
+  delete). Gone agents with no open cards are forgotten after 10 min.
 
 ## Page behaviour the owner cares about
 

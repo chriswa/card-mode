@@ -86,7 +86,8 @@ function publicState() {
   const agents = state.agents;
   // The last 10 dismissed, newest first: shown collapsed at the bottom, revived by a reply.
   const dismissed = state.cards.filter((c) => c.dismissed).sort((a, b) => (b.dismissedAt ?? '').localeCompare(a.dismissedAt ?? '')).slice(0, 50);
-  return { cards: state.cards.filter((c) => !c.dismissed), order: state.order, dismissed, agents, projects: state.projects ?? {},
+  const agentsOut = Object.fromEntries(Object.entries(agents).map(([k, a]) => [k, { ...a, status: agentStatus(k), lastSeen: new Date(liveOf(k).seen).toISOString() }]));
+  return { cards: state.cards.filter((c) => !c.dismissed), order: state.order, dismissed, agents: agentsOut, projects: state.projects ?? {},
     settings: { cardIcons: config.cardIcons === true, teeth: config.teeth === true }, stamping: [...drawing] };
 }
 
@@ -110,6 +111,34 @@ function broadcast() {
   const data = `data: ${JSON.stringify(publicState())}\n\n`;
   for (const res of streams) res.write(data);
 }
+
+// ---------- agents: alive or not ----------
+// An agent's listener (`board next`) long-polls its inbox, back to back: that's its heartbeat. Connected
+// while a poll is open or one ended under a minute ago; otherwise disconnected. A connected agent that
+// hasn't done anything for 30 s since you wrote to it (on a card still waiting on it) is unresponsive.
+// Disconnected agents with no open cards are forgotten after 10 minutes; `board leave` says goodbye now.
+const live = new Map(); // agent key -> { polls, seen (ms), acted (ms) }
+const STARTED = Date.now();
+const liveOf = (k) => live.get(k) ?? live.set(k, { polls: 0, seen: STARTED, acted: STARTED }).get(k);
+const lastUserAt = (c) => Date.parse([...c.thread].reverse().find((m) => m.role === 'user')?.at ?? 0) || 0;
+function agentStatus(k) {
+  const l = liveOf(k), t = Date.now();
+  if (l.left) return 'disconnected';
+  if (!l.polls && t - l.seen > 60000) return 'disconnected';
+  const stuck = state.cards.some((c) => !c.dismissed && c.agent === k && c.waiting && t - lastUserAt(c) > 30000 && l.acted < lastUserAt(c));
+  return stuck ? 'unresponsive' : 'connected';
+}
+let lastStatuses = '';
+setInterval(() => {
+  const t = Date.now();
+  for (const k of Object.keys(state.agents)) {
+    const l = liveOf(k);
+    const open = state.cards.some((c) => !c.dismissed && c.agent === k);
+    if (agentStatus(k) === 'disconnected' && !open && (l.left || t - l.seen > 10 * 60000)) { delete state.agents[k]; live.delete(k); save(); }
+  }
+  const now = JSON.stringify(Object.keys(state.agents).map((k) => [k, agentStatus(k)]));
+  if (now !== lastStatuses) { lastStatuses = now; broadcast(); }
+}, 5000).unref();
 
 // ---------- the agent's inbox ----------
 const waiters = [];
@@ -444,6 +473,7 @@ const server = http.createServer(async (req, res) => {
         const text = String(b.text || '').trim();
         if (!text) return json(res, 400, { error: 'empty' });
         if (!state.agents[b.agent]) return json(res, 400, { error: 'pick an agent' });
+        if (agentStatus(b.agent) === 'disconnected') return json(res, 400, { error: 'that agent is disconnected' });
         // Untitled until the agent names it (its first job on a new topic).
         const c = agent.create({ kind: 'topic', title: '', body: '', priority: 5, agent: b.agent });
         c.thread.push({ id: id('m'), role: 'user', text, at: now() });
@@ -454,6 +484,17 @@ const server = http.createServer(async (req, res) => {
         toAgent({ type: b.dismiss ? 'new-topic-and-dismiss' : 'new-topic', card: c.id, title: c.title, text, msg: c.thread.at(-1).id });
         changed();
         return json(res, 200, { id: c.id });
+      }
+      // Delete a card whose agent is gone (disconnected, or forgotten): the only way a card is ever deleted.
+      if (parts[2] === 'deleteCard') {
+        const c = card(parts[3]);
+        if (!c) return json(res, 404, { error: 'unknown' });
+        if (c.agent && state.agents[c.agent] && agentStatus(c.agent) !== 'disconnected') return json(res, 400, { error: 'only cards of disconnected agents can be deleted' });
+        state.cards = state.cards.filter((x) => x.id !== c.id);
+        state.order = state.order.filter((x) => x !== c.id);
+        state.inbox = state.inbox.filter((e) => e.card !== c.id);
+        changed();
+        return json(res, 200, {});
       }
       if (parts[2] === 'update-all') {
         for (const c of state.cards) if (!c.dismissed && c.pendingEdit && state.order.includes(c.id)) user.takeEdit(c);
@@ -473,9 +514,13 @@ const server = http.createServer(async (req, res) => {
       const mine = (e) => !who || e.agent === who;
       const wait = Math.min(Number(url.searchParams.get('wait') || 0), 55) * 1000;
       const deadline = Date.now() + wait;
-      while (!state.inbox.some(mine) && Date.now() < deadline) {
-        await new Promise((r) => { const t = setTimeout(r, deadline - Date.now()); waiters.push(() => { clearTimeout(t); r(); }); });
-      }
+      const l = who ? liveOf(who) : null;
+      if (l) { l.polls++; l.seen = Date.now(); delete l.left; }
+      try {
+        while (!state.inbox.some(mine) && Date.now() < deadline) {
+          await new Promise((r) => { const t = setTimeout(r, deadline - Date.now()); waiters.push(() => { clearTimeout(t); r(); }); });
+        }
+      } finally { if (l) { l.polls--; l.seen = Date.now(); } }
       const events = state.inbox.filter(mine);
       state.inbox = state.inbox.filter((e) => !mine(e));
       // What the agent has now read, per card: its replies answer up to here (`unread`).
@@ -526,9 +571,15 @@ const server = http.createServer(async (req, res) => {
     // /api/agent/<action>/<card?>
     if (parts[0] === 'api' && parts[1] === 'agent' && req.method === 'POST') {
       const b = await body(req);
-      if (parts[2] === 'create') { const c = agent.create(b); changed(); return json(res, 200, { id: c.id }); }
+      if (parts[2] === 'leave') { // a clean goodbye: disconnected at once, forgotten once its cards are gone
+        if (b.agent && state.agents[b.agent]) { liveOf(b.agent).left = true; liveOf(b.agent).seen = 0; }
+        changed();
+        return json(res, 200, {});
+      }
+      if (parts[2] === 'create') { const c = agent.create(b); if (b.agent) liveOf(b.agent).acted = Date.now(); changed(); return json(res, 200, { id: c.id }); }
       const c = card(parts[3]);
       if (!c || !own(agent, parts[2])) return json(res, 404, { error: 'unknown' });
+      if (c.agent) liveOf(c.agent).acted = Date.now();
       agent[parts[2]](c, b);
       changed();
       return json(res, 200, {});

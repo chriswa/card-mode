@@ -19,7 +19,8 @@ type Card = {
   iconFor?: string; // the title the stamp was drawn for
   icon?: string; // the card's stamp: an SVG Claude drew from the title (setting cardIcons)
 };
-type Agent = { key: string; name: string; color: string; icon: boolean; project?: string };
+type Agent = { key: string; name: string; color: string; icon: boolean; project?: string;
+  status?: 'connected' | 'disconnected' | 'unresponsive'; lastSeen?: string };
 type Settings = { settings: { key: string; label: string; restart: boolean; value: boolean }[]; service: boolean; serviceInstalled: boolean;
   platform: string; connect: { lan: boolean; urls: string[] } | null };
 type State = { cards: Card[]; order: string[]; dismissed?: Card[]; agents?: Record<string, Agent>;
@@ -289,7 +290,7 @@ function fit(ta: HTMLTextAreaElement) {
 }
 
 class TopicBoard extends LitElement {
-  static properties = { state: { state: true }, stale: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, filterOpen: { state: true }, locked: { state: true }, settingsOpen: { state: true } };
+  static properties = { state: { state: true }, stale: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, filterOpen: { state: true }, locked: { state: true }, settingsOpen: { state: true } };
   // `declare`, not initialized fields: a class field would shadow Lit's reactive accessor.
   declare state: State;
   declare shown: Map<string, number>; // how many folded messages each card is showing
@@ -342,6 +343,7 @@ class TopicBoard extends LitElement {
     try { this.agentFilter = localStorage.getItem('agentFilter') || null; } catch { this.agentFilter = null; }
     try { this.filterOpen = !!localStorage.getItem('filterOpen'); } catch { this.filterOpen = false; }
     try { this.dismissedView = !!localStorage.getItem('dismissedView'); } catch { this.dismissedView = false; }
+    this.confirmDelete = null;
     // A click outside every card takes the cursor out of any reply box (which held its card).
     addEventListener('pointerdown', (e) => {
       if (e.composedPath().some((n) => n instanceof HTMLElement && n.tagName === 'ARTICLE' && n.id)) return;
@@ -402,7 +404,7 @@ class TopicBoard extends LitElement {
     const outside = (e: Event) => { if (this.pickerOpen && !e.composedPath().some((n) => n instanceof HTMLElement && n.classList.contains('picker'))) this.pickerOpen = false; };
     root.addEventListener('pointerdown', outside);
     root.addEventListener('focusin', outside);
-    addEventListener('keydown', (e) => { if (e.key === 'Escape') this.pickerOpen = false; });
+    addEventListener('keydown', (e) => { if (e.key === 'Escape') { this.pickerOpen = false; this.confirmDelete = null; } });
     // The general rule: with nothing locked or being typed in, the hold follows the pointer. Cards and
     // sections do that through hovering; a closing gap (a dismissed card's ghost) has no hover of its own,
     // so moving over it re-aims the hold at the gap's point under the pointer, and moving off it hands the
@@ -912,6 +914,7 @@ class TopicBoard extends LitElement {
       : this.card(c));
     return html`
       <div class="tip" id="tip" role="tooltip"></div>
+      ${this.deleteModal()}
       <header class="bar">
         <h1><img class="logo" src="/favicon.svg" alt="">Card Mode</h1>
         ${this.stale ? html`<button class="pill stale" data-tip="This page has changed: reload when ready (drafts are kept)" @click=${reloadPage}>Reload</button>` : nothing}
@@ -970,7 +973,11 @@ class TopicBoard extends LitElement {
     const summarize = !gone && c.thread.length && !c.summarizing
       ? html`<button class="corner quiet" data-tip="Fold this thread into the card" @click=${() => post(`/api/user/summarize/${c.id}`)}>Summarize</button>`
       : nothing;
-    const corner = html`${summarize}${primary}`;
+    // A card whose agent is gone can be deleted (red; asks first).
+    const del = !gone && this.agentState(c.agent) === 'gone'
+      ? html`<button class="corner danger" data-tip="Delete this card (its agent is gone)" @click=${() => { this.confirmDelete = c.id; }}>Delete</button>`
+      : nothing;
+    const corner = html`${summarize}${primary}${del}`;
     const surface = c.ask ? surfaces.get(c.ask.surfaceId) : undefined;
     return html`
       <article id="card-${c.id}" @focusin=${() => this.refocus()} @focusout=${() => setTimeout(() => this.refocus())}
@@ -1010,6 +1017,30 @@ class TopicBoard extends LitElement {
   }
 
   // The last few dismissed cards, collapsed at the bottom; replying to one revives it.
+  // Starting a card needs an agent that's still there.
+  startBlock(): string | null {
+    const to = this.onlyAgent ?? this.starterAgent;
+    if (!to) return 'Pick an agent first';
+    return this.agentState(to) === 'gone' ? 'That agent is disconnected' : null;
+  }
+  canStart() { return this.startBlock() === null; }
+  // The delete confirmation (a modal over the board).
+  declare confirmDelete: string | null;
+  deleteModal() {
+    const id = this.confirmDelete;
+    if (!id) return nothing;
+    const c = this.state.cards.find((x) => x.id === id);
+    const close = () => { this.confirmDelete = null; };
+    return html`<div class="modal-back" @click=${close}>
+      <div class="modal" role="dialog" aria-modal="true" @click=${(e: Event) => e.stopPropagation()}>
+        <h3>Delete this card?</h3>
+        <p>"${c?.title || 'Untitled'}" belongs to ${this.state.agents?.[c?.agent ?? '']?.name ?? 'an agent'} that's disconnected. Deleting it removes it and its thread for good; this can't be undone.</p>
+        <div class="modal-buttons">
+          <button class="quiet-pill" @click=${close}>Cancel</button>
+          <button class="danger-btn" @click=${async () => { close(); await post(`/api/user/deleteCard/${id}`); }}>Delete card</button>
+        </div>
+      </div></div>`;
+  }
   // The Dismissed view's cards; one you're bringing back stays in its place until the view switches.
   private reviving?: { id: string; index: number };
   dismissedList(): Card[] {
@@ -1371,9 +1402,20 @@ class TopicBoard extends LitElement {
 
   // The card's project (its own, else its agent's), when there is one: before the agent badge.
   projectBadge(c: Card) { return this.projectMark(this.cardProject(c)); }
+  // An agent's badge; a warning beside it when the agent is gone (its listener stopped, or it was forgotten)
+  // or listening but not answering.
   agentBadge(key?: string) {
     const a = this.state.agents?.[key ?? ''];
-    return html`<span class="agent-badge" style=${themeStyle(a)}>${agentIcon(a)}${a?.name ?? key ?? '?'}</span>`;
+    const st = this.agentState(key);
+    const warn = st === 'gone' ? html`<span class="agent-warn bad" data-tip=${a ? `${a.name}'s listener stopped ${age(a.lastSeen ?? '')} ago` : 'This agent is gone'}><span class="msym">error</span>disconnected</span>`
+      : st === 'unresponsive' ? html`<span class="agent-warn" data-tip=${`${a!.name} hasn't responded to your last message`}><span class="msym">warning</span>no response</span>` : nothing;
+    return html`<span class="agent-badge" style=${themeStyle(a)}>${agentIcon(a)}${a?.name ?? key ?? '?'}</span>${warn}`;
+  }
+  agentState(key?: string): 'ok' | 'gone' | 'unresponsive' {
+    const a = this.state.agents?.[key ?? ''];
+    if (!key) return 'ok';
+    if (!a || a.status === 'disconnected') return 'gone';
+    return a.status === 'unresponsive' ? 'unresponsive' : 'ok';
   }
 
   pickStarter(key: string | null) {
@@ -1388,8 +1430,9 @@ class TopicBoard extends LitElement {
       <div class="picker">
         <button type="button" class="pick ${chosen ? '' : 'empty'}" @click=${() => { this.pickerOpen = !this.pickerOpen; }}>
           ${chosen ? html`${this.projectMark(chosen.project)}${agentIcon(chosen)}${chosen.name}` : 'Select agent'} ▾</button>
-        ${this.pickerOpen ? html`<ul class="menu"><li class="none" @click=${() => { this.pickStarter(null); this.pickerOpen = false; }}>Select agent</li>${agents.map((a) => html`
-          <li style=${themeStyle(a)} @click=${() => { this.pickStarter(a.key); this.pickerOpen = false; }}>
+        ${this.pickerOpen ? html`<ul class="menu"><li class="none" @click=${() => { this.pickStarter(null); this.pickerOpen = false; }}>Select agent</li>${agents.map((a) => a.status === 'disconnected'
+          ? html`<li class="off" style=${themeStyle(a)} data-tip="Disconnected: its listener stopped">${this.projectMark(a.project)}${agentIcon(a)}${a.name}<span class="msym off-icon">error</span></li>`
+          : html`<li style=${themeStyle(a)} @click=${() => { this.pickStarter(a.key); this.pickerOpen = false; }}>
             ${this.projectMark(a.project)}${agentIcon(a)}${a.name}</li>`)}</ul>` : nothing}
       </div>`;
   }
@@ -1449,9 +1492,9 @@ class TopicBoard extends LitElement {
           <textarea rows="1" data-key="new" placeholder="Start a new topic…" .value=${drafts.get('new') ?? ''}
             @input=${(e: Event) => { const t = e.target as HTMLTextAreaElement; drafts.set('new', t.value); fit(t); }}
             @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(e); } }}></textarea>
-          <button type="submit" ?disabled=${!(this.onlyAgent ?? this.starterAgent)} data-tip=${this.onlyAgent ?? this.starterAgent ? '' : 'Pick an agent first'}>Send</button>
-          <button type="button" class="quiet" ?disabled=${!(this.onlyAgent ?? this.starterAgent)}
-            data-tip=${this.onlyAgent ?? this.starterAgent ? 'Send it to the agent and put the card away: for things it can just do' : 'Pick an agent first'}
+          <button type="submit" ?disabled=${!this.canStart()} data-tip=${this.startBlock() ?? ''}>Send</button>
+          <button type="button" class="quiet" ?disabled=${!this.canStart()}
+            data-tip=${this.startBlock() ?? 'Send it to the agent and put the card away: for things it can just do'}
             @click=${(e: Event) => void send(e, true)}>Send & dismiss</button>
         </form>
       </article>`;
@@ -1647,6 +1690,19 @@ class TopicBoard extends LitElement {
     /* Starts bright and fully opaque, then settles to the card's own look: a new card is the agent's to work on,
        so that's dimmed. */
     @keyframes card-flash { from { opacity: 1; background-color: color-mix(in srgb, var(--card-tint, var(--card)) 55%, var(--agent-line, #8a8a90)); } }
+    .agent-warn { display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 7px 0 4px; margin-right: 7px; border-radius: 5px;
+      font-size: 12px; font-weight: 600; vertical-align: 0; border: 1px solid #d99a2b; color: #d99a2b; }
+    .agent-warn.bad { border-color: #e05252; color: #e05252; }
+    .agent-warn .msym { font-size: 15px; }
+    .corner.danger, .danger-btn { background: #c93c3c; color: #fff; border: 0; }
+    .danger-btn { height: 32px; padding: 0 14px; border-radius: 6px; font: inherit; font-size: 13px; cursor: pointer; }
+    .menu li.off { opacity: .5; cursor: not-allowed; }
+    .menu li.off .off-icon { margin-left: auto; font-size: 16px; color: #e05252; }
+    .modal-back { position: fixed; inset: 0; z-index: 20; background: rgb(0 0 0 / .45); display: flex; align-items: center; justify-content: center; }
+    .modal { width: min(440px, calc(100vw - 32px)); padding: 18px 20px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); }
+    .modal h3 { margin: 0 0 8px; font-size: 17px; }
+    .modal p { margin: 0 0 16px; font-size: 14px; line-height: 1.45; }
+    .modal-buttons { display: flex; justify-content: flex-end; gap: 8px; }
     .view-title { font-size: 26px; margin: 22px 0 0; }
     .view-note { color: var(--muted); margin: 0 0 6px; font-size: 14px; }
     .card.ghost { padding: 0; border: 0; background: none; margin-top: -14px; pointer-events: none; } /* see closeGhosts */

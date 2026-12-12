@@ -146,6 +146,16 @@ try {
   ok((await card(n.id)).priority === 0, 'priorities above 9 are refused');
   ok(!board('bob', 'inbox').includes(n.id), 'the agent is not told about a priority change');
 
+  // Agents that leave: disconnected at once, no new cards for them, and their cards can be deleted
+  board('carl', 'register', '--name', 'Carl');
+  const carlCard = board('carl', 'create', '--kind', 'update', '--title', 'Carl was here');
+  ok((await post(`/api/user/deleteCard/${carlCard}`, {})).status === 400, "a connected agent's card can't be deleted");
+  board('carl', 'leave');
+  const agentsNow = (await (await fetch(base + '/api/state', authed())).json()).agents;
+  ok(agentsNow.carl?.status === 'disconnected', 'board leave shows the agent as disconnected');
+  ok((await post('/api/user/new', { text: 'hi', agent: 'carl' })).status === 400, 'no new cards for a disconnected agent');
+  ok((await post(`/api/user/deleteCard/${carlCard}`, {})).status === 200 && !(await card(carlCard)), "a disconnected agent's card can be deleted");
+
   // The bug button
   board('bob', 'inbox');
   const bug = await (await post('/api/user/bug', { agent: 'bob', log: [{ t: 1, e: 'scroll', y: 0 }], snapshot: { scrollY: 0 } })).json();

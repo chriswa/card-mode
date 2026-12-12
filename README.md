@@ -107,6 +107,13 @@ On the cards:
 - Drafts, folded cards, filters, the scroll position and what you're typing in
   all survive a reload.
 
+Agents: an agent's listener is its heartbeat. If it stops (the session ended or
+crashed), the agent's cards say **disconnected**, you can't start new cards for
+it, and each of its cards gets a red **Delete** (it asks first). An agent that's
+listening but hasn't answered you for 30 seconds shows **no response**. Agents
+that are gone and have no cards left are forgotten after 10 minutes (or at once,
+if they said `board leave`).
+
 ### On your phone
 
 The board can also listen on your local network (same Wi-Fi, or Tailscale):
@@ -134,6 +141,10 @@ leave this off (the board speaks plain HTTP).
   login service runs the server with `node --watch`, so it restarts on every
   save. For hacking on it, below.
 
+## Licence
+
+MIT: use it, change it, remix it. See `LICENSE`.
+
 ## What's in here
 
 | Path | What it is |
@@ -143,7 +154,7 @@ leave this off (the board speaks plain HTTP).
 | `server.mjs` | The board server (Node, no dependencies) |
 | `tools/board.mjs` | The agent's command-line tool (`board --help`) |
 | `public/` | The page; `public/app.js` is built from `src/client.ts` |
-| `samples/` | Example A2UI questions and card bodies; `seed.sh` fills a board with sample cards |
+| `samples/` | Example A2UI questions and card bodies |
 | `tools/smoke.mjs` | The end-to-end test (`npm test`) |
 | `tools/anim-test.mjs`, `src/selftest.ts` | In-browser checks of the animations and the scroll lock |
 

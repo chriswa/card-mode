@@ -244,6 +244,12 @@ switch (cmd) {
       ...(f ? (/\.svg$/i.test(o.icon) ? { svg: f.toString('utf8') } : { png: f.toString('base64') }) : {}) });
     break;
   }
+  // Say goodbye: the board shows you as disconnected at once and forgets you once your cards are gone.
+  case 'leave': {
+    if (!me()) { console.error('board leave: say which agent you are (--agent or $BOARD_AGENT)'); process.exit(2); }
+    await post('/api/agent/leave', { agent: me() });
+    break;
+  }
   case 'register': {
     const fs = await import('node:fs');
     const icon = o.icon ? fs.readFileSync(o.icon).toString('base64') : undefined;

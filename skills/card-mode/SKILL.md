@@ -46,7 +46,6 @@ then `/card-mode` again)? Keep that key, name and colour; don't register again
 under a new name. Skip to giving the link and muting.
 
 Use the name the user already knows you by:
-- On voice (`/voice`): the same name as there.
 - Otherwise a distinctive two- or three-syllable name not already on the board
   (`board cards` lists every card with its `agent`).
 
@@ -175,5 +174,10 @@ server names the surface; use any `surfaceId`). Examples:
 
 ## Stopping
 
-Stop your waiting `board next`. Leave the server running; other agents may be
-using it.
+Run `board leave` (the board shows you as gone straight away), then stop your
+waiting `board next`. Leave the server running; other agents may be using it.
+
+Your waiting `board next` is also your heartbeat: while one is open (or closed
+under a minute ago) the board shows you as connected. Without one you show as
+disconnected, the user can't start new cards for you, and once you have no
+open cards you're forgotten.

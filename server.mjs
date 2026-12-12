@@ -47,6 +47,23 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude-plugin', 'pl
 const AS_SERVICE = process.env.CARD_MODE_SERVICE === '1';
 const PLIST = path.join(os.homedir(), 'Library', 'LaunchAgents', 'com.card-mode.board.plist');
 const LAN = process.env.BOARD_LAN === '1' || config.lan === true;
+
+// This computer's Tailscale control server, when it isn't Tailscale's own (Headscale, say): null otherwise, or
+// when there's no Tailscale CLI. Read once from `tailscale debug prefs` (ControlURL), the CLI on PATH or the
+// macOS app's own; a failed read is tried again a minute later. Only the server's address, never a key.
+const DEFAULT_CONTROL = 'https://controlplane.tailscale.com';
+let tsControl; // { url: string | null, at: number }
+async function tailscaleControl() {
+  if (tsControl && (tsControl.ok || Date.now() - tsControl.at < 60000)) return tsControl.url;
+  const read = (cmd) => new Promise((resolve) => execFile(cmd, ['debug', 'prefs'], { timeout: 5000, maxBuffer: 1 << 20 },
+    (err, stdout) => { try { resolve(err ? undefined : JSON.parse(stdout).ControlURL ?? null); } catch { resolve(undefined); } }));
+  let got = await read('tailscale');
+  if (got === undefined && process.platform === 'darwin') got = await read('/Applications/Tailscale.app/Contents/MacOS/Tailscale');
+  const url = typeof got === 'string' && got.replace(/\/+$/, '') !== DEFAULT_CONTROL && /^https?:\/\//.test(got) ? got.replace(/\/+$/, '') : null;
+  tsControl = { url, ok: got !== undefined, at: Date.now() };
+  return url;
+}
+
 const lanAddresses = () => Object.values(os.networkInterfaces()).flat()
   .filter((a) => a && a.family === 'IPv4' && !a.internal).map((a) => a.address);
 
@@ -533,8 +550,11 @@ const server = http.createServer(async (req, res) => {
       return json(res, 202, { ok: true });
     }
     if (url.pathname === '/api/connect') {
-      // For the page's phone QR code: this board's addresses on the local network, when it listens there.
-      return json(res, 200, { lan: LAN, urls: LAN ? lanAddresses().map((ip) => `http://${ip}:${PORT}/?t=${TOKEN}`) : [] });
+      // For the page's phone QR code: this board's addresses on the local network, when it listens there, and
+      // this computer's Tailscale control server when it isn't Tailscale's own (the Tailscale QR carries it, so
+      // the phone app can join the same tailnet with nothing to type).
+      return json(res, 200, { lan: LAN, urls: LAN ? lanAddresses().map((ip) => `http://${ip}:${PORT}/?t=${TOKEN}`) : [],
+        tailscaleControl: LAN ? await tailscaleControl() : null });
     }
     if (url.pathname === '/api/events') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });

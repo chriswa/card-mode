@@ -1457,7 +1457,7 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
     .head h2 > * { vertical-align: baseline; }
     .head h2 .kind { margin-right: 6px; }
     .untitled { color: var(--muted); font-style: italic; font-weight: normal; }
-    .head h2 .prio { margin-right: 7px; cursor: pointer; }
+    .head h2 .prio { margin-right: 4px; cursor: pointer; }
     .prio.editing { color: var(--fg); border-color: var(--accent); outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent); }
     .prio-caret { animation: prio-blink 1s steps(1) infinite; }
     @keyframes prio-blink { 50% { opacity: 0; } }

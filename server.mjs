@@ -425,6 +425,30 @@ const authorized = (req, url) => {
 const own = (obj, key) => Object.hasOwn(obj, key) && typeof obj[key] === 'function';
 const json = (res, code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
 
+// Voice Operator (a separate macOS app: dictation, speech) serves a transcription API on loopback only,
+// at the port it writes here while it runs. The iPhone app (card-mode-mobile) can't reach that, so the
+// board relays its routes, behind the board's token: /api/voice/transcriptions[/<id>[/audio|/finish]]
+// → /v1/transcriptions[…] (open with {sample_rate}, POST raw s16le PCM to /audio, POST /finish for
+// {text}, DELETE to discard). Bodies and answers pass through unchanged.
+const VOICE_OPERATOR = path.join(os.homedir(), 'Library', 'Application Support', 'VoiceOperator', 'speech-service.json');
+function voiceRelay(req, res, rest) {
+  const ok = rest[0] === 'transcriptions' && rest.length <= 3 && (rest.length < 3 || rest[2] === 'audio' || rest[2] === 'finish');
+  if (!ok) return json(res, 404, { error: 'no such voice route' });
+  let port;
+  try { port = JSON.parse(fs.readFileSync(VOICE_OPERATOR, 'utf8')).port; } catch {}
+  if (!port) return json(res, 503, { error: 'voice_operator_not_running' });
+  const headers = { 'content-type': req.headers['content-type'] || 'application/octet-stream' };
+  if (req.headers['content-length']) headers['content-length'] = req.headers['content-length'];
+  const up = http.request({ host: '127.0.0.1', port, method: req.method, path: '/v1/' + rest.map(encodeURIComponent).join('/'), headers }, (answer) => {
+    res.writeHead(answer.statusCode, { 'content-type': answer.headers['content-type'] || 'application/json' });
+    answer.pipe(res);
+  });
+  // Finishing waits for the transcript; Voice Operator gives up on its own after a while.
+  up.setTimeout(60_000, () => up.destroy(new Error('timed out')));
+  up.on('error', () => { if (!res.headersSent) json(res, 503, { error: 'voice_operator_not_running' }); else res.destroy(); });
+  req.pipe(up);
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   const parts = url.pathname.split('/').filter(Boolean);
@@ -432,6 +456,8 @@ const server = http.createServer(async (req, res) => {
     // The page itself (no data in it) is open; the board's data and actions need the token.
     if ((parts[0] === 'api' || parts[0] === 'icons') && !authorized(req, url)) return json(res, 401, { error: 'token required' });
     if (url.pathname === '/api/state') return json(res, 200, publicState());
+    // Dictation from the iPhone app (card-mode-mobile), relayed to Voice Operator on this Mac.
+    if (parts[0] === 'api' && parts[1] === 'voice') return voiceRelay(req, res, parts.slice(2));
     // Which server this is: `board serve` restarts one started from other code (an older plugin version).
     // build: when the page's code last changed (a woken-up page compares it with its own, see client.ts).
     if (url.pathname === '/api/info') return json(res, 200, { root: ROOT, version: VERSION, service: AS_SERVICE, pid: process.pid,

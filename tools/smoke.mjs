@@ -55,14 +55,14 @@ try {
   ok(board(null, 'register', '--name', 'Alice', '--color', 'green', '--icon', path.join(ROOT, 'samples/juniper.png')) === 'alice', 'register Alice with an icon');
   ok(board(null, 'register', '--name', 'Bob', '--color', 'purple') === 'bob', 'register Bob without one');
   ok((await fetch(`${base}/icons/alice.png?t=${token()}`)).status === 200, "Alice's icon is served (with the token)");
-  ok(board(null, 'create', '--title', 'x').failed, 'create without an agent is refused');
+  ok(board(null, 'create', '--title', 'x', '--needs-you').failed, 'create without an agent is refused');
 
   // Cards and replies
-  const a1 = board('alice', 'create', '--kind', 'question', '--title', 'Alice asks');
-  const b1 = board('bob', 'create', '--title', 'Bob reports', '--priority', '7');
+  const a1 = board('alice', 'create', '--kind', 'question', '--title', 'Alice asks', '--needs-you');
+  const b1 = board('bob', 'create', '--title', 'Bob reports', '--priority', '7', '--needs-you');
   ok(/^c\d+$/.test(a1) && /^c\d+$/.test(b1), 'agents create cards');
-  ok(board('bob', 'create', '--title', 'too urgent', '--priority', '2').failed, 'agents cannot pick P2 on their own');
-  ok(typeof board('bob', 'create', '--title', 'urgent', '--priority', '2', '--user-asked') === 'string', '…unless the user asked');
+  ok(board('bob', 'create', '--title', 'too urgent', '--priority', '2', '--needs-you').failed, 'agents cannot pick P2 on their own');
+  ok(typeof board('bob', 'create', '--title', 'urgent', '--priority', '2', '--user-asked', '--needs-you') === 'string', '…unless the user asked');
   ok(board('alice', 'reply', a1, 'hi').failed, 'a reply must say where the card stands');
   board('alice', 'reply', a1, 'done here', '--done', 'nothing left');
   ok((await card(a1)).dismissProposal?.reason === 'nothing left', '--done proposes dismissal');
@@ -160,10 +160,11 @@ try {
   // An FYI created with --done arrives ready to dismiss.
   const fyi = board('fresh', 'create', '--kind', 'update', '--title', 'FYI', '--done', 'Just so you know');
   ok((await card(fyi))?.dismissProposal?.reason === 'Just so you know', 'board create --done proposes dismissal');
+  ok(board('fresh', 'create', '--kind', 'update', '--title', 'No status').failed, 'board create without a status is refused');
 
   // Agents that leave: disconnected at once, no new cards for them, and their cards can be deleted
   board('carl', 'register', '--name', 'Carl');
-  const carlCard = board('carl', 'create', '--kind', 'update', '--title', 'Carl was here');
+  const carlCard = board('carl', 'create', '--kind', 'update', '--title', 'Carl was here', '--needs-you');
   ok((await post(`/api/user/deleteCard/${carlCard}`, {})).status === 400, "a connected agent's card can't be deleted");
   board('carl', 'leave');
   const agentsNow = (await (await fetch(base + '/api/state', authed())).json()).agents;

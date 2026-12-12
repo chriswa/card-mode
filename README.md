@@ -96,7 +96,9 @@ of the board (pick which agent it's for).
 
 On a computer the controls live in a sidebar on the left: the logo, the
 buttons below, and under them the filter, always shown. On a phone they're a
-bar across the top, and the filter opens from a funnel button.
+bar across the top, and the filter opens from a funnel button; the round button
+in the bar's corner hides the bar so the cards get the whole screen (tap it
+again to bring the bar back).
 
 - **Filter**: show one project's cards or one agent's: "All projects", then
   each project with its agents under it (on a phone, beside it, behind the

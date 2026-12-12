@@ -167,6 +167,14 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
 - Top bar (phone width): logo + "Card Mode", spacer,
   funnel, collapse/expand-all, trash, bug, Settings gear (inverted while open). Hide working
   was removed. Teeth are off unless Settings → Show scroll-lock teeth.
+- **Hiding the phone's top bar** (`toggleBar`): a round button fixed in the bar's top-right corner
+  (`.bar-toggle`, outside the header; the bar keeps a `.bar-room` gap for it) slides the bar up and drops it
+  from the layout (`.bar.gone`, display: none), then floats there over the cards (menu icon) to bring it
+  back. localStorage `barHidden`; phone CSS only (the desktop sidebar ignores it). The cards never move: the
+  render that adds/removes the bar holds the anchor like any other, near the top the page can't scroll far
+  enough so the headroom grows by the shortfall (`barRoom`; the spacer would be handed back later with a
+  jump), and `keepCardsAt` corrects whatever's left. The slide is a transform on the sticky bar, so it
+  shifts nothing; no fade (a see-through bar over cards reads as a mess).
 - **Desktop: the top bar is a left sidebar** (the same `<header class="bar">`, restyled by the
   `@media (width > 600px)` block; JS twin `desktop()`): fixed, full height, scrolls on its own; logo +
   name, the buttons (no funnel), then the filter list. The cards column is centred in the room to its

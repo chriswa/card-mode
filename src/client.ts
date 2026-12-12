@@ -75,6 +75,17 @@ addEventListener('scroll', () => rec('scroll', { y: Math.round(scrollY * 10) / 1
 addEventListener('keydown', (e) => { if (e.key.length > 1 || e.metaKey || e.ctrlKey || e.altKey) rec('key', { key: e.key, alt: e.altKey, meta: e.metaKey }); }, { capture: true });
 addEventListener('focusin', (e) => rec('focus', { card: cardOf(e), sec: secOf(e) }), { capture: true });
 addEventListener('resize', () => rec('resize', { w: innerWidth, h: innerHeight }));
+// Every 100ms: where each card on screen is (top and bottom), so a jump shows up in the log.
+setInterval(() => {
+  const root = document.querySelector('topic-board')?.shadowRoot;
+  if (!root) return;
+  const cards: [string, number, number][] = [];
+  for (const el of root.querySelectorAll<HTMLElement>('main article.card[id]')) {
+    const r = el.getBoundingClientRect();
+    if (r.bottom > 0 && r.top < innerHeight) cards.push([el.id.slice(5), Math.round(r.top), Math.round(r.bottom)]);
+  }
+  rec('cards', { y: Math.round(scrollY), cards });
+}, 100);
 
 // Card heights ease when content comes and goes (see animateHeights); false switches it off.
 const ANIMATE_HEIGHTS = true;
@@ -668,7 +679,8 @@ class TopicBoard extends LitElement {
   }
   private quietRender = false; // a view switch: everything is new on screen, nothing should grow or flash
   private animateHeights() {
-    if (this.quietRender) { this.quietRender = false; return; }
+    const quiet = this.quietRender; // a view switch: cards new to the view just appear; known ones still animate
+    this.quietRender = false;
     if (!ANIMATE_HEIGHTS || !this.heights.size) return; // the first render just appears
     const now = performance.now();
     for (const el of this.cardEls()) {
@@ -677,9 +689,10 @@ class TopicBoard extends LitElement {
       // A brand-new card grows from nothing, except the one you just started from the new-topic box: that one
       // grows from the box's height (it's your message, moving into a card of its own).
       let before = this.heights.get(el.id);
+      if (before === undefined && quiet) continue;
       if (before === undefined) {
         // A new card flashes: its background starts brighter (mixed toward its agent's colour) and eases back.
-        el.style.setProperty('--flash-ms', `${HEIGHT_MS * 2}ms`); // 800ms at the normal speed
+        el.style.setProperty('--flash-ms', `${HEIGHT_MS * 2.5}ms`); // 1000ms at the normal speed
         el.removeAttribute('data-flash');
         void el.offsetWidth;
         el.setAttribute('data-flash', '');
@@ -921,7 +934,7 @@ class TopicBoard extends LitElement {
             @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => void this.reportBug()}><span class="msym bug">bug_report</span></button>
 `}
         <button class="fold-all-btn gear ${this.settingsOpen ? 'inverted' : ''}" data-tip="Settings" aria-label="Settings"
-          @click=${() => (this.settingsOpen ? (this.settingsOpen = null) : this.showSettings())}><span class="msym">settings</span></button>
+          @click=${() => this.toggleSettings()}><span class="msym">settings</span></button>
         ${this.filterOpen && !this.settingsOpen ? html`<div class="filters">${this.filterBar()}</div>` : nothing}
       </header>
       ${this.locked ? html`<p class="locked">This browser doesn't have the board's key yet. Ask any Claude session in Card
@@ -933,7 +946,7 @@ class TopicBoard extends LitElement {
         ${this.dismissedView ? html`
           <h2 class="view-title">Dismissed cards</h2>
           <p class="view-note">Reply to one to bring it back to your board.</p>
-          ${(this.state.dismissed ?? []).length ? (this.state.dismissed ?? []).map((c) => this.card(c, true)) : html`<p class="view-note">Nothing dismissed yet.</p>`}` : html`
+          ${this.dismissedList().length ? this.dismissedList().map((c) => this.card(c, true)) : html`<p class="view-note">Nothing dismissed yet.</p>`}` : html`
           <div class="headroom"></div>
           ${this.starter()}
           ${listed.map(item)}
@@ -997,6 +1010,17 @@ class TopicBoard extends LitElement {
   }
 
   // The last few dismissed cards, collapsed at the bottom; replying to one revives it.
+  // The Dismissed view's cards; one you're bringing back stays in its place until the view switches.
+  private reviving?: { id: string; index: number };
+  dismissedList(): Card[] {
+    const list = [...(this.state.dismissed ?? [])];
+    const r = this.reviving;
+    if (r && !list.some((c) => c.id === r.id)) {
+      const back = this.state.cards.find((c) => c.id === r.id);
+      if (back) list.splice(Math.min(r.index, list.length), 0, back);
+    }
+    return list;
+  }
   // The Dismissed view (the trash button): its own page of dismissed cards. Kept across reloads.
   showDismissed(on: boolean) {
     this.quietRender = true;
@@ -1035,6 +1059,7 @@ class TopicBoard extends LitElement {
         { duration: FLY_MS * 2, easing: 'cubic-bezier(.1, .55, .45, 1)' }); // ease-out: in fast, settling
     }
     this.locked_ = null;
+    this.reviving = undefined;
     el?.querySelector('textarea')?.focus({ preventScroll: true });
   }
 
@@ -1090,6 +1115,20 @@ class TopicBoard extends LitElement {
     });
   }
 
+  // Settings opens at its top; closing it puts the board back where you were.
+  private boardY = 0;
+  async toggleSettings() {
+    if (this.settingsOpen) {
+      this.settingsOpen = null;
+      await this.updateComplete;
+      scrollTo(0, this.boardY);
+      return;
+    }
+    this.boardY = scrollY;
+    await this.showSettings();
+    await this.updateComplete;
+    scrollTo(0, 0);
+  }
   async showSettings() {
     const headers = { 'x-card-mode-token': TOKEN };
     const [r, c] = await Promise.all([fetch('/api/settings', { headers }), fetch('/api/connect', { headers })]);
@@ -1383,6 +1422,8 @@ class TopicBoard extends LitElement {
       drafts.delete(ta.dataset.key!);
       fit(ta);
       ta.blur();
+      // A fresh New Card box: it fades in from nothing (what you wrote has moved on, or flown off).
+      if (ANIMATE_HEIGHTS) starterEl.animate([{ opacity: 0 }, { opacity: 1 }], { duration: HEIGHT_MS, easing: 'ease-out' });
       if (dismiss) { this.locked_ = null; this.refocus(); return; } // it went straight to Recently dismissed
       // Then put the cursor in the new card's reply box (it is right under the box, on top until you leave it).
       for (let i = 0; i < 20 && !this.shadowRoot!.getElementById(`card-${id}`); i++) await new Promise((r) => setTimeout(r, 50));
@@ -1446,6 +1487,7 @@ class TopicBoard extends LitElement {
       // Bringing a dismissed card back from the Dismissed view: fly back to the board with it (reviveFlow).
       const reviving = gone && this.dismissedView && !dismiss;
       const replyBottom = form.getBoundingClientRect().bottom;
+      if (reviving) this.reviving = { id: c.id, index: (this.state.dismissed ?? []).findIndex((d) => d.id === c.id) };
       await post(`/api/user/reply/${c.id}`, { text: ta.value, dismiss });
       ta.value = '';
       drafts.delete(ta.dataset.key!);

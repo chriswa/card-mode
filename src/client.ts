@@ -568,8 +568,16 @@ class TopicBoard extends LitElement {
     root.addEventListener('pointerdown', hide);
     addEventListener('scroll', hide, { passive: true });
   }
+  // The phone's top bar's height, as --bar-h (0 while it's hidden, and on desktop, where it's the sidebar).
+  private barHeight = () => {
+    const bar = this.shadowRoot?.querySelector<HTMLElement>('header.bar');
+    this.style.setProperty('--bar-h', `${bar && !desktop() ? bar.getBoundingClientRect().height : 0}px`);
+  };
   firstUpdated() {
     this.setupTips();
+    const bar = this.shadowRoot!.querySelector('header.bar');
+    if (bar) new ResizeObserver(this.barHeight).observe(bar);
+    addEventListener('resize', this.barHeight, { passive: true });
     // The agent picker behaves like a pull-down: anything outside it (a click, focusing a field, Escape) closes it.
     const root = this.shadowRoot!;
     const outside = (e: Event) => { if (this.pickerOpen && !e.composedPath().some((n) => n instanceof HTMLElement && n.classList.contains('picker'))) this.pickerOpen = false; };
@@ -1011,10 +1019,19 @@ class TopicBoard extends LitElement {
       el.style.overflowY = 'clip';
       el.style.height = `${from}px`;
       const r = el.getBoundingClientRect();
-      if (this.pointerY !== undefined && this.pointerY >= r.top && this.pointerY <= r.bottom && !this.typing()) {
-        this.ghostHold = { id, edge: 'top', at: this.pointerY, frac: (this.pointerY - r.top) / r.height };
+      // Where the gap closes: the point under the mouse, if it's over the card. Otherwise, if the hold was on
+      // this very card (the middle of the screen fell in it, as it does on a phone, where a finger doesn't
+      // hover; or you were typing in it, or had it locked) or there's no hold at all, the middle of the card's
+      // part on screen. Holding the card's own section instead would pin the gap's top where that section
+      // was: a card taller than the screen would snap its far-off top to there (a jump of its whole height).
+      const inset = this.topInset(), seenTop = Math.max(r.top, inset), seenBottom = Math.min(r.bottom, innerHeight);
+      const at = this.pointerY !== undefined && this.pointerY >= r.top && this.pointerY <= r.bottom && !this.typing() ? this.pointerY
+        : (!this.anchor || this.anchor.id === id) && seenBottom > seenTop ? (seenTop + seenBottom) / 2 : undefined;
+      if (at !== undefined) {
+        this.ghostHold = { id, edge: 'top', at, frac: (at - r.top) / r.height };
         this.anchor = this.ghostHold;
         this.heldAtY = scrollY;
+        rec('ghost-hold', { card: id, at: Math.round(at), frac: Math.round(this.ghostHold.frac * 1000) / 1000 });
       }
       // It flies off first (if we caught it), and its place closes once it has gone.
       const flyer = this.flyers.get(id);
@@ -1050,16 +1067,24 @@ class TopicBoard extends LitElement {
     if (this.anims.size) this.frame = requestAnimationFrame((t2) => this.step(t2));
     else this.keepInSight();
   }
+  // Where the window's visible part starts: below the phone's sticky top bar (when it's shown), else 0.
+  private topInset() {
+    if (desktop()) return 0;
+    const bar = this.shadowRoot?.querySelector<HTMLElement>('header.bar');
+    if (!bar || getComputedStyle(bar).display === 'none') return 0;
+    return Math.max(0, Math.min(innerHeight, bar.getBoundingClientRect().bottom));
+  }
   // Never leave you in an empty stretch of page: when the cards have moved away from the window (a card
-  // shrank, and you were holding a spot below it), scroll so at least a tenth of the window shows them.
+  // shrank, and you were holding a spot below it), scroll so at least a tenth of the window shows them,
+  // counting from below the phone's top bar (a tenth of the window can sit entirely under the bar).
   private keepInSight() {
     const main = this.shadowRoot?.querySelector('main');
     if (!main || this.anims.size) return;
     const content = [...main.children].filter((el) => !['top-space', 'bottom-space'].includes(el.id) && !el.classList.contains('headroom'));
     if (!content.length) return;
     const top = content[0]!.getBoundingClientRect().top, bottom = content.at(-1)!.getBoundingClientRect().bottom;
-    const margin = innerHeight * 0.1;
-    const by = bottom < margin ? bottom - margin : top > innerHeight - margin ? top - (innerHeight - margin) : 0;
+    const inset = this.topInset(), margin = (innerHeight - inset) * 0.1;
+    const by = bottom < inset + margin ? bottom - (inset + margin) : top > innerHeight - margin ? top - (innerHeight - margin) : 0;
     if (Math.abs(by) < 1) return;
     rec('keep-in-sight', { by: Math.round(by), y: Math.round(scrollY) });
     scrollBy({ top: by, behavior: 'smooth' });
@@ -2340,7 +2365,10 @@ class TopicBoard extends LitElement {
        rather than squeeze. Desktop is untouched. */
     @media (width <= 1080px) { /* WIDE */
       .bar-buttons { display: contents; }
-      :host { padding: 0 7px 70vh; overflow-x: clip; } /* the teeth would poke past the window's edge */
+      /* The room below the last card lets it scroll up the screen, but never so far that what's left of it
+         is hidden under the top bar: at most nine tenths of the window below the bar (--bar-h, see barHeight), less
+         main's 14px gap before #bottom-space. */
+      :host { padding: 0 7px min(70vh, calc((100vh - var(--bar-h, 0px)) * .9 - 14px)); overflow-x: clip; } /* the teeth would poke past the window's edge */
       .bar { margin: 0 -7px; padding: 10px 7px; gap: 4px; }
       .bar h1 { margin-right: 4px; }
       .fold-all-btn { width: 30px; }

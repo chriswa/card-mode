@@ -126,6 +126,12 @@ const foldAllIcon = (expand: boolean) => svg`<svg viewBox="0 0 16 16" fill="none
   <path d="M4.5 2.5h8a1 1 0 0 1 1 1v8"/><rect x="2.5" y="4.5" width="9" height="9" rx="1"/>
   <path d="M4.8 9h4.4${expand ? 'M7 6.8v4.4' : ''}"/></svg>`;
 
+// An eye peeking between unseen lids: the almond of the opening, with the iris cut off at top and bottom.
+const eyeIcon = svg`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round">
+  <defs><clipPath id="eye-open"><path d="M1.5 8C3.3 5.2 5.5 4 8 4s4.7 1.2 6.5 4c-1.8 2.8-4 4-6.5 4S3.3 10.8 1.5 8Z"/></clipPath></defs>
+  <path d="M1.5 8C3.3 5.2 5.5 4 8 4s4.7 1.2 6.5 4c-1.8 2.8-4 4-6.5 4S3.3 10.8 1.5 8Z"/>
+  <circle cx="8" cy="8" r="3" fill="currentColor" stroke="none" clip-path="url(#eye-open)"/></svg>`;
+
 // A bin with a lid and ribs, for the Dismissed view (drawn like the funnel and fold-all icons).
 const trashIcon = svg`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round">
   <path d="M2.3 4.2h11.4M6.1 4.2V2.5h3.8v1.7M3.7 4.2l.8 9.3a1 1 0 0 0 1 .9h5a1 1 0 0 0 1-.9l.8-9.3M6.6 6.8v5M9.4 6.8v5"/></svg>`;
@@ -441,6 +447,7 @@ function flash(el: HTMLElement, grow = false) {
 // A finger doesn't hover: a tap must not make a card "the one you're on" (it would stay that way after the
 // finger lifts). On touch, the hold follows what you type in, else the middle of the screen (midAnchor).
 const touch = (e: PointerEvent) => e.pointerType === 'touch';
+const COARSE = matchMedia('(pointer: coarse)').matches; // a touchscreen is the main pointer
 
 // The reply box grows with its text, up to eight lines, then scrolls; and shrinks back.
 function fit(ta: HTMLTextAreaElement) {
@@ -456,7 +463,7 @@ function fit(ta: HTMLTextAreaElement) {
 }
 
 class TopicBoard extends LitElement {
-  static properties = { state: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, confirmCompact: { state: true }, qrShown: { state: true }, barHidden: { state: true }, barLeaving: { state: true }, locked: { state: true }, settingsOpen: { state: true } };
+  static properties = { state: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, confirmCompact: { state: true }, qrShown: { state: true }, qrVia: { state: true }, barHidden: { state: true }, undim: { state: true }, barLeaving: { state: true }, locked: { state: true }, settingsOpen: { state: true } };
   // `declare`, not initialized fields: a class field would shadow Lit's reactive accessor.
   declare state: State;
   declare shown: Map<string, number>; // how many folded messages each card is showing
@@ -511,10 +518,12 @@ class TopicBoard extends LitElement {
     // Open unless this browser has closed it (never chosen: open).
     try { this.dismissedView = !!localStorage.getItem('dismissedView'); } catch { this.dismissedView = false; }
     try { this.barHidden = !!localStorage.getItem('barHidden'); } catch { this.barHidden = false; }
+    try { this.undim = !!localStorage.getItem('undim'); } catch { this.undim = false; } // the eye: busy cards outlined, not dimmed
     this.barLeaving = false;
     this.confirmDelete = null;
     this.confirmCompact = null;
     this.qrShown = false;
+    this.qrVia = 'tailscale';
     // A click outside every card takes the cursor out of any reply box (which held its card).
     addEventListener('pointerdown', (e) => {
       if (e.composedPath().some((n) => n instanceof HTMLElement && n.tagName === 'ARTICLE' && n.id)) return;
@@ -1211,6 +1220,10 @@ class TopicBoard extends LitElement {
           : html`<img class="logo" src="/favicon.svg" alt="">`}<span class="title-name">${APP?.board || 'Card Mode'}</span></h1>
         <span class="spacer"></span>
         <span class="bar-buttons">${this.settingsOpen ? nothing : html`
+          <button class="fold-all-btn ${this.undim ? 'inverted' : ''}" aria-pressed=${this.undim}
+            data-tip=${this.undim ? 'Busy cards: dashed outline (click to dim them instead)' : 'Busy cards: dimmed (click for a dashed outline instead)'}
+            aria-label="Show busy cards undimmed" @pointerdown=${(e: Event) => e.preventDefault()}
+            @click=${() => { this.undim = !this.undim; try { localStorage.setItem('undim', this.undim ? '1' : ''); } catch {} }}>${eyeIcon}</button>
           ${(() => {
             // One button: "+" (expand all) while every card shown is folded; otherwise "−" (collapse all).
             const allFolded = shown.length > 0 && shown.every((c) => this.collapsed.has(c.id));
@@ -1241,7 +1254,7 @@ class TopicBoard extends LitElement {
       })()}
       ${this.locked ? html`<div class="main-note">${lockedNote}</div>` : nothing}
       ${this.settingsOpen ? this.settingsSheet() : html`
-      <main class=${this.state.settings?.teeth ? '' : 'no-teeth'} @pointermove=${(e: PointerEvent) => this.gapMove(e)}
+      <main class="${this.state.settings?.teeth ? '' : 'no-teeth'} ${this.undim ? 'undim' : ''}" @pointermove=${(e: PointerEvent) => this.gapMove(e)}
         @pointerleave=${(e: PointerEvent) => { if (!touch(e) && !this.locked_) { this.hovered = null; this.section = null; this.refocus(); } }}>
         <div id="top-space"></div>
         ${this.dismissedView ? html`
@@ -1267,8 +1280,10 @@ class TopicBoard extends LitElement {
       : c.pendingEdit
         ? html`<button class="corner update" data-tip="The agent has rewritten this card: take it" @click=${() => post(`/api/user/takeEdit/${c.id}`)}>Update</button>`
         : nothing;
-    // Summarize whenever there's a thread to fold (even while the agent is busy with the card).
-    const summarize = !gone && c.thread.length && !c.summarizing
+    // Summarize whenever there's a thread to fold (even while the agent is busy with the card), but not for a
+    // lone message of yours (a card you just started, waiting on the agent): nothing to fold yet.
+    const foldable = c.thread.length > 1 || (c.thread.length === 1 && c.thread[0].role !== 'user');
+    const summarize = !gone && foldable && !c.summarizing
       ? html`<button class="corner quiet" data-tip="Fold this thread into the card" @click=${() => post(`/api/user/summarize/${c.id}`)}>Summarize</button>`
       : nothing;
     // A card whose agent is gone can be deleted (red; asks first).
@@ -1288,7 +1303,7 @@ class TopicBoard extends LitElement {
         ${snoozed(c) ? html`<div class="snooze-bar" data-tip=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</div>` : nothing}
         <div class="head" data-sec="head">
           <h2><span class="title-hit" @click=${(e: MouseEvent) => this.titleClick(c.id, e)}><span class="badges">${this.prioBadge(c)}${this.filtered() ? nothing : this.projectBadge(c)}${this.onlyAgent ? this.agentWarn(c.agent) : this.agentBadge(c.agent)}${(c.working || c.waiting || c.summarizing) && !gone
-            ? html`<span class="working-spin" data-tip=${c.working ? `Working: ${c.working}` : c.summarizing ? 'Summarizing' : 'Waiting for the agent'}>${refreshIcon}</span>` : nothing}</span><span class="title-text">${c.title || html`<span class="untitled">Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></span></h2>
+            ? html`<span class="working-spin" data-tip=${c.working ? `Working: ${c.working}` : c.summarizing ? 'Summarizing' : 'Waiting for the agent'}>${refreshIcon}</span>` : nothing}</span><span class="title-text ${!c.title || c.title.length <= 18 ? 'short' : ''}">${c.title || html`<span class="untitled">Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></span></h2>
           <span class="slot">${corner}</span>
         </div>
         ${this.collapsed.has(c.id) ? nothing : this.cardBody(c, gone, proposing, surface)}
@@ -1331,6 +1346,8 @@ class TopicBoard extends LitElement {
   }
   // The delete confirmation (a modal over the board).
   declare confirmDelete: string | null;
+  declare undim: boolean; // the eye button: busy cards get a dashed outline instead of being dimmed
+  declare qrVia: 'tailscale' | 'wifi'; // which address the phone QR code holds, when there are both
   declare qrShown: boolean; // the phone QR code in Settings is showing (hidden until asked for)
   deleteModal() {
     const id = this.confirmDelete;
@@ -1537,14 +1554,28 @@ class TopicBoard extends LitElement {
     const phone = st.connect;
     let qrBlock: unknown = nothing;
     if (phone?.lan && phone.urls.length) {
+      // Two kinds of address: the Wi-Fi one (home only) and the Tailscale one (100.64.0.0/10: anywhere, through
+      // a tailnet), the latter only when this computer is on a tailnet. A switch picks which one the code holds,
+      // Tailscale first; without a Tailscale address its side is greyed out and says so.
+      const tailscale = (u: string) => { const [a, b] = new URL(u).hostname.split('.').map(Number); return a === 100 && b >= 64 && b < 128; };
+      const ts = phone.urls.filter(tailscale), wifi = phone.urls.filter((u) => !tailscale(u));
+      const via = ts.length && wifi.length ? this.qrVia : ts.length ? 'tailscale' : 'wifi';
+      const pick = (via === 'tailscale' ? ts : wifi);
       const qr = qrcode(0, 'M');
-      qr.addData(phone.urls[0]!);
+      qr.addData(pick[0]!);
       qr.make();
+      const others = phone.urls.filter((u) => u !== pick[0]);
+      const sw = wifi.length ? html`<div class="qr-via" role="radiogroup">
+          ${(['tailscale', 'wifi'] as const).map((v) => html`<button role="radio" aria-checked=${via === v} class=${via === v ? 'on' : ''}
+            ?disabled=${v === 'tailscale' && !ts.length} @click=${() => { this.qrVia = v; }}>${v === 'tailscale' ? 'Tailscale' : 'Wi-Fi'}</button>`)}</div>` : nothing;
+      const how = via === 'tailscale'
+        ? html`Works anywhere, through Tailscale (${new URL(pick[0]!).hostname}). In the Card Mode app, scan it and pick a tailnet (New tailnet…, then sign in); the tailnet must let the phone reach this computer on port ${new URL(pick[0]!).port}.`
+        : html`Works on the same Wi-Fi (${new URL(pick[0]!).hostname}). Scan it with the phone's camera, or in the Card Mode app with no tailnet.${ts.length ? nothing : html` <b>Tailscale not detected</b> on this computer: with Tailscale running here, the board can also be reached from anywhere.`}`;
       // Behind a button: the code carries the board's key, and onlookers could scan it off the screen.
-      qrBlock = this.qrShown ? html`<div class="qr">${unsafeSVG(qr.createSvgTag({ cellSize: 5, margin: 2, scalable: true }))}</div>
+      qrBlock = this.qrShown ? html`${sw}<div class="qr">${unsafeSVG(qr.createSvgTag({ cellSize: 5, margin: 2, scalable: true }))}</div>
         <button class="quiet-pill qr-btn" @click=${() => { this.qrShown = false; }}>Hide QR code</button>
-        <p class="muted">Scan with your phone's camera (same Wi-Fi). The code carries the board's key: treat it like a password.
-        ${phone.urls.length > 1 ? html`Other addresses: ${phone.urls.slice(1).map((u) => new URL(u).host).join(', ')}.` : nothing}</p>`
+        <p class="muted">${how} The code carries the board's key: treat it like a password.
+        ${others.length ? html`Other addresses: ${others.map((u) => new URL(u).host).join(', ')}.` : nothing}</p>`
         : html`<button class="quiet-pill qr-btn" @click=${() => { this.qrShown = true; }}>Show QR code</button>
         <p class="muted">The code carries the board's key, so it stays hidden until you ask for it.</p>`;
     }
@@ -1691,7 +1722,35 @@ class TopicBoard extends LitElement {
           this.requestUpdate();
           void post(`/api/user/setPriority/${c.id}`, { priority: n });
         }
-      }}>${editing ? html`P<span class="prio-digit prio-caret">_</span>` : html`P<span class="prio-digit">${c.priority}</span>`}</span>`;
+      }}>${editing ? html`P<span class="prio-digit prio-caret">_</span>` : html`P<span class="prio-digit">${c.priority}</span>`}${COARSE ? this.prioPad(c, close) : nothing}</span>`;
+  }
+  // On a touchscreen the badge has no keyboard of its own: an invisible digits-only field over it brings up the
+  // number pad (tapped directly, so iOS allows it). One digit sets the priority and puts the pad away. Once the
+  // pad is up, the badge is scrolled to the middle of the space left above it.
+  prioPad(c: Card, close: () => void) {
+    return html`<input class="prio-pad" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" aria-label="Priority, 0 to 9"
+      @click=${(e: Event) => e.stopPropagation()}
+      @focus=${(e: Event) => {
+        this.editingPrio = c.id; this.requestUpdate();
+        const el = e.target as HTMLInputElement, vv = visualViewport;
+        if (!vv) return;
+        const centre = () => { const r = el.getBoundingClientRect(); scrollBy({ top: r.top + r.height / 2 - (vv.offsetTop + vv.height / 2) }); };
+        vv.addEventListener('resize', centre, { once: true });
+        setTimeout(() => vv.removeEventListener('resize', centre), 1500);
+      }}
+      @blur=${(e: Event) => { (e.target as HTMLInputElement).value = ''; close(); }}
+      @input=${(e: Event) => {
+        const el = e.target as HTMLInputElement, d = el.value.match(/[0-9]/)?.[0];
+        el.value = '';
+        if (d === undefined) return;
+        const n = Number(d);
+        if (this.selected === c.id) this.frozenPriority = n;
+        c.priority = n;
+        this.editingPrio = null;
+        el.blur();
+        this.requestUpdate();
+        void post(`/api/user/setPriority/${c.id}`, { priority: n });
+      }}>`;
   }
 
   // Theme: follow the system (default), or always light or dark. Kept in this browser (localStorage), and
@@ -2052,6 +2111,9 @@ class TopicBoard extends LitElement {
       background-color: color-mix(in srgb, var(--card-tint, var(--card)) 45%, var(--bg));
       border-color: color-mix(in srgb, var(--line) 45%, var(--bg)); }
     main > .card.busy:not(.proposed) > *, main > .card.summarizing > * { opacity: .45; }
+    /* The eye button: no dimming, a dashed outline instead, so a busy card stays easy to read. */
+    main.undim > .card.busy:not(.proposed), main.undim > .card.summarizing { background-color: var(--card-tint, var(--card)); border-color: var(--line); outline: 1.5px dashed var(--muted); outline-offset: 3px; }
+    main.undim > .card.busy:not(.proposed) > *, main.undim > .card.summarizing > * { opacity: 1; }
     /* Focused (hovered or typed in): a column of triangles down each side, pointing in. */
     .card { position: relative; }
     .card.selected { z-index: 3; } /* gliding cards pass behind the one you're on */
@@ -2180,6 +2242,10 @@ class TopicBoard extends LitElement {
     .locked { flex-basis: 100%; margin: 8px 0 4px; padding: 10px 14px; border-radius: 8px; background: #d1209a; color: #fff; font-weight: 600; }
     .locked code { color: #fff; background: rgb(0 0 0 / .2); }
     .sheet { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+    .qr-via { display: inline-flex; margin: 8px 0 4px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+    .qr-via button { font: inherit; font-size: 13px; padding: 4px 12px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+    .qr-via button:disabled { opacity: .45; cursor: default; }
+    .qr-via button.on { background: var(--btn-tonal, var(--line)); color: var(--fg); }
     .qr { width: 220px; height: 220px; background: #fff; border-radius: 8px; padding: 6px; }
     .qr svg { width: 100%; height: 100%; }
     .muted { color: var(--muted); font-size: 13px; margin: 0; }
@@ -2223,6 +2289,8 @@ class TopicBoard extends LitElement {
     .untitled { color: var(--muted); font-style: italic; font-weight: normal; }
     .head h2 .prio { margin-right: 4px; cursor: pointer; }
     .prio.editing { color: var(--fg); border-color: var(--accent); outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent); }
+    .prio { position: relative; }
+    .prio-pad { position: absolute; inset: -6px; width: calc(100% + 12px); opacity: 0; font-size: 16px; border: 0; padding: 0; background: transparent; color: transparent; caret-color: transparent; }
     .prio-digit { display: inline-block; width: 1ch; text-align: center; } /* the digit and the edit caret take the same width: editing doesn't resize the badge */
     .prio-caret { animation: prio-blink 1s steps(1) infinite; }
     @keyframes prio-blink { 50% { opacity: 0; } }
@@ -2387,6 +2455,7 @@ class TopicBoard extends LitElement {
       .head h2 .title-hit { flex-wrap: wrap; }
       .head h2 .badges { flex: 0 1 auto; flex-wrap: wrap; height: auto; min-height: 24px; row-gap: 4px; }
       .head h2 .title-text { flex: 1 1 12em; }
+      .head h2 .title-text.short { flex-basis: auto; } /* a short title (or 'Choosing a title…') stays beside the badges whenever it fits whole */
       .card > .stamp-btn, .card > .stamp, .card > .stamp-btn .stamp { width: 40px; height: 40px; }
       .card > .stamp-btn, .card > .stamp { margin: -4px -4px 4px 8px; }
       /* A reply box with something in it: the text gets the whole width, the buttons a line below it. */

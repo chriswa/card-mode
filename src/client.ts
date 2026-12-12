@@ -967,7 +967,7 @@ class TopicBoard extends LitElement {
         ${this.settingsOpen ? nothing : html`
           <button class="fold-all-btn filter-btn ${this.filterOpen ? 'inverted' : this.projectFilter || this.agentFilter ? 'active' : ''}"
             data-tip=${this.projectFilter || this.agentFilter ? `Showing ${[this.projectFilter, this.state.agents?.[this.agentFilter ?? '']?.name].filter(Boolean).join(' · ')} only` : 'Filter by project or agent'} aria-label="Filter by project or agent"
-            @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => { this.filterOpen = !this.filterOpen; try { localStorage.setItem('filterOpen', this.filterOpen ? '1' : ''); } catch {} }}>${funnelIcon}</button>
+            @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => this.toggleFilters()}>${funnelIcon}</button>
           ${(() => {
             // One button: "+" (expand all) while every card shown is folded; otherwise "−" (collapse all).
             const allFolded = shown.length > 0 && shown.every((c) => this.collapsed.has(c.id));
@@ -1069,6 +1069,14 @@ class TopicBoard extends LitElement {
     return this.agentState(to) === 'gone' ? 'That agent is disconnected' : null;
   }
   canStart() { return this.startBlock() === null; }
+  // Sending with no agent picked: flash the agent picker, so you see why nothing happened.
+  flashPicker() {
+    const pick = this.shadowRoot?.querySelector<HTMLElement>('#card-starter .pick');
+    rec('flash-picker');
+    const on = { background: 'var(--fg)', color: 'var(--bg)', borderColor: 'var(--fg)', transform: 'scale(1.08)' };
+    const off = { background: 'transparent', color: 'var(--muted)', borderColor: 'var(--line)', transform: 'scale(1)' };
+    pick?.animate([off, { ...on, offset: 0.25 }, { ...off, offset: 0.5 }, { ...on, offset: 0.75 }, off].map((k) => ({ ...k, easing: 'ease-in-out' })), 900);
+  }
   // The delete confirmation (a modal over the board).
   declare confirmDelete: string | null;
   deleteModal() {
@@ -1413,6 +1421,15 @@ class TopicBoard extends LitElement {
   }
 
   // Which project's cards to show: all, or one. A row of choices under the top bar, opened by the funnel.
+  // The funnel opens the filter rows; closing them drops the filters too (back to all projects, all agents).
+  toggleFilters() {
+    this.filterOpen = !this.filterOpen;
+    if (!this.filterOpen) { this.projectFilter = null; this.agentFilter = null; }
+    try {
+      localStorage.setItem('filterOpen', this.filterOpen ? '1' : '');
+      if (!this.filterOpen) { localStorage.setItem('projectFilter', ''); localStorage.setItem('agentFilter', ''); }
+    } catch {}
+  }
   cardProject(c: Card) { return c.project ?? this.state.agents?.[c.agent ?? '']?.project; }
   filterBar() {
     const names = new Set<string>(Object.keys(this.state.projects ?? {}));
@@ -1486,9 +1503,9 @@ class TopicBoard extends LitElement {
   starter() {
     const send = async (e: Event, dismiss = false) => {
       const ta = (e.target as HTMLElement).closest('form')!.querySelector('textarea')!;
+      if (!this.canStart()) { this.flashPicker(); return; } // no agent picked (or it's gone): point at the picker
       if (!ta.value.trim()) return;
-      const to = this.onlyAgent ?? this.starterAgent;
-      if (!to) return;
+      const to = (this.onlyAgent ?? this.starterAgent)!;
       // The box becomes the new card: the new card's reply box lands exactly where this box's text field
       // and Send were, and the card grows upward from there (its reply box pinned to its bottom while it
       // animates). Until the card arrives, hold the box still, whatever the mouse is over.
@@ -1537,8 +1554,8 @@ class TopicBoard extends LitElement {
           <textarea rows="1" data-key="new" placeholder="Start a new topic…" .value=${drafts.get('new') ?? ''}
             @input=${(e: Event) => { const t = e.target as HTMLTextAreaElement; drafts.set('new', t.value); fit(t); }}
             @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(e); } }}></textarea>
-          <button type="submit" ?disabled=${!this.canStart()} data-tip=${this.startBlock() ?? ''}>Send</button>
-          <button type="button" class="quiet" ?disabled=${!this.canStart()}
+          <button type="submit" class=${this.canStart() ? '' : 'off'} aria-disabled=${!this.canStart()} data-tip=${this.startBlock() ?? ''}>Send</button>
+          <button type="button" class="quiet ${this.canStart() ? '' : 'off'}" aria-disabled=${!this.canStart()}
             data-tip=${this.startBlock() ?? 'Send it to the agent and put the card away: for things it can just do'}
             @click=${(e: Event) => void send(e, true)}>Send & dismiss</button>
         </form>
@@ -1786,16 +1803,18 @@ class TopicBoard extends LitElement {
     .pick.empty { border-style: dashed; border-color: var(--line); background: none; color: var(--muted); }
     .menu { position: absolute; z-index: 10; top: 36px; left: 0; list-style: none; margin: 0; padding: 4px; min-width: 160px;
       background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.3); }
-    .menu li { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 6px; cursor: pointer; border-left: 3px solid var(--agent-line); }
-    .menu li:hover { background: var(--agent-bg); }
-    .menu li.none { color: var(--muted); border-left-color: transparent; }
+    .menu li { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 6px; cursor: pointer; background: var(--agent-bg); }
+    .menu li + li { margin-top: 2px; }
+    .menu li:hover { background: color-mix(in srgb, var(--agent-line) 40%, var(--agent-bg)); }
+    .menu li.off:hover { background: var(--agent-bg); }
+    .menu li.none { color: var(--muted); background: none; }
     .menu li.none:hover { background: var(--chip); }
     .starter-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
     .starter-head h2 { font-size: 15px; margin: 0; }
     .menu .project-badge, .pick .project-badge { margin: 0; width: 20px; height: 20px; }
     .menu .project-badge img, .menu .project-badge svg, .pick .project-badge img, .pick .project-badge svg { width: 20px; height: 20px; }
     .card.starter { border-color: var(--agent-line, var(--line)); }
-    .reply button:disabled { opacity: .4; cursor: not-allowed; }
+    .reply button:disabled, .reply button.off { opacity: .4; cursor: not-allowed; }
     /* A snoozed card wears a full-width white bar across its top saying until when. */
     .snooze-bar { margin: -12px -14px 10px; padding: 4px 14px; border-radius: 8px 8px 0 0; background: #fff; color: #000;
       font-size: 12px; font-weight: 600; }

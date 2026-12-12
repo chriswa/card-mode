@@ -94,7 +94,7 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   in the top bar (⌥F too), left of the Settings gear. Left of them, a funnel opens rows (inside the sticky top bar) of
   project chips (All projects, or one: icon + name); the choice is kept per
   browser (localStorage `projectFilter`), and the funnel turns accent-coloured
-  while a filter is on with the row closed. A second row lists agents (only
+  while a filter is on with the row closed (closing the row now resets both filters). A second row lists agents (only
   the chosen project's); picking one shows only its cards and fixes the
   new-card box's recipient to it (`onlyAgent`: the URL's `?agent=`, else this).
 - Title row order: P-badge (not P5), project badge, agent badge

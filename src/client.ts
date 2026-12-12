@@ -421,6 +421,12 @@ class TopicBoard extends LitElement {
       this.refocus();
       if (card && this.selected === id) setTeeth(card, this.focusPart(card));
     }, { passive: true });
+    // ⌥B: the bug button, from anywhere (the moment you see something wrong).
+    addEventListener('keydown', (e) => {
+      if (!e.altKey || e.metaKey || e.ctrlKey || e.code !== 'KeyB') return;
+      e.preventDefault();
+      void this.reportBug();
+    });
     // ⌥F (Option-F; Alt-F elsewhere): the collapse/expand-all button, from anywhere, even while typing or
     // with a card locked, so folding can be tried against the scroll lock.
     addEventListener('keydown', (e) => {
@@ -800,8 +806,6 @@ class TopicBoard extends LitElement {
           <button class="fold-all-btn filter-btn ${this.filterOpen ? 'inverted' : this.projectFilter || this.agentFilter ? 'active' : ''}"
             data-tip=${this.projectFilter || this.agentFilter ? `Showing ${[this.projectFilter, this.state.agents?.[this.agentFilter ?? '']?.name].filter(Boolean).join(' · ')} only` : 'Filter by project or agent'} aria-label="Filter by project or agent"
             @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => { this.filterOpen = !this.filterOpen; try { localStorage.setItem('filterOpen', this.filterOpen ? '1' : ''); } catch {} }}>${funnelIcon}</button>
-          <button class="fold-all-btn" data-tip="Report a bug: sends the last 3 seconds of what happened on the page to an agent" aria-label="Report a bug"
-            @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => void this.reportBug()}><span class="msym bug">bug_report</span></button>
           ${(() => {
             // One button: "+" (expand all) while every card shown is folded; otherwise "−" (collapse all).
             const allFolded = shown.length > 0 && shown.every((c) => this.collapsed.has(c.id));
@@ -809,6 +813,8 @@ class TopicBoard extends LitElement {
             return html`<button class="fold-all-btn" data-tip=${label} aria-label=${label} @pointerdown=${(e: Event) => e.preventDefault()}
               @click=${() => this.setCollapsed(shown, !allFolded)}>${foldAllIcon(allFolded)}</button>`;
           })()}
+          <button class="fold-all-btn" data-tip="Report a bug: sends the last 3 seconds of what happened on the page to an agent (⌥B)" aria-label="Report a bug"
+            @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => void this.reportBug()}><span class="msym bug">bug_report</span></button>
 `}
         <button class="fold-all-btn gear ${this.settingsOpen ? 'inverted' : ''}" data-tip="Settings" aria-label="Settings"
           @click=${() => (this.settingsOpen ? (this.settingsOpen = null) : this.showSettings())}><span class="msym">settings</span></button>

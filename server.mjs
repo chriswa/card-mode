@@ -244,6 +244,7 @@ function toAgent(event) {
 // ---------- user actions ----------
 const user = {
   reply(c, { text = '', dismiss = false }) {
+    c.summarizing = false; // you wrote again: the summary you asked for is overtaken (ask again once the agent answers)
     text = text.trim();
     const revived = c.dismissed && !dismiss;
     if (text) {
@@ -266,7 +267,7 @@ const user = {
     c.waiting = true;
     c.summarizing = true;
     c.dismissProposal = null; // like a reply: the agent offers dismissal again afterwards if it still fits
-    toAgent({ type: 'summarize', card: c.id, title: c.title, through: c.thread.at(-1)?.id });
+    toAgent({ type: 'summarize', card: c.id, title: c.title, through: c.thread.at(-1)?.id, ...(c.working && { whileWorking: c.working }) });
   },
   // The user takes the agent's proposed update: the card changes, and the thread it folded in
   // (up to `through`) moves to the card's history. Anything said since stays in the thread.
@@ -303,6 +304,7 @@ const user = {
 };
 
 // ---------- agent actions ----------
+class BadRequest extends Error {}
 const agent = {
   // Priorities are integers, lower first: P1 is the most urgent, P5 the default (not shown). Agents pick P4–P10 themselves
   // (tools/board.mjs enforces it); anything else is the user's call.
@@ -318,7 +320,14 @@ const agent = {
   // `working`: the agent is still on it (a check-in, not an answer) — what it's doing, shown on the card.
   // A reply answers what the agent has read. If the user wrote again after that (while the agent
   // was busy), the card is still waiting on the agent.
-  reply(c, { text, working, needs }) {
+  // While a summary is asked for (`summarizing`), every reply also rewrites the card (`body`): the thread up
+  // to just before the reply folds into it, the reply stays below it. The ask holds until a reply that isn't
+  // a check-in (`working`): a summary asked for mid-work is kept current until the work is done.
+  reply(c, { text, working, needs, body }) {
+    if (c.summarizing && (body === undefined || body === null || body === '')) {
+      throw new BadRequest('this card has a summary pending: reply with --body "<the card rewritten with the whole thread, this reply included>"');
+    }
+    if (c.summarizing) { fold(c, c.thread.at(-1)?.id); c.body = String(body); if (!working) c.summarizing = false; }
     c.thread.push({ id: id('m'), role: 'agent', text, at: now() });
     c.waiting = unread(c);
     c.working = working || null;
@@ -357,7 +366,7 @@ const agent = {
     fold(c, through ?? c.thread.at(-1)?.id);
     c.body = body;
     if (title) c.title = title; // the user asked for this rewrite
-    c.summarizing = false;
+    c.summarizing = !!c.working; // mid-work, the ask holds: each reply until the work is done rewrites the card too
     // Still the agent's turn if you wrote again after the point the summary covers.
     c.waiting = c.thread.at(-1)?.role === 'user';
   },
@@ -768,7 +777,7 @@ const server = http.createServer(async (req, res) => {
       if (!c || !own(agent, parts[2])) return json(res, 404, { error: 'unknown' });
       if (c.agent) liveOf(c.agent).acted = Date.now();
       touch(c);
-      agent[parts[2]](c, b);
+      try { agent[parts[2]](c, b); } catch (e) { if (e instanceof BadRequest) return json(res, 400, { error: e.message }); throw e; }
       changed();
       return json(res, 200, {});
     }

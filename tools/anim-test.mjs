@@ -2,7 +2,7 @@
 // Starts a private board (its own port and data, nothing touches yours), seeds it with cards of
 // different heights, and prints a link that runs the in-browser animation checks (src/selftest.ts):
 //
-//   node tools/anim-test.mjs [animms]     # animms: animation length for the run (default 1500)
+//   node tools/anim-test.mjs [animms]     # animms: animation length for the run (default 2000, linear)
 //
 // Open the link in Chrome; the results appear in a panel on the page (and in window.__animTest).
 // The board keeps running until you press Ctrl-C.
@@ -16,7 +16,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = 48297;
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'card-mode-anim-'));
 const env = { ...process.env, BOARD_PORT: String(PORT), BOARD_DATA: DATA };
-const ms = Number(process.argv[2]) || 1500;
+const ms = Number(process.argv[2]) || 2000;
 
 const server = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], { env, stdio: 'ignore' });
 process.on('SIGINT', () => { server.kill(); fs.rmSync(DATA, { recursive: true, force: true }); process.exit(0); });
@@ -32,5 +32,5 @@ for (const [title, replies] of [['Short one', 0], ['Two replies', 2], ['Long thr
   for (let i = 0; i < replies; i++) board('reply', id, lorem(1 + (i % 3)), '--done', 'seeded');
 }
 const token = fs.readFileSync(path.join(DATA, 'token'), 'utf8').trim();
-console.log(`http://127.0.0.1:${PORT}/?t=${token}&selftest=anim&animms=${ms}`);
+console.log(`http://127.0.0.1:${PORT}/?t=${token}&selftest=anim&animms=${ms}&ease=linear`);
 console.log('(Ctrl-C stops the test board and deletes its data)');

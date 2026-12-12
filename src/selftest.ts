@@ -83,6 +83,12 @@ export async function runAnimSelfTest(board: Board, ms: number) {
     results.push({ name, pass: !problems.length, detail: problems.join('; ') || 'ok' });
   };
 
+  // What the board is holding right now (its anchor: a part of a card, or the card): the thing that must not drift.
+  const heldNow = () => {
+    const a = board.anchor as { id: string; key?: string } | undefined;
+    const card = a && root.getElementById(`card-${a.id}`);
+    return card ? (a!.key ? card.querySelector<HTMLElement>(`[data-sec="${CSS.escape(a!.key)}"]`) ?? card : card) : null;
+  };
   // The card that sits at the middle of the window (what the page holds when nothing is focused).
   const midCard = () => {
     const y = innerHeight / 2;
@@ -162,8 +168,8 @@ export async function runAnimSelfTest(board: Board, ms: number) {
     await settle();
     scrollTo(0, 0);
     await wait(200);
-    const held = midCard();
-    const p = sample(() => held?.querySelector<HTMLElement>('.head') ?? null, { scrollAt: ms * 0.4, scrollBy: 120 });
+    let held: HTMLElement | null = null;
+    const p = sample(() => (held ??= heldNow()), { scrollAt: ms * 0.4, scrollBy: 120 });
     board.setCollapsed(shown(), false);
     const f = await p;
     record('your scroll during an animation sticks', drift(f, 'scroll', -120));

@@ -72,9 +72,10 @@ addEventListener('resize', () => rec('resize', { w: innerWidth, h: innerHeight }
 // Card heights ease when content comes and goes (see animateHeights); false switches it off.
 const ANIMATE_HEIGHTS = true;
 // How long height animations take. ?animms=N in the URL overrides it (slow motion, for testing).
-const HEIGHT_MS = Number(new URLSearchParams(location.search).get('animms')) || 2000; // 2000 while testing; 200 intended
-// Linear while we test the animations (?ease=out for the ease-out curve, the intended feel).
-const EASE_OUT = new URLSearchParams(location.search).get('ease') === 'out';
+const HEIGHT_MS = Number(new URLSearchParams(location.search).get('animms')) || 400;
+// Ease in and out (slow start, quick middle, slow finish). ?ease=linear for testing: constant speed makes
+// a jump easy to see and to measure.
+const EASE_LINEAR = new URLSearchParams(location.search).get('ease') === 'linear';
 
 // A circle-arrow: spinning, it means "being worked on" (a card, a stamp being drawn).
 // Material Symbols' own "refresh" glyph (the font is already loaded for A2UI's icons): a well-drawn arrow.
@@ -692,7 +693,7 @@ class TopicBoard extends LitElement {
     for (const [el, a] of this.anims) {
       // (a frame's timestamp can be a little before the moment the animation was set up: clamp at 0)
       const k = Math.min(1, Math.max(0, (t - a.start) / HEIGHT_MS));
-      const e = EASE_OUT ? 1 - (1 - k) ** 3 : k;
+      const e = EASE_LINEAR ? k : k < 0.5 ? 4 * k ** 3 : 1 - (-2 * k + 2) ** 3 / 2; // cubic ease-in-out
       if (k >= 1) {
         this.anims.delete(el);
         if (a.done) { el.style.height = `${a.to}px`; if (a.pTo !== undefined) el.style.paddingTop = el.style.paddingBottom = `${a.pTo}px`; a.done(); }

@@ -116,7 +116,9 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   so `hold()` can re-correct the scroll lock every frame (your own scrolling mid-animation
   moves the hold point). The held card animates too; folding shrinks the card with its
   content still there, then folds, easing padding (12→4px) too. Heights are border-box.
-  Kill switch `ANIMATE_HEIGHTS`; `?animms=N` and `?ease=out` in the URL for testing.
+  400ms, cubic ease-in-out for real use. Kill switch `ANIMATE_HEIGHTS`.
+  **When testing animations, always slow them down and make them linear**:
+  `?animms=2000&ease=linear` (or more); anim-test.mjs does this by default.
 - **Animation tests**: `node tools/anim-test.mjs [ms]` starts a seeded private board and
   prints a `?selftest=anim` link; `src/selftest.ts` runs in the page (collapse/expand all,
   held title, a card above unfolding, scrolling mid-animation), checking every frame for

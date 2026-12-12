@@ -190,6 +190,7 @@ const user = {
       c.waiting = !dismiss;
     }
     c.dismissProposal = null; // the user has given the agent something to do
+    c.needs = null; // …and answered what it asked
     if (c.dismissed && !dismiss) { c.dismissed = false; state.order = [c.id, ...state.order.filter((x) => x !== c.id)]; } // revived
     if (dismiss) { c.dismissed = true; c.dismissedAt = now(); }
     toAgent({ type: dismiss ? 'reply-and-dismiss' : revived ? 'revived' : 'reply', card: c.id, title: c.title, text,
@@ -244,9 +245,11 @@ const user = {
 const agent = {
   // Priorities are integers, lower first: P1 is the most urgent, P5 the default (not shown). Agents pick P4–P10 themselves
   // (tools/board.mjs enforces it); anything else is the user's call.
-  create({ kind = 'update', title, body = '', priority = 5, agent, project }) {
+  // `needs`: what the agent is asking the user for (--needs-you "<the ask>"), shown as a bar at the card's bottom
+  // until the user answers.
+  create({ kind = 'update', title, body = '', priority = 5, agent, project, needs }) {
     const c = { id: id('c'), agent, ...(project ? { project: String(project) } : {}), kind, title, body, priority, proposedPriority: null, thread: [], history: [],
-      waiting: false, summarizing: false, dismissProposal: null, pendingEdit: null, ask: null,
+      waiting: false, summarizing: false, dismissProposal: null, pendingEdit: null, ask: null, needs: needs ? String(needs) : null,
       dismissed: false, created: now() };
     state.cards.push(c);
     return c;
@@ -254,10 +257,11 @@ const agent = {
   // `working`: the agent is still on it (a check-in, not an answer) — what it's doing, shown on the card.
   // A reply answers what the agent has read. If the user wrote again after that (while the agent
   // was busy), the card is still waiting on the agent.
-  reply(c, { text, working }) {
+  reply(c, { text, working, needs }) {
     c.thread.push({ id: id('m'), role: 'agent', text, at: now() });
     c.waiting = unread(c);
     c.working = working || null;
+    c.needs = needs ? String(needs) : null;
   },
   working(c, { text }) { c.working = text || null; },
   // Bring a dismissed card back (the user asked for it later, e.g. "bring this back after X").

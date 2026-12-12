@@ -112,8 +112,8 @@ acting on what it printed. Events, one line each,
 ## 4. Work the cards
 
 ```bash
-board create --kind decision|question|update|concern --title T [--body B] [--priority N] (--done "<reason>" | --needs-you | --working "<what>")
-board reply <card> <text> (--done "<reason>" | --needs-you | --working "<what>")   # text first
+board create --kind decision|question|update|concern --title T [--body B] [--priority N] (--done "<reason>" | --needs-you "<ask>" | --working "<what>")
+board reply <card> <text> (--done "<reason>" | --needs-you "<ask>" | --working "<what>")   # text first
 board propose <card> [--title T] [--body B] [--kind K] [--through MSG] [--priority N] [--dismiss --reason R]
 board summarized <card> <body> --through MSG [--title T]
 board ask <card> <a2ui.json>          board body-ui <card> <a2ui.json>
@@ -126,14 +126,14 @@ Card bodies and messages render markdown (GFM, tables included); titles stay pla
 Rules:
 
 1. **Every reply says where the card stands** — exactly one of `--done`
-   (nothing left for the user: proposes dismissal), `--needs-you` (you're
-   blocked on them), `--working <what>` (a check-in; follow up when finished).
+   (nothing left for the user: proposes dismissal), `--needs-you "<ask>"`
+   (you're blocked on them), `--working <what>` (a check-in; follow up when finished).
    The tool refuses a reply without one, and a new card too: a card that only
    needs reading (an update, a finished task) is created `--done "<reason>"` so it
    arrives ready to dismiss.
-   With `--needs-you`, end the message with the ask itself, plainly: what you
-   need from the user and the shape of an answer ("Go ahead with X, or Y
-   instead?"), so they can see at a glance what they're being asked.
+   `--needs-you` takes the ask itself, short and plain: what you need from the
+   user and the shape of an answer ("Go ahead with X, or Y instead?"). The card
+   shows it as a bar at the bottom until they answer.
 2. **Housekeeping:** keep every card current, not just the one you're answering.
    Mark finished cards `--done`; fix a stale title or kind
    (`propose --kind decision`: a question that's been answered is a decision

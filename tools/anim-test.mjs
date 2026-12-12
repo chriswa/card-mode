@@ -28,7 +28,7 @@ const board = (...args) => execFileSync(process.execPath, [path.join(ROOT, 'tool
 board('register', '--name', 'Tess', '--color', 'teal', '--project', 'demo');
 const lorem = (n) => Array.from({ length: n }, (_, i) => `Line ${i + 1} of a reply long enough to wrap across the card at its usual width, so heights differ.`).join(' ');
 for (const [title, replies] of [['Short one', 0], ['Two replies', 2], ['Long thread', 5], ['Medium', 1], ['Another long one', 4], ['Last card', 2], ['Tail', 1]]) {
-  const id = board('create', '--kind', 'update', '--title', title, '--body', `The body of "${title}".`, '--needs-you');
+  const id = board('create', '--kind', 'update', '--title', title, '--body', `The body of "${title}".`, '--needs-you', 'Look at this?');
   for (let i = 0; i < replies; i++) board('reply', id, lorem(1 + (i % 3)), '--done', 'seeded');
 }
 // Tess keeps listening, so the board counts her as connected (new cards can go to her).

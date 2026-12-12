@@ -1,16 +1,16 @@
 #!/usr/bin/env node
 // The agent's side of Card Mode (the topic board).
 //
-//   board create --kind decision|question|update|concern --title T [--body B] [--priority N] [--project P] (--done R | --needs-you | --working W)   → prints the card id
+//   board create --kind decision|question|update|concern --title T [--body B] [--priority N] [--project P] (--done R | --needs-you ASK | --working W)   → prints the card id
 //        (where it stands, required as on a reply: --done R an FYI with nothing to do, arrives ready to dismiss;
-//         --needs-you you need something from the user; --working W you're on it)
+//         --needs-you ASK what you need from the user, shown as a bar on the card; --working W you're on it)
 //        (--project overrides your registered project for this card)
 //        Priority: 0–9, lower first (P0 most urgent). Pick P4–P9 yourself (default P5); P0–P3 only when the user
 //        asks for it, with --user-asked. (The user can also set it on the page.)
-//   board reply <card> <text> (--done [R] | --needs-you | --working W)
+//   board reply <card> <text> (--done [R] | --needs-you ASK | --working W)
 //        Every reply says where the card stands, and you must pick one:
 //        --done [R]    you've done what was asked and nothing needs the user: proposes dismissal (R: why)
-//        --needs-you   you're blocked on the user — a question, a choice, a review
+//        --needs-you ASK   you're blocked on the user — ASK says plainly what you need (a question, a choice, a review)
 //        --working W   a check-in: you're still on it (W: what you're doing); follow up when finished
 //   board snooze <card> (--for 15m|2h|3d | --until <date/time> | --wake)
 //        when the user asks you to snooze a card: --for counts down on the badge, --until names the time
@@ -146,11 +146,11 @@ switch (cmd) {
   case 'create': {
     if (!me()) { console.error('board create: say which agent you are (--agent or $BOARD_AGENT)'); process.exit(2); }
     // Like a reply, a new card says where it stands.
-    if (['done', 'needs-you', 'working'].filter((k) => o[k] !== undefined).length !== 1) {
-      console.error('board create: say where the card stands — exactly one of --done <reason> (just to read), --needs-you (you need something from the user), --working <what> (you are on it)');
+    if (['done', 'needs-you', 'working'].filter((k) => o[k] !== undefined).length !== 1 || o['needs-you'] === true) {
+      console.error('board create: say where the card stands — exactly one of --done <reason> (just to read), --needs-you "<what you need from the user>", --working <what> (you are on it)');
       process.exit(2);
     }
-    const r = await post('/api/agent/create', { kind: o.kind, title: o.title, body: o.body ?? '', priority: priority(o) ?? 5, agent: me(), project: o.project });
+    const r = await post('/api/agent/create', { kind: o.kind, title: o.title, body: o.body ?? '', priority: priority(o) ?? 5, agent: me(), project: o.project, needs: o['needs-you'] });
     // --done <reason>: nothing for the user to do but read it (an FYI): it arrives ready to dismiss.
     if (o.done !== undefined) await post(`/api/agent/propose/${r.id}`, { dismiss: true, reason: o.done === true ? '' : o.done });
     if (o.working !== undefined) await post(`/api/agent/working/${r.id}`, { text: o.working === true ? 'Working' : o.working });
@@ -159,11 +159,11 @@ switch (cmd) {
   }
   case 'reply': {
     const picked = ['done', 'needs-you', 'working'].filter((k) => o[k] !== undefined);
-    if (picked.length !== 1) {
-      console.error('board reply: say where the card stands — exactly one of --done [reason], --needs-you, --working <what>');
+    if (picked.length !== 1 || o['needs-you'] === true) {
+      console.error('board reply: say where the card stands — exactly one of --done [reason], --needs-you "<what you need from the user>", --working <what>');
       process.exit(2);
     }
-    await post(`/api/agent/reply/${rest[0]}`, { text: rest.slice(1).join(' '), working: o.working });
+    await post(`/api/agent/reply/${rest[0]}`, { text: rest.slice(1).join(' '), working: o.working, needs: o['needs-you'] });
     if (o.done !== undefined) await post(`/api/agent/propose/${rest[0]}`, { dismiss: true, reason: o.done === true ? 'Done.' : o.done });
     break;
   }

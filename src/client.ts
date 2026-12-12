@@ -15,7 +15,7 @@ type Msg = { id: string; role: 'user' | 'agent'; text: string; at: string; struc
 type Card = {
   id: string; agent?: string; project?: string; kind: string; title: string; body: string; priority: number; proposedPriority: number | null; created?: string;
   thread: Msg[]; history: Msg[]; waiting: boolean; summarizing: boolean; working?: string | null;
-  dismissProposal: { reason: string } | null; pendingEdit: Partial<Card> | null;
+  dismissProposal: { reason: string } | null; pendingEdit: Partial<Card> | null; needs?: string | null;
   ask: { surfaceId: string; messages: unknown[]; answered: unknown } | null;
   bodyUi?: { surfaceId: string; messages: unknown[] } | null;
   snooze?: { until: string; relative: boolean } | null;
@@ -1203,6 +1203,7 @@ class TopicBoard extends LitElement {
         ${c.waiting || c.working ? html`<p class="waiting" data-sec="waiting"><span class="working-spin small">${refreshIcon}</span>${
           c.summarizing ? 'Summarizing…' : c.waiting ? 'Waiting for the agent…' : `Working: ${c.working}`}</p>` : nothing}
         ${proposing ? this.readyBanner(c, 'bottom') : nothing}
+        ${c.needs && !gone && !proposing ? html`<div class="needs" data-sec="needs"><span class="needs-tag">Needs you</span><span class="needs-ask">${c.needs}</span></div>` : nothing}
         ${this.composer(c, gone)}`;
   }
 
@@ -2133,6 +2134,11 @@ class TopicBoard extends LitElement {
       background: repeating-linear-gradient(135deg, transparent 0 7px, color-mix(in srgb, var(--muted) 12%, transparent) 7px 14px); }
     .ready-tag { margin-right: 10px; font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--agent-line, var(--accent)); white-space: nowrap; }
     .ready-why { color: var(--fg); }
+    /* What the agent is asking you for (--needs-you "<ask>"): a plain bar at the card's bottom until you answer. */
+    .needs { display: block; margin: 8px -14px 4px; padding: 7px 14px; font-size: 13px; border-block: 1px solid color-mix(in srgb, var(--agent-line, var(--accent)) 45%, transparent);
+      background: color-mix(in srgb, var(--agent-line, var(--accent)) 14%, transparent); }
+    .needs-tag { margin-right: 10px; font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--agent-line, var(--accent)); white-space: nowrap; }
+    .needs-ask { color: var(--fg); font-weight: 600; }
     /* Ready to dismiss: the title row gets the banner's stripes too, edge to edge (the height comes from
        updated(), as --stripe-h: the card's top edge to just below the title row). */
     .card.proposed { background-image: repeating-linear-gradient(135deg, transparent 0 7px, color-mix(in srgb, var(--muted) 12%, transparent) 7px 14px);
@@ -2201,7 +2207,7 @@ class TopicBoard extends LitElement {
       .card .reply textarea, textarea, input[type="text"], input:not([type]) { font-size: 16px; } /* .card .reply: beats the reply box's own font rule */
       /* Cards: less room between their edge and the messages (8px, not 14), and what's tied to that edge with it. */
       main > .card:not(.starter):not(.ghost) { padding-left: 8px; padding-right: 8px; }
-      .snooze-bar, .card.collapsed .snooze-bar { margin-left: -8px; margin-right: -8px; padding-left: 8px; padding-right: 8px; }
+      .snooze-bar, .card.collapsed .snooze-bar, .ready, .needs { margin-left: -8px; margin-right: -8px; padding-left: 8px; padding-right: 8px; }
       .card[data-growing] > form.reply { padding-left: 8px; padding-right: 8px; }
       /* The corner buttons share the title's line only while the whole title fits beside them; else a line
          of their own below it, still at the right. The badges may wrap, and the title drops under them when

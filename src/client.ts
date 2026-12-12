@@ -466,6 +466,7 @@ class TopicBoard extends LitElement {
   // bottom while the user is typing in it (so the reply box under their cursor never moves).
   willUpdate(changed: Map<string, unknown>) {
     rec('render', { changed: [...changed.keys()].join(','), selected: this.selected, hovered: this.hovered, section: this.section, locked: this.locked_ });
+    this.catchLeavers();
     this.measureHeights();
     this.heldAtY = scrollY; // the anchor below is measured now
     if (changed.has('selected') && this.pinned && changed.get('selected') === this.pinned && this.selected !== this.pinned) this.pinned = null;
@@ -672,6 +673,34 @@ class TopicBoard extends LitElement {
     for (const el of this.anims.keys()) if (!el.isConnected) this.anims.delete(el);
     if (this.anims.size && !this.frame) this.frame = requestAnimationFrame((t) => this.step(t));
   }
+  // A card being dismissed flies off to the right: before the render that removes it, copy it as it looks
+  // now; once the render is done, float the copy where the card was and send it off (slow start, then
+  // faster and faster, as if it'll keep going). Its empty place closes up after it has gone (closeGhosts).
+  private flyers = new Map<string, { clone: HTMLElement; rect: DOMRect }>();
+  private catchLeavers() {
+    if (!ANIMATE_HEIGHTS || !this.lastShownIds.length) return;
+    const still = new Set(this.state.cards.map((c) => c.id));
+    for (const id of this.lastShownIds) {
+      if (still.has(id) || this.flyers.has(id) || this.leaving.has(id) || !this.state.dismissed?.some((d) => d.id === id)) continue;
+      const el = this.shadowRoot?.getElementById(`card-${id}`);
+      if (!el) continue;
+      const clone = el.cloneNode(true) as HTMLElement;
+      el.querySelectorAll('textarea').forEach((ta, i) => { const t = clone.querySelectorAll('textarea')[i]; if (t) t.value = ta.value; });
+      this.flyers.set(id, { clone, rect: el.getBoundingClientRect() });
+    }
+  }
+  private flyOff(clone: HTMLElement, rect: DOMRect) {
+    clone.removeAttribute('id');
+    clone.removeAttribute('data-growing');
+    clone.classList.add('flyer');
+    Object.assign(clone.style, { position: 'fixed', top: `${rect.top}px`, left: `${rect.left}px`, width: `${rect.width}px`,
+      height: `${rect.height}px`, margin: '0', boxSizing: 'border-box', pointerEvents: 'none', zIndex: '4' });
+    this.shadowRoot!.append(clone);
+    const a = clone.animate([{ transform: 'translateX(0)' }, { transform: `translateX(${innerWidth - rect.left + 60}px)` }],
+      { duration: HEIGHT_MS, easing: 'cubic-bezier(.55, 0, .9, .45)' }); // ease-in: slow start, accelerating out
+    a.onfinish = a.oncancel = () => clone.remove();
+  }
+
   // A dismissed card's ghost shrinks from the card's height (plus the gap after it, which its negative top
   // margin takes back) to nothing, then goes. If the mouse was over the card, the point under it stays put
   // (the gap closes where the card was), else the usual hold applies.
@@ -697,7 +726,11 @@ class TopicBoard extends LitElement {
         this.anchor = this.ghostHold;
         this.heldAtY = scrollY;
       }
-      this.anims.set(el, { from, to: 0, start: performance.now(), done: () => { this.leaving.delete(id); this.requestUpdate(); } });
+      // It flies off first (if we caught it), and its place closes once it has gone.
+      const flyer = this.flyers.get(id);
+      this.flyers.delete(id);
+      if (flyer) this.flyOff(flyer.clone, flyer.rect);
+      this.anims.set(el, { from, to: 0, start: performance.now() + (flyer ? HEIGHT_MS : 0), done: () => { this.leaving.delete(id); this.requestUpdate(); } });
     }
     if (this.anims.size && !this.frame) this.frame = requestAnimationFrame((t) => this.step(t));
   }
@@ -1210,6 +1243,13 @@ class TopicBoard extends LitElement {
       this.locked_ = { card: 'starter', key: null };
       this.refocus();
       if (!dismiss) this.startedFrom = { h: starterEl.getBoundingClientRect().height, at: performance.now(), replyBottom };
+      // Start & dismiss: what you wrote flies off to the right (a copy of the box), as a dismissed card does.
+      if (dismiss && ANIMATE_HEIGHTS) {
+        const clone = starterEl.cloneNode(true) as HTMLElement;
+        const t = clone.querySelector('textarea');
+        if (t) t.value = ta.value;
+        this.flyOff(clone, starterEl.getBoundingClientRect());
+      }
       const { id } = await (await post('/api/user/new', { text: ta.value, agent: to, dismiss })).json();
       this.pickStarter(null); // every new topic names its agent afresh
       ta.value = '';

@@ -106,7 +106,11 @@ let reloadTimer;
 for (const f of ['app.js', 'index.html']) {
   fs.watchFile(path.join(ROOT, 'public', f), { interval: 300 }, () => {
     clearTimeout(reloadTimer);
-    reloadTimer = setTimeout(() => { for (const res of streams) res.write('event: reload\ndata: {}\n\n'); }, 150);
+    reloadTimer = setTimeout(() => {
+      // Not while a git merge has left conflict markers in the built page: reloading into that is a blank page.
+      try { if (/^<{7} /m.test(fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8'))) return; } catch {}
+      for (const res of streams) res.write('event: reload\ndata: {}\n\n');
+    }, 150);
   });
 }
 function changed() {

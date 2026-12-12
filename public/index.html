@@ -36,6 +36,9 @@
     body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.4 -apple-system, system-ui, sans-serif; }
   </style>
   <script type="module" src="/app.js"></script>
+  <!-- If the page's code failed to load (a broken build, the board restarting mid-load), try again until it
+       does, rather than leaving a blank page. -->
+  <script>setTimeout(function retry() { if (!customElements.get('topic-board')) { fetch('/app.js', { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) { if (!/^<{7} /m.test(t)) location.reload(); else setTimeout(retry, 3000); }, function () { setTimeout(retry, 3000); }); } }, 4000);</script>
 </head>
 <body><topic-board></topic-board></body>
 </html>

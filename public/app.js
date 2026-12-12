@@ -1339,10 +1339,12 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
     /* Dimming fades the card's contents and blends its colours toward the page, but the card itself stays opaque,
        so a card gliding behind it never shows through. */
     main > .card, main > .card > * { transition: opacity .2s ease, background-color .2s ease, border-color .2s ease; } /* fade, not snap */
-    main > .card:not(.starter):not(.turn):not(.proposed), main > .card.summarizing { /* summarizing is the agent working too; agent's turn: dim, even under the mouse */
+    /* Dim only while the agent is on it: you wrote and it hasn't answered (waiting), it said it's working, or it's
+       summarizing. A card it raised and left with you (an update, a question) stays at full strength. */
+    main > .card.busy:not(.proposed), main > .card.summarizing {
       background-color: color-mix(in srgb, var(--card-tint, var(--card)) 45%, var(--bg));
       border-color: color-mix(in srgb, var(--line) 45%, var(--bg)); }
-    main > .card:not(.starter):not(.turn):not(.proposed) > *, main > .card.summarizing > * { opacity: .45; }
+    main > .card.busy:not(.proposed) > *, main > .card.summarizing > * { opacity: .45; }
     /* Focused (hovered or typed in): a column of triangles down each side, pointing in. */
     .card { position: relative; }
     .card.selected { z-index: 3; } /* gliding cards pass behind the one you're on */

@@ -1361,11 +1361,11 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
     .card.collapsed .fold-mark { transform: rotate(-90deg); }
     /* Collapse all / expand all, in the top bar. */
     .fold-all { display: flex; gap: 2px; }
-    .fold-all-btn { width: 39px; height: 33px; padding: 0; border: 0; border-radius: 7px; background: none; cursor: pointer;
+    .fold-all-btn { width: 32px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; cursor: pointer;
       color: var(--muted); display: flex; align-items: center; justify-content: center; }
     .fold-all-btn:hover { color: var(--fg); background: var(--card); }
-    .fold-all-btn svg { width: 24px; height: 24px; }
-    .fold-all-btn.gear .msym, .fold-all-btn .msym.bug { font-size: 28px; }
+    .fold-all-btn svg { width: 20px; height: 20px; }
+    .fold-all-btn.gear .msym, .fold-all-btn .msym.bug { font-size: 24px; }
     .fold-all-btn.inverted { background: var(--fg); color: var(--bg); }
     .fold-all-btn.active { color: var(--accent); } /* a project filter is on (row closed) */
     .filter-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
@@ -1601,7 +1601,7 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
       :host { padding: 0 7px 70vh; overflow-x: clip; } /* the teeth would poke past the window's edge */
       .bar { margin: 0 -7px; padding: 10px 7px; gap: 4px; }
       .bar h1 { margin-right: 4px; }
-      .fold-all-btn { width: 34px; }
+      .fold-all-btn { width: 30px; }
       /* The corner buttons share the title's line only while the whole title fits beside them; else a line
          of their own below it, still at the right. The badges may wrap, and the title drops under them when
          they leave it less than ~12em (beside them, it still hangs under its own first line). */

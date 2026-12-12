@@ -102,8 +102,9 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   project too) and fixes the new-card box's recipient to it (`onlyAgent`: the URL's `?agent=`, else this).
   The choice is kept per browser (localStorage `projectFilter` / `agentFilter`), and the funnel turns
   accent-coloured while a filter is on with the rows closed (closing the rows resets both filters).
-- Title row order: P-badge (not P5), project badge, agent badge
-  (hidden under `?agent=`), title … buttons; the stamp floats top right. Times
+- Title row order: P-badge (not P5), project badge (hidden while a project or
+  agent filter is on), agent badge (hidden under `?agent=` or an agent filter; its
+  disconnected/no-response warning still shows), title … buttons; the stamp floats top right. Times
   are per message (and on the card body): a dim " (5m)" suffix, full time on hover.
 - Project badges are icon-only (any colours), the name in the tooltip. The
   project is the card's `project`, else its agent's (`board register

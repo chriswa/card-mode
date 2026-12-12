@@ -1131,7 +1131,7 @@ class TopicBoard extends LitElement {
         ${this.stamp(c, gone)}
         ${snoozed(c) ? html`<div class="snooze-bar" data-tip=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</div>` : nothing}
         <div class="head" data-sec="head">
-          <h2><span class="title-hit" @click=${(e: MouseEvent) => this.titleClick(c.id, e)}><span class="badges">${this.prioBadge(c)}${this.projectBadge(c)}${this.onlyAgent ? nothing : this.agentBadge(c.agent)}${(c.working || c.waiting || c.summarizing) && !gone
+          <h2><span class="title-hit" @click=${(e: MouseEvent) => this.titleClick(c.id, e)}><span class="badges">${this.prioBadge(c)}${this.filtered() ? nothing : this.projectBadge(c)}${this.onlyAgent ? this.agentWarn(c.agent) : this.agentBadge(c.agent)}${(c.working || c.waiting || c.summarizing) && !gone
             ? html`<span class="working-spin" data-tip=${c.working ? `Working: ${c.working}` : c.summarizing ? 'Summarizing' : 'Waiting for the agent'}>${refreshIcon}</span>` : nothing}</span><span class="title-text">${c.title || html`<span class="untitled">Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></span></h2>
           <span class="slot">${corner}</span>
         </div>
@@ -1588,11 +1588,16 @@ class TopicBoard extends LitElement {
   projectBadge(c: Card) { return this.projectMark(this.cardProject(c)); }
   // An agent's badge; a warning beside it when the agent is gone (its listener stopped, or it was forgotten)
   // or listening but not answering.
-  agentBadge(key?: string) {
+  // With a project or an agent picked in the filter, every card shown shares it: don't repeat its badge on
+  // each card (the agent's own badge is dropped under an agent filter, but its warning stays).
+  filtered() { return !this.dismissedView && !!(this.projectFilter || this.onlyAgent); }
+  agentWarn(key?: string) { return this.agentBadge(key, true); }
+  agentBadge(key?: string, warnOnly = false) {
     const a = this.state.agents?.[key ?? ''];
     const st = this.agentState(key);
     const warn = st === 'gone' ? html`<span class="agent-warn bad" data-tip=${a ? `${a.name}'s listener stopped ${age(a.lastSeen ?? '')} ago` : 'This agent is gone'}><span class="msym">error</span>disconnected</span>`
       : st === 'unresponsive' ? html`<span class="agent-warn" data-tip=${`${a!.name} hasn't responded to your last message`}><span class="msym">warning</span>no response</span>` : nothing;
+    if (warnOnly) return warn;
     return html`<span class="agent-badge" style=${themeStyle(a)}>${agentIcon(a)}${a?.name ?? key ?? '?'}</span>${warn}`;
   }
   agentState(key?: string): 'ok' | 'gone' | 'unresponsive' {

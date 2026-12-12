@@ -97,7 +97,7 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   big triangle was removed for space). `.fold` is the class of the small text links in threads.
 - Collapse all / Expand all is one VS Code-style icon (stacked boxes): − collapses
   all, + (shown once every visible card is folded) expands all;
-  in the top bar (⌥F too), left of the Settings gear. **Desktop** (wider than 600px): no funnel; the filter is always
+  in the top bar (⌥F too), left of the Settings gear. **Desktop** (wider than 1080px, `WIDE`): no funnel; the filter is always
   shown in the sidebar under the buttons, as a list: "All projects", each project on its own line with its
   agents one per line indented below it, "No project" for the rest (`sideFilters()`; same data and clicks
   as the phone's rows, from `filterModel()`). **Phone width**: rows always shown inside the sticky top bar
@@ -176,8 +176,9 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   jump), and `keepCardsAt` corrects whatever's left. The slide is a transform on the sticky bar, so it
   shifts nothing; no fade (a see-through bar over cards reads as a mess).
 - **Desktop: the top bar is a left sidebar** (the same `<header class="bar">`, restyled by the
-  `@media (width > 600px)` block; JS twin `desktop()`): fixed, full height, scrolls on its own; logo +
-  name, the buttons (no funnel), then the filter list. The cards column is centred in the room to its
+  `@media (width > 1080px)` block, `WIDE` = sidebar + full cards column, so narrower windows get the phone
+  layout rather than shrinking cards; JS twin `desktop()`): fixed, full height, scrolls on its own; logo +
+  name, then the filter list; the buttons (`.bar-buttons`) float in the window's top-right corner. The cards column is centred in the room to its
   right (the sidebar's width goes into the host's left padding). The no-key strip moves to the top of the
   cards column (`.main-note`, sticky). A fresh visit scrolls the new-card box to 24px from the top (70px
   under the phone's top bar); `midAnchor()` probes the middle of `main`, not of the window.

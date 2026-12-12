@@ -136,7 +136,10 @@ const agentIcon = (a?: Agent) => (a?.icon
 // ?agent=juniper shows one agent's cards; without it, everyone's.
 const only = new URLSearchParams(location.search).get('agent');
 // Wider than a phone: the top bar is a left sidebar, the filter always shown in it (the CSS's twin query).
-const desktop = () => matchMedia('(width > 600px)').matches;
+// The sidebar layout needs room for the sidebar plus the full-width cards column (260 + 30 + 760 + 30); any
+// narrower and the cards would start to shrink, so the phone layout takes over.
+const WIDE = 1080;
+const desktop = () => matchMedia(`(width > ${WIDE}px)`).matches;
 
 // The board's token: from the link an agent gave (?t=…, or an older #t=…), else remembered in this browser.
 // Every API call carries it. The address keeps it (?t=…): a home-screen or installed app has storage of its
@@ -1096,7 +1099,7 @@ class TopicBoard extends LitElement {
       <header class="bar ${this.barHidden ? 'gone' : ''}">
         <h1><img class="logo" src="/favicon.svg" alt="">Card Mode</h1>
         <span class="spacer"></span>
-        ${this.settingsOpen ? nothing : html`
+        <span class="bar-buttons">${this.settingsOpen ? nothing : html`
           ${(() => {
             // One button: "+" (expand all) while every card shown is folded; otherwise "−" (collapse all).
             const allFolded = shown.length > 0 && shown.every((c) => this.collapsed.has(c.id));
@@ -1111,7 +1114,7 @@ class TopicBoard extends LitElement {
             @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => void this.reportBug()}><span class="msym bug">bug_report</span></button>` : nothing}
 `}
         <button class="fold-all-btn gear ${this.settingsOpen ? 'inverted' : ''}" data-tip="Settings" aria-label="Settings"
-          @click=${() => this.toggleSettings()}><span class="msym">settings</span></button>
+          @click=${() => this.toggleSettings()}><span class="msym">settings</span></button></span>
         <span class="bar-room"></span>
         ${!this.settingsOpen ? html`<div class="filters">${this.filterBar()}</div>` : nothing}
         ${this.settingsOpen ? nothing : this.sideFilters()}
@@ -2179,7 +2182,8 @@ class TopicBoard extends LitElement {
     .reply button.quiet, .corner.quiet { background: var(--btn-tonal, var(--chip)); border: 0; color: var(--fg); }
     /* Phone width: the cards take (nearly) the whole width, and the title row and reply boxes rearrange
        rather than squeeze. Desktop is untouched. */
-    @media (max-width: 600px) {
+    @media (width <= 1080px) { /* WIDE */
+      .bar-buttons { display: contents; }
       :host { padding: 0 7px 70vh; overflow-x: clip; } /* the teeth would poke past the window's edge */
       .bar { margin: 0 -7px; padding: 10px 7px; gap: 4px; }
       .bar h1 { margin-right: 4px; }
@@ -2210,7 +2214,7 @@ class TopicBoard extends LitElement {
          and once the bar is gone it floats there over the cards, as a round button of its own. */
       .bar.gone { display: none; }
       .bar-room { width: 32px; height: 28px; flex: none; }
-      .bar-toggle { position: fixed; z-index: 6; top: calc(8px + env(safe-area-inset-top, 0px)); right: calc(7px + env(safe-area-inset-right, 0px));
+      .bar-toggle { position: fixed; z-index: 6; top: calc(8px + env(safe-area-inset-top, 0px)); right: max(calc(7px + env(safe-area-inset-right, 0px)), calc((100vw - 760px) / 2 + 7px)); /* the bar's corner, also when the column is narrower than the window */
         width: 32px; height: 32px; padding: 0; box-sizing: border-box; border-radius: 50%; border: 1px solid transparent; background: none;
         color: var(--muted); cursor: pointer; display: flex; align-items: center; justify-content: center;
         transition: background-color .2s, border-color .2s, box-shadow .2s, color .2s; }
@@ -2222,11 +2226,14 @@ class TopicBoard extends LitElement {
        buttons, then the filter list, always shown (so no funnel). The cards column stays centred in the room
        to its right: the sidebar's width is added to the host's left padding, and the auto margins centre the
        lot. Phone width keeps the top bar (above). */
-    @media (width > 600px) {
+    @media (width > 1080px) { /* WIDE */
       :host { --side: 260px; padding-left: calc(var(--side) + 30px); }
       .bar { position: fixed; top: 0; bottom: 0; left: 0; width: var(--side); box-sizing: border-box; margin: 0; padding: 16px 14px 24px;
         align-content: flex-start; gap: 4px; overflow-y: auto; overscroll-behavior: contain; border-bottom: 0; border-right: 1px solid var(--line); }
       .bar h1 { flex-basis: 100%; margin: 0 0 10px 2px; }
+      /* The buttons float in the window's top-right corner, like the phone's menu button. */
+      .bar-buttons { position: fixed; top: 12px; right: 16px; z-index: 6; display: flex; gap: 4px; padding: 3px; border-radius: 9px;
+        background: color-mix(in srgb, var(--bg) 88%, transparent); }
       .bar .spacer, .bar .funnel, .bar .filters, .bar .locked, .bar-room, .bar-toggle { display: none; } /* the sidebar never hides */
       .side-filters { flex-basis: 100%; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 5px; margin-top: 14px; }
       .side-filters .chip { max-width: 100%; box-sizing: border-box; flex: none; }

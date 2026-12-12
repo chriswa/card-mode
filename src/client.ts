@@ -908,8 +908,9 @@ class TopicBoard extends LitElement {
         @pointerdown=${(e: PointerEvent) => this.clickLock(c.id, e)}
         class="card ${this.selected === c.id ? 'selected' : ''} ${this.selected === c.id && this.sticky ? 'sticky' : ''} ${this.collapsed.has(c.id) ? 'collapsed' : ''} ${gone ? 'dismissed' : ''} ${proposing ? 'proposed' : ''} ${!gone && yourTurn(c) ? 'turn' : ''} ${c.working || c.waiting ? 'busy' : ''} ${c.summarizing ? 'summarizing' : ''}" data-kind=${c.kind} style=${themeStyle(this.state.agents?.[c.agent ?? ''])}>
         ${this.stamp(c, gone)}
+        ${snoozed(c) ? html`<div class="snooze-bar" data-tip=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</div>` : nothing}
         <div class="head" data-sec="head">
-          <h2><span class="title-hit" @click=${(e: MouseEvent) => this.titleClick(c.id, e)}>${snoozed(c) ? html`<span class="snooze" data-tip=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</span>` : nothing}${this.prioBadge(c)}${this.projectBadge(c)}${this.onlyAgent ? nothing : this.agentBadge(c.agent)}${(c.working || c.waiting || c.summarizing) && !gone
+          <h2><span class="title-hit" @click=${(e: MouseEvent) => this.titleClick(c.id, e)}>${this.prioBadge(c)}${this.projectBadge(c)}${this.onlyAgent ? nothing : this.agentBadge(c.agent)}${(c.working || c.waiting || c.summarizing) && !gone
             ? html`<span class="working-spin" data-tip=${c.working ? `Working: ${c.working}` : c.summarizing ? 'Summarizing' : 'Waiting for the agent'}>${refreshIcon}</span>` : nothing}${c.title || html`<span class="untitled">Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></h2>
           <span class="slot">${corner}</span>
         </div>
@@ -1596,7 +1597,10 @@ class TopicBoard extends LitElement {
     .menu .project-badge img, .menu .project-badge svg, .pick .project-badge img, .pick .project-badge svg { width: 20px; height: 20px; }
     .card.starter { border-color: var(--agent-line, var(--line)); }
     .reply button:disabled { opacity: .4; cursor: not-allowed; }
-    .snooze { font-size: 11px; padding: 2px 6px; border-radius: 4px; background: #fff; color: #000; border: 1px solid var(--line); margin-right: 6px; font-weight: 600; }
+    /* A snoozed card wears a full-width white bar across its top saying until when. */
+    .snooze-bar { margin: -12px -14px 10px; padding: 4px 14px; border-radius: 8px 8px 0 0; background: #fff; color: #000;
+      font-size: 12px; font-weight: 600; }
+    .card.collapsed .snooze-bar { margin: -4px -14px 4px; }
     .section { font-size: 13px; color: var(--muted); font-weight: 600; margin: 14px 0 0; }
     .when { font-size: 11.5px; color: var(--muted); opacity: .75; white-space: nowrap; }
     .prio { font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }

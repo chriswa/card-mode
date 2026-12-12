@@ -1197,8 +1197,9 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
         @pointerdown=${u=>this.clickLock(e.id,u)}
         class="card ${this.selected===e.id?"selected":""} ${this.selected===e.id&&this.sticky?"sticky":""} ${this.collapsed.has(e.id)?"collapsed":""} ${n?"dismissed":""} ${r?"proposed":""} ${!n&&uA(e)?"turn":""} ${e.working||e.waiting?"busy":""} ${e.summarizing?"summarizing":""}" data-kind=${e.kind} style=${Ws(this.state.agents?.[e.agent??""])}>
         ${this.stamp(e,n)}
+        ${Cu(e)?D`<div class="snooze-bar" data-tip=${new Date(e.snooze.until).toLocaleString()}>${C4(e.snooze)}</div>`:T}
         <div class="head" data-sec="head">
-          <h2><span class="title-hit" @click=${u=>this.titleClick(e.id,u)}>${Cu(e)?D`<span class="snooze" data-tip=${new Date(e.snooze.until).toLocaleString()}>${C4(e.snooze)}</span>`:T}${this.prioBadge(e)}${this.projectBadge(e)}${this.onlyAgent?T:this.agentBadge(e.agent)}${(e.working||e.waiting||e.summarizing)&&!n?D`<span class="working-spin" data-tip=${e.working?`Working: ${e.working}`:e.summarizing?"Summarizing":"Waiting for the agent"}>${hm}</span>`:T}${e.title||D`<span class="untitled">Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></h2>
+          <h2><span class="title-hit" @click=${u=>this.titleClick(e.id,u)}>${this.prioBadge(e)}${this.projectBadge(e)}${this.onlyAgent?T:this.agentBadge(e.agent)}${(e.working||e.waiting||e.summarizing)&&!n?D`<span class="working-spin" data-tip=${e.working?`Working: ${e.working}`:e.summarizing?"Summarizing":"Waiting for the agent"}>${hm}</span>`:T}${e.title||D`<span class="untitled">Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></h2>
           <span class="slot">${s}</span>
         </div>
         ${this.collapsed.has(e.id)?T:this.cardBody(e,n,r,a)}
@@ -1474,7 +1475,10 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
     .menu .project-badge img, .menu .project-badge svg, .pick .project-badge img, .pick .project-badge svg { width: 20px; height: 20px; }
     .card.starter { border-color: var(--agent-line, var(--line)); }
     .reply button:disabled { opacity: .4; cursor: not-allowed; }
-    .snooze { font-size: 11px; padding: 2px 6px; border-radius: 4px; background: #fff; color: #000; border: 1px solid var(--line); margin-right: 6px; font-weight: 600; }
+    /* A snoozed card wears a full-width white bar across its top saying until when. */
+    .snooze-bar { margin: -12px -14px 10px; padding: 4px 14px; border-radius: 8px 8px 0 0; background: #fff; color: #000;
+      font-size: 12px; font-weight: 600; }
+    .card.collapsed .snooze-bar { margin: -4px -14px 4px; }
     .section { font-size: 13px; color: var(--muted); font-weight: 600; margin: 14px 0 0; }
     .when { font-size: 11.5px; color: var(--muted); opacity: .75; white-space: nowrap; }
     .prio { font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }

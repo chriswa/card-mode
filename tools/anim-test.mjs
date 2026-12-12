@@ -36,4 +36,4 @@ const listener = spawn(process.execPath, [path.join(ROOT, 'tools/board.mjs'), 'w
 process.on('exit', () => listener.kill());
 const token = fs.readFileSync(path.join(DATA, 'token'), 'utf8').trim();
 console.log(`http://127.0.0.1:${PORT}/?t=${token}&selftest=anim&animms=${ms}&ease=linear`);
-console.log('(Ctrl-C stops the test board and deletes its data)');
+console.log('(Keep the mouse off the page while it runs: resting on it counts as hovering. Ctrl-C stops the test board and deletes its data)');

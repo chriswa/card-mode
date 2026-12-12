@@ -224,10 +224,15 @@ export async function runAnimSelfTest(board: Board, ms: number) {
 
   await foldAll(false);
   const passed = results.filter((r) => r.pass).length;
-  (window as any).__animTest = { done: true, passed, total: results.length, results };
+  // A real mouse resting over the page counts as hovering (below the last card the page holds that card's
+  // bottom, and so on), so the "nothing focused" and held checks drift by hundreds of pixels, on main as much
+  // as anywhere. Say so rather than leave it looking like a regression.
+  const mouseOverPage = document.documentElement.matches(':hover');
+  (window as any).__animTest = { done: true, passed, total: results.length, results, mouseOverPage };
   console.log(`[anim-test] ${passed}/${results.length} passed`, results);
+  if (mouseOverPage) console.warn('[anim-test] the mouse was over the page: failures may be from it; run again with the mouse off the page');
   const panel = document.createElement('pre');
   panel.style.cssText = 'position:fixed;right:12px;bottom:12px;z-index:9999;max-width:520px;white-space:pre-wrap;font:12px/1.4 ui-monospace,monospace;padding:10px 12px;border-radius:8px;background:#000c;color:#fff';
-  panel.textContent = `anim test: ${passed}/${results.length} passed\n` + results.map((r) => `${r.pass ? '✓' : '✗'} ${r.name}${r.pass ? '' : `\n    ${r.detail}`}`).join('\n');
+  panel.textContent = `anim test: ${passed}/${results.length} passed\n` + (mouseOverPage ? 'The mouse was over the page, which counts as hovering: move it off the page and run again.\n' : '') + results.map((r) => `${r.pass ? '✓' : '✗'} ${r.name}${r.pass ? '' : `\n    ${r.detail}`}`).join('\n');
   document.body.append(panel);
 }

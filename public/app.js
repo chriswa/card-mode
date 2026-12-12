@@ -1394,11 +1394,11 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
       border: 0; border-radius: 6px; background: none; cursor: pointer; color: var(--muted); }
     .stamp-btn:hover .stamp { background: var(--fg); }
     .stamp-spin.still { animation: none; }
-    .stamp-spin { display: flex; width: 20px; height: 20px; animation: stamp-spin 1s linear infinite; }
+    .stamp-spin { display: flex; width: 20px; height: 20px; animation: stamp-spin 2.4s linear infinite; }
     @keyframes stamp-spin { to { transform: rotate(360deg); } }
     /* Before the title while the agent has the card: a small spinning arrow, in the title's colour (white in the dark theme). */
     .working-spin { display: inline-flex; width: 22px; height: 22px; margin-right: 6px; vertical-align: -5px; color: var(--fg);
-      animation: stamp-spin 1.2s linear infinite; }
+      animation: stamp-spin 2.4s linear infinite; }
     .msym { font-family: 'Material Symbols Outlined'; font-weight: 500; font-style: normal; line-height: 1; letter-spacing: normal;
       text-transform: none; white-space: nowrap; direction: ltr; font-feature-settings: 'liga'; -webkit-font-smoothing: antialiased;
       display: inline-block; }

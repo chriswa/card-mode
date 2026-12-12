@@ -576,6 +576,9 @@ const server = http.createServer(async (req, res) => {
       // project: optional, what the agent is working on (a repo name); shown on its cards before the agent.
       const project = b.project === undefined ? state.agents[key]?.project : String(b.project || '') || undefined;
       state.agents[key] = { key, name: b.name, color: b.color || 'blue', icon: !!b.icon || !!state.agents[key]?.icon, ...(project ? { project } : {}) };
+      // Registering is a sign of life: a new agent must not count as quiet since the board started (it would be
+      // forgotten within seconds, before it has made a card or started listening).
+      { const l = liveOf(key); l.seen = l.acted = Date.now(); delete l.left; }
       changed();
       return json(res, 200, { key });
     }

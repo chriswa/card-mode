@@ -154,6 +154,10 @@ try {
   ok((await post('/api/agent/context', { agent: 'alice', tokens: 'lots' })).status === 400, '…and a figure that is not a number');
   ok((await fetch(base + '/api/agent/context', { method: 'POST', body: '{"agent":"alice","tokens":1}' })).status === 401, '…and a report without the token');
 
+  // A newly registered agent isn't forgotten before it has made a card or listened (the board may have been up for hours).
+  board('fresh', 'register', '--name', 'Fresh');
+  ok((await (await fetch(base + '/api/state', authed())).json()).agents.fresh?.status === 'connected', 'a newly registered agent counts as connected');
+
   // Agents that leave: disconnected at once, no new cards for them, and their cards can be deleted
   board('carl', 'register', '--name', 'Carl');
   const carlCard = board('carl', 'create', '--kind', 'update', '--title', 'Carl was here');

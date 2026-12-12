@@ -135,6 +135,8 @@ const agentIcon = (a?: Agent) => (a?.icon
 
 // ?agent=juniper shows one agent's cards; without it, everyone's.
 const only = new URLSearchParams(location.search).get('agent');
+// Wider than a phone: the top bar is a left sidebar, the filter always shown in it (the CSS's twin query).
+const desktop = () => matchMedia('(width > 600px)').matches;
 
 // The board's token: from the link an agent gave (?t=…, or an older #t=…), else remembered in this browser.
 // Every API call carries it. The address keeps it (?t=…): a home-screen or installed app has storage of its
@@ -295,10 +297,10 @@ function afterReload(root: ShadowRoot) {
     toastToo = !!sessionStorage.getItem('reloadToast');
     sessionStorage.removeItem('moment'); sessionStorage.removeItem('reloadToast');
   } catch {}
-  if (!saved) { // a fresh visit: start with the new-card box just under the top bar, the headroom above it
+  if (!saved) { // a fresh visit: start with the new-card box just under the top bar (desktop: near the top), the headroom above it
     requestAnimationFrame(() => { // once laid out
       const box = root.getElementById('card-starter');
-      if (box) scrollTo(0, Math.max(0, box.getBoundingClientRect().top + scrollY - 70));
+      if (box) scrollTo(0, Math.max(0, box.getBoundingClientRect().top + scrollY - (desktop() ? 24 : 70)));
     });
     return;
   }
@@ -689,7 +691,8 @@ class TopicBoard extends LitElement {
   private midAnchor(): typeof this.anchor {
     if (this.topSpace || !this.shadowRoot) return undefined;
     const y = innerHeight / 2;
-    let hit = this.shadowRoot.elementFromPoint(innerWidth / 2, y);
+    const main = this.shadowRoot.querySelector('main')?.getBoundingClientRect(); // the cards column's middle (the sidebar takes the left)
+    let hit = this.shadowRoot.elementFromPoint(main ? main.left + main.width / 2 : innerWidth / 2, y);
     let card = hit?.closest<HTMLElement>('article.card[id]');
     if (!card) { // the middle falls in a gap or margin: the card nearest it
       let best = Infinity;
@@ -1071,6 +1074,9 @@ class TopicBoard extends LitElement {
       ? html`<article class="card ghost" id="card-${c.ghost}" data-ghost
           style="height: ${(this.leaving.get(c.ghost)?.h ?? 0) + 14}px; box-sizing: border-box; overflow-y: clip"></article>`
       : this.card(c));
+    // The no-key strip: in the top bar at phone width, at the top of the cards column on desktop (CSS picks).
+    const lockedNote = html`<p class="locked">This browser doesn't have the board's key yet. Ask any Claude session in Card
+      Mode for the board's link (or type <code>/card-mode</code> in one), and open that once: this browser remembers it.</p>`;
     return html`
       <div class="tip" id="tip" role="tooltip"></div>
       ${this.deleteModal()}
@@ -1078,7 +1084,7 @@ class TopicBoard extends LitElement {
         <h1><img class="logo" src="/favicon.svg" alt="">Card Mode</h1>
         <span class="spacer"></span>
         ${this.settingsOpen ? nothing : html`
-          <button class="fold-all-btn filter-btn ${this.filterOpen ? 'inverted' : this.projectFilter || this.agentFilter ? 'active' : ''}"
+          <button class="fold-all-btn filter-btn funnel ${this.filterOpen ? 'inverted' : this.projectFilter || this.agentFilter ? 'active' : ''}"
             data-tip=${this.projectFilter || this.agentFilter ? `Showing ${[this.projectFilter, this.state.agents?.[this.agentFilter ?? '']?.name].filter(Boolean).join(' · ')} only` : 'Filter by project or agent'} aria-label="Filter by project or agent"
             @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => this.toggleFilters()}>${funnelIcon}</button>
           ${(() => {
@@ -1097,9 +1103,10 @@ class TopicBoard extends LitElement {
         <button class="fold-all-btn gear ${this.settingsOpen ? 'inverted' : ''}" data-tip="Settings" aria-label="Settings"
           @click=${() => this.toggleSettings()}><span class="msym">settings</span></button>
         ${this.filterOpen && !this.settingsOpen ? html`<div class="filters">${this.filterBar()}</div>` : nothing}
-        ${this.locked ? html`<p class="locked">This browser doesn't have the board's key yet. Ask any Claude session in Card
-          Mode for the board's link (or type <code>/card-mode</code> in one), and open that once: this browser remembers it.</p>` : nothing}
+        ${this.settingsOpen ? nothing : this.sideFilters()}
+        ${this.locked ? lockedNote : nothing}
       </header>
+      ${this.locked ? html`<div class="main-note">${lockedNote}</div>` : nothing}
       ${this.settingsOpen ? this.settingsSheet() : html`
       <main class=${this.state.settings?.teeth ? '' : 'no-teeth'} @pointermove=${(e: PointerEvent) => this.gapMove(e)}
         @pointerleave=${() => { if (!this.locked_) { this.hovered = null; this.section = null; this.refocus(); } }}>
@@ -1465,7 +1472,7 @@ class TopicBoard extends LitElement {
           @click=${() => pick(a.key)}>${agentIcon(a)}${a.name}${a.status === 'disconnected' ? note('disconnected') : nothing}</button>`)}
         ${chosen && !this.state.agents?.[chosen] ? html`<button class="chip on">${chosen}${note('gone')}</button>` : nothing}
       </nav>
-      <p class="muted">The bug button (⌥B) in the top bar files the page's last 3 seconds with this agent. It's there only
+      <p class="muted">The bug button (⌥B) files the page's last 3 seconds with this agent. It's there only
         while the agent is connected.</p>`;
   }
 
@@ -1580,10 +1587,10 @@ class TopicBoard extends LitElement {
     } catch {}
   }
   cardProject(c: Card) { return c.project ?? this.state.agents?.[c.agent ?? '']?.project; }
-  // "All projects" on top, then one row per project: its chip, and its agents' chips to the right (wrapping
-  // under each other, indented past the project chip). Agents without a project get a "No project" row.
+  // The filter's data, shared by the phone's funnel rows and the desktop sidebar's list: every project
+  // (known, an agent's, or a card's), the agents, how to pick, and the chips.
   // Picking an agent shows only its cards (and its project's) and fixes the new-card box's recipient to it.
-  filterBar() {
+  filterModel() {
     const names = new Set<string>(Object.keys(this.state.projects ?? {}));
     const agents = Object.values(this.state.agents ?? {});
     for (const a of agents) if (a.project) names.add(a.project);
@@ -1593,17 +1600,38 @@ class TopicBoard extends LitElement {
       this.agentFilter = a;
       try { localStorage.setItem('projectFilter', p ?? ''); localStorage.setItem('agentFilter', a ?? ''); } catch {}
     };
-    const agentChips = (list: typeof agents) => html`<div class="filter-agents">${(only ? [] : list).map((a) => html`<button
+    const agentChip = (a: (typeof agents)[number]) => html`<button
       class="chip agent-chip ${this.agentFilter === a.key ? 'on' : ''} ${a.status === 'disconnected' ? 'off' : ''}" style=${themeStyle(a)}
       data-tip=${a.status === 'disconnected' ? 'Disconnected: its listener stopped' : nothing}
-      @click=${() => set(a.project ?? null, a.key)}>${agentIcon(a)}${a.name}${a.context === undefined ? nothing
-        : html`<span class="ctx" data-tip=${`${a.name}'s context: ${a.context.toLocaleString()} tokens`}>(${Math.round(a.context / 1000)}k)</span>`}</button>`)}</div>`;
-    const loose = agents.filter((a) => !a.project);
+      @click=${() => set(a.project ?? null, a.key)}>${agentIcon(a)}<span class="chip-name">${a.name}</span>${a.context === undefined ? nothing
+        : html`<span class="ctx" data-tip=${`${a.name}'s context: ${a.context.toLocaleString()} tokens`}>(${Math.round(a.context / 1000)}k)</span>`}</button>`;
+    const projectChip = (p: string) => html`<button class="chip ${this.projectFilter === p && !this.agentFilter ? 'on' : ''}"
+      @click=${() => set(p, null)}>${this.projectMark(p)}<span class="chip-name">${p}</span></button>`;
+    const allChip = html`<button class="chip all ${this.projectFilter || this.agentFilter ? '' : 'on'}" @click=${() => set(null, null)}>All projects</button>`;
+    return { projects: [...names].sort(), agents, loose: agents.filter((a) => !a.project), agentChip, projectChip, allChip };
+  }
+  // Phone width: "All projects" on top, then one row per project: its chip, and its agents' chips to the
+  // right (wrapping under each other, indented past the project chip). Agents without a project get a
+  // "No project" row.
+  filterBar() {
+    const { projects, agents, loose, agentChip, projectChip, allChip } = this.filterModel();
+    const agentChips = (list: typeof agents) => html`<div class="filter-agents">${(only ? [] : list).map(agentChip)}</div>`;
     return html`<nav class="filter-bar filter-grid">
-      <button class="chip all ${this.projectFilter || this.agentFilter ? '' : 'on'}" @click=${() => set(null, null)}>All projects</button>
-      ${[...names].sort().map((p) => html`<button class="chip ${this.projectFilter === p && !this.agentFilter ? 'on' : ''}"
-        @click=${() => set(p, null)}>${this.projectMark(p)}${p}</button>${agentChips(agents.filter((a) => a.project === p))}`)}
+      ${allChip}
+      ${projects.map((p) => html`${projectChip(p)}${agentChips(agents.filter((a) => a.project === p))}`)}
       ${loose.length && !only ? html`<span class="filter-none">No project</span>${agentChips(loose)}` : nothing}
+    </nav>`;
+  }
+  // Desktop: the same filter as a list in the sidebar, always shown (no funnel): "All projects", then each
+  // project on its own line with its agents one per line indented below it; agents without a project under
+  // "No project".
+  sideFilters() {
+    const { projects, agents, loose, agentChip, projectChip, allChip } = this.filterModel();
+    const agentLines = (list: typeof agents) => (only ? [] : list).map(agentChip);
+    return html`<nav class="side-filters">
+      ${allChip}
+      ${projects.map((p) => html`${projectChip(p)}${agentLines(agents.filter((a) => a.project === p))}`)}
+      ${loose.length && !only ? html`<span class="filter-none">No project</span>${agentLines(loose)}` : nothing}
     </nav>`;
   }
 
@@ -2080,6 +2108,30 @@ class TopicBoard extends LitElement {
       /* A reply box with something in it: the text gets the whole width, the buttons a line below it. */
       .reply[data-text] { flex-wrap: wrap; justify-content: flex-end; }
       .reply[data-text] textarea { flex-basis: 100%; }
+      .side-filters, .main-note { display: none; }
+    }
+    /* Desktop: the top bar is a left sidebar (fixed, full height, scrolling on its own): logo and name, the
+       buttons, then the filter list, always shown (so no funnel). The cards column stays centred in the room
+       to its right: the sidebar's width is added to the host's left padding, and the auto margins centre the
+       lot. Phone width keeps the top bar (above). */
+    @media (width > 600px) {
+      :host { --side: 260px; padding-left: calc(var(--side) + 30px); }
+      .bar { position: fixed; top: 0; bottom: 0; left: 0; width: var(--side); box-sizing: border-box; margin: 0; padding: 16px 14px 24px;
+        align-content: flex-start; gap: 4px; overflow-y: auto; overscroll-behavior: contain; border-bottom: 0; border-right: 1px solid var(--line); }
+      .bar h1 { flex-basis: 100%; margin: 0 0 10px 2px; }
+      .bar .spacer, .bar .funnel, .bar .filters, .bar .locked { display: none; }
+      .side-filters { flex-basis: 100%; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 5px; margin-top: 14px; }
+      .side-filters .chip { max-width: 100%; box-sizing: border-box; flex: none; }
+      .side-filters .chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+      .side-filters .chip > :not(.chip-name) { flex: none; }
+      .side-filters .agent-chip { margin-left: 20px; max-width: calc(100% - 20px); }
+      .side-filters .agent-chip.off { opacity: .5; }
+      .side-filters > .chip:not(.agent-chip, .all), .side-filters .filter-none { margin-top: 7px; }
+      .side-filters .filter-none { padding: 0 2px; height: 26px; }
+      /* The no-key strip heads the cards column, sticky so a fresh visit (scrolled past the headroom) still shows it. */
+      .main-note { position: sticky; top: 0; z-index: 5; padding: 14px 0 8px; background: var(--bg); }
+      .main-note .locked { margin: 0; }
+      article { scroll-margin-top: 16px; } /* no top bar to clear */
     }
   `;
 }

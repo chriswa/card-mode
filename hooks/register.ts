@@ -42,6 +42,11 @@ const DENIAL =
   'instructions for what is worth sending and how it should be sent. ' +
   EMPTY_TURN_OK
 
+const ASK_ON_A_CARD =
+  'Card Mode is on: the user reads the board, not this terminal, so a question here would go unanswered ' +
+  'and block you. Ask on a card instead: `board reply <card> <text> --needs-you "<the question>"` (or ' +
+  '`board create … --needs-you "<the question>"` for a new topic), or `board ask <card> <a2ui.json>` for a ' +
+  'choice the user can click. Then wait for their answer through `board next`.'
 const silentEnd = 'Plain text is muted, so no text is expected. ' + EMPTY_TURN_OK
 
 // Shell commands that do nothing: `true`, `:`, `echo` with nothing or a fixed word.
@@ -237,6 +242,13 @@ export const register: Register = on => {
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     if (e.agentId !== undefined || !NO_OP_COMMAND.test(e.command) || !(await read($, muted))) return next(e)
     return { deny: noOpDenial }
+  })
+
+  // While muted the user is on the board, not at the terminal: a question asked in the terminal would sit
+  // there unseen and block the agent. Send it to a card instead.
+  on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
+    if (!(await read($, muted))) return next(e)
+    return { deny: ASK_ON_A_CARD }
   })
 
   // A reply discarded alongside tool calls: the denial rides on the next tool result.

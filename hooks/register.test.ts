@@ -39,6 +39,16 @@ test('a no-op shell command is refused while muted', async ($, on) => {
   expect((r as any).deny).toBeTruthy()
 })
 
+test('AskUserQuestion is refused while muted (ask on a card), and allowed when not', async ($, on) => {
+  engine(on, [])
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const before = await $.tool.call({ tool: 'AskUserQuestion', questions: [] } as any)
+  expect((before as any).deny).toBeUndefined()
+  await $.tool.call({ tool: 'mcp__card-mode__mute_text_output', url: 'http://x' } as any)
+  const r = await $.tool.call({ tool: 'AskUserQuestion', questions: [] } as any)
+  expect(String((r as any).deny)).toContain('--needs-you')
+})
+
 // The context report: usage and the network stubbed, every request the hook makes recorded.
 const reporting = (on: any, sent: any[]) => {
   engine(on, [])

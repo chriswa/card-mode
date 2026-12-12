@@ -21,7 +21,8 @@ type Card = {
   icon?: string; // the card's stamp: an SVG Claude drew from the title (setting cardIcons)
 };
 type Agent = { key: string; name: string; color: string; icon: boolean; project?: string;
-  status?: 'connected' | 'disconnected' | 'unresponsive'; lastSeen?: string };
+  status?: 'connected' | 'disconnected' | 'unresponsive'; lastSeen?: string;
+  context?: number }; // tokens in its session's context window, as its hooks module last reported
 type Settings = { settings: { key: string; label: string; restart: boolean; kind?: 'agent'; value: boolean | string | null }[]; service: boolean; serviceInstalled: boolean;
   platform: string; connect: { lan: boolean; urls: string[] } | null };
 type State = { cards: Card[]; order: string[]; dismissed?: Card[]; agents?: Record<string, Agent>;
@@ -1565,7 +1566,8 @@ class TopicBoard extends LitElement {
     ${only ? nothing : html`<nav class="filter-bar">
       <button class="chip ${this.agentFilter ? '' : 'on'}" @click=${() => pickAgent(null)}>All agents</button>
       ${agents.map((a) => html`<button class="chip agent-chip ${this.agentFilter === a.key ? 'on' : ''}" style=${themeStyle(a)}
-        @click=${() => pickAgent(a.key)}>${agentIcon(a)}${a.name}</button>`)}
+        @click=${() => pickAgent(a.key)}>${agentIcon(a)}${a.name}${a.context === undefined ? nothing
+          : html`<span class="ctx" data-tip=${`${a.name}'s context: ${a.context.toLocaleString()} tokens`}>(${Math.round(a.context / 1000)}k)</span>`}</button>`)}
     </nav>`}`;
   }
 
@@ -1796,6 +1798,7 @@ class TopicBoard extends LitElement {
     .agent-chip { border-color: var(--agent-line); }
     .agent-chip.on { background: var(--agent-bg); color: var(--fg); border-color: var(--agent-line); box-shadow: 0 0 0 1px var(--agent-line); }
     .chip img { width: 18px; height: 18px; }
+    .chip .ctx { margin-left: -2px; color: var(--muted); opacity: .75; font-variant-numeric: tabular-nums; }
     .filter-bar + .filter-bar { margin-top: 6px; }
     .bug-to { margin-top: -4px; }
     .bug-to .note { opacity: .65; }

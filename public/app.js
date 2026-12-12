@@ -1267,7 +1267,7 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
     ${mm?T:I`<nav class="filter-bar">
       <button class="chip ${this.agentFilter?"":"on"}" @click=${()=>i(null)}>All agents</button>
       ${r.map(o=>I`<button class="chip agent-chip ${this.agentFilter===o.key?"on":""}" style=${ki(o)}
-        @click=${()=>i(o.key)}>${Zo(o)}${o.name}</button>`)}
+        @click=${()=>i(o.key)}>${Zo(o)}${o.name}${o.context===void 0?T:I`<span class="ctx" data-tip=${`${o.name}'s context: ${o.context.toLocaleString()} tokens`}>(${Math.round(o.context/1e3)}k)</span>`}</button>`)}
     </nav>`}`}projectBadge(e){return this.projectMark(this.cardProject(e))}agentBadge(e){let n=this.state.agents?.[e??""],r=this.agentState(e),i=r==="gone"?I`<span class="agent-warn bad" data-tip=${n?`${n.name}'s listener stopped ${Cm(n.lastSeen??"")} ago`:"This agent is gone"}><span class="msym">error</span>disconnected</span>`:r==="unresponsive"?I`<span class="agent-warn" data-tip=${`${n.name} hasn't responded to your last message`}><span class="msym">warning</span>no response</span>`:T;return I`<span class="agent-badge" style=${ki(n)}>${Zo(n)}${n?.name??e??"?"}</span>${i}`}agentState(e){let n=this.state.agents?.[e??""];return e?!n||n.status==="disconnected"?"gone":n.status==="unresponsive"?"unresponsive":"ok":"ok"}pickStarter(e){this.starterAgent=e;try{localStorage.setItem("starterAgent",e??"")}catch{}}agentPicker(){let e=Object.values(this.state.agents??{}),n=this.state.agents?.[this.starterAgent??""];return I`
       <div class="picker">
         <button type="button" class="pick ${n?"":"empty"}" @click=${()=>{this.pickerOpen=!this.pickerOpen}}>
@@ -1376,6 +1376,7 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
     .agent-chip { border-color: var(--agent-line); }
     .agent-chip.on { background: var(--agent-bg); color: var(--fg); border-color: var(--agent-line); box-shadow: 0 0 0 1px var(--agent-line); }
     .chip img { width: 18px; height: 18px; }
+    .chip .ctx { margin-left: -2px; color: var(--muted); opacity: .75; font-variant-numeric: tabular-nums; }
     .filter-bar + .filter-bar { margin-top: 6px; }
     .bug-to { margin-top: -4px; }
     .bug-to .note { opacity: .65; }

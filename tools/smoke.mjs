@@ -146,6 +146,14 @@ try {
   ok((await card(n.id)).priority === 0, 'priorities above 9 are refused');
   ok(!board('bob', 'inbox').includes(n.id), 'the agent is not told about a priority change');
 
+  // Context usage: the session's hooks module reports it; the page shows it in the agent filter
+  ok(!('context' in (await state()).agents.alice), 'no context figure until the session reports one');
+  ok((await post('/api/agent/context', { agent: 'alice', tokens: 125432 })).status === 200, 'a session reports its context usage');
+  ok((await state()).agents.alice.context === 125432, '…and the state carries it on the agent');
+  ok((await post('/api/agent/context', { agent: 'nobody', tokens: 5 })).status === 404, 'context for an unknown agent is refused');
+  ok((await post('/api/agent/context', { agent: 'alice', tokens: 'lots' })).status === 400, '…and a figure that is not a number');
+  ok((await fetch(base + '/api/agent/context', { method: 'POST', body: '{"agent":"alice","tokens":1}' })).status === 401, '…and a report without the token');
+
   // Agents that leave: disconnected at once, no new cards for them, and their cards can be deleted
   board('carl', 'register', '--name', 'Carl');
   const carlCard = board('carl', 'create', '--kind', 'update', '--title', 'Carl was here');

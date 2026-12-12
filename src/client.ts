@@ -1026,6 +1026,8 @@ class TopicBoard extends LitElement {
       ${toggle('lan', qrBlock)}
       ${phone?.lan ? nothing : html`<p class="muted">Off, the board only listens on this computer. On, it also listens on your
         local network (plain HTTP, so only on networks you trust), and a QR code appears here for your phone.</p>`}
+      <h3>Theme</h3>
+      ${this.themePicker()}
       <h3>Cards</h3>
       ${toggle('cardIcons')}
       ${toggle('teeth')}
@@ -1131,6 +1133,23 @@ class TopicBoard extends LitElement {
           void post(`/api/user/setPriority/${c.id}`, { priority: n });
         }
       }}>${editing ? html`P<span class="prio-caret">_</span>` : `P${c.priority}`}</span>`;
+  }
+
+  // Theme: follow the system (default), or always light or dark. Kept in this browser (localStorage), and
+  // applied before the page draws (a line in index.html). Each choice has a little preview of the board.
+  themePicker() {
+    let current = 'system';
+    try { current = localStorage.getItem('theme') || 'system'; } catch {}
+    const pick = (t: string) => {
+      try { localStorage.setItem('theme', t === 'system' ? '' : t); } catch {}
+      if (t === 'system') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+      this.requestUpdate();
+    };
+    const preview = (mode: string) => html`<span class="theme-preview ${mode}"><i class="tp-bar"></i><i class="tp-card one"></i><i class="tp-card two"></i></span>`;
+    return html`<div class="themes">${['system', 'light', 'dark'].map((t) => html`
+      <button class="theme-choice ${current === t ? 'on' : ''}" @click=${() => pick(t)}>
+        ${t === 'system' ? html`<span class="theme-split">${preview('light')}${preview('dark')}</span>` : preview(t)}
+        <span>${t === 'system' ? 'System' : t === 'light' ? 'Light' : 'Dark'}</span></button>`)}</div>`;
   }
 
   // The card's stamp (setting cardIcons), top-right. Click it for a new one. While one is being drawn
@@ -1414,6 +1433,20 @@ class TopicBoard extends LitElement {
     .card.dismissed { opacity: .6; }
     .settings { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin-top: 18px; }
     .settings h3 { margin: 10px 0 0; font-size: 15px; }
+    .themes { display: flex; gap: 12px; }
+    .theme-choice { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px; border-radius: 10px; font: inherit;
+      font-size: 13px; color: var(--fg); background: none; border: 2px solid transparent; cursor: pointer; }
+    .theme-choice.on { border-color: var(--fg); }
+    .theme-preview { position: relative; display: block; width: 96px; height: 64px; border-radius: 6px; overflow: hidden; border: 1px solid #8884; }
+    .theme-preview.light { background: #f7f7f5; } .theme-preview.dark { background: #161618; }
+    .theme-preview i { position: absolute; left: 10px; right: 10px; border-radius: 3px; box-sizing: border-box; }
+    .theme-preview .tp-bar { top: 7px; height: 5px; right: 50px; }
+    .theme-preview .tp-card.one { top: 18px; height: 19px; } .theme-preview .tp-card.two { top: 41px; height: 15px; }
+    .theme-preview.light .tp-bar { background: #1d1d1f; } .theme-preview.dark .tp-bar { background: #ececee; }
+    .theme-preview.light .tp-card { background: #e2efe4; border: 1px solid #4fae6a; } .theme-preview.dark .tp-card { background: #233528; border: 1px solid #4fae6a; }
+    .theme-split { position: relative; display: block; width: 96px; height: 64px; }
+    .theme-split .theme-preview { position: absolute; inset: 0; }
+    .theme-split .theme-preview.dark { clip-path: polygon(100% 0, 100% 100%, 0 100%); }
     .settings h3:first-child { margin-top: 0; }
     .quiet-pill.inverted { background: var(--fg); color: var(--bg); border-color: var(--fg); }
     .settings .row { display: flex; align-items: center; gap: 8px; font-size: 14px; }

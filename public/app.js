@@ -1217,6 +1217,8 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
       ${i("lan",s)}
       ${o?.lan?T:D`<p class="muted">Off, the board only listens on this computer. On, it also listens on your
         local network (plain HTTP, so only on networks you trust), and a QR code appears here for your phone.</p>`}
+      <h3>Theme</h3>
+      ${this.themePicker()}
       <h3>Cards</h3>
       ${i("cardIcons")}
       ${i("teeth")}
@@ -1229,7 +1231,10 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
       data-tip=${n?"Type 0\u20139 (0 is most urgent)":"Priority: lower comes first. Click to change"}
       @click=${i=>{i.stopPropagation(),n||(this.editingPrio=e.id,this.requestUpdate(),this.updateComplete.then(()=>this.shadowRoot.querySelector(`#card-${e.id} .prio`)?.focus({preventScroll:!0})))}}
       @blur=${r}
-      @keydown=${i=>{if(!n){(i.key==="Enter"||i.key===" ")&&(i.preventDefault(),this.editingPrio=e.id,this.requestUpdate());return}if(i.key==="Escape"){i.preventDefault(),r(),i.target.blur();return}if(/^[0-9]$/.test(i.key)){i.preventDefault();let o=Number(i.key);this.selected===e.id&&(this.frozenPriority=o),e.priority=o,this.editingPrio=null,i.target.blur(),this.requestUpdate(),En(`/api/user/setPriority/${e.id}`,{priority:o})}}}>${n?D`P<span class="prio-caret">_</span>`:`P${e.priority}`}</span>`}stamp(e,n){if(!this.state.settings?.cardIcons)return T;if(n||!e.title)return e.icon&&!n?this.stampMark(e):T;let r=this.state.stamping?.includes(e.id)||!e.icon&&e.iconFor!==e.title,i=pm;return D`<button class="stamp-btn" data-tip=${r?"Drawing a stamp\u2026":"Draw a new stamp"}
+      @keydown=${i=>{if(!n){(i.key==="Enter"||i.key===" ")&&(i.preventDefault(),this.editingPrio=e.id,this.requestUpdate());return}if(i.key==="Escape"){i.preventDefault(),r(),i.target.blur();return}if(/^[0-9]$/.test(i.key)){i.preventDefault();let o=Number(i.key);this.selected===e.id&&(this.frozenPriority=o),e.priority=o,this.editingPrio=null,i.target.blur(),this.requestUpdate(),En(`/api/user/setPriority/${e.id}`,{priority:o})}}}>${n?D`P<span class="prio-caret">_</span>`:`P${e.priority}`}</span>`}themePicker(){let e="system";try{e=localStorage.getItem("theme")||"system"}catch{}let n=i=>{try{localStorage.setItem("theme",i==="system"?"":i)}catch{}i==="system"?delete document.documentElement.dataset.theme:document.documentElement.dataset.theme=i,this.requestUpdate()},r=i=>D`<span class="theme-preview ${i}"><i class="tp-bar"></i><i class="tp-card one"></i><i class="tp-card two"></i></span>`;return D`<div class="themes">${["system","light","dark"].map(i=>D`
+      <button class="theme-choice ${e===i?"on":""}" @click=${()=>n(i)}>
+        ${i==="system"?D`<span class="theme-split">${r("light")}${r("dark")}</span>`:r(i)}
+        <span>${i==="system"?"System":i==="light"?"Light":"Dark"}</span></button>`)}</div>`}stamp(e,n){if(!this.state.settings?.cardIcons)return T;if(n||!e.title)return e.icon&&!n?this.stampMark(e):T;let r=this.state.stamping?.includes(e.id)||!e.icon&&e.iconFor!==e.title,i=pm;return D`<button class="stamp-btn" data-tip=${r?"Drawing a stamp\u2026":"Draw a new stamp"}
       @pointerdown=${s=>s.preventDefault()} @click=${s=>{s.stopPropagation(),r||En(`/api/user/restamp/${e.id}`)}}>${r?D`<span class="stamp-spin">${i}</span>`:e.icon?this.stampMark(e):D`<span class="stamp-spin still">${i}</span>`}</button>`}stampMark(e){return D`<span class="stamp" role="img" aria-label="stamp"
       style="--stamp: url(&quot;data:image/svg+xml;charset=utf-8,${encodeURIComponent(e.icon)}&quot;)"></span>`}get onlyAgent(){let e=hm??this.agentFilter;return e&&this.state.agents?.[e]?e:hm??null}fixedAgent(e){let n=this.state.agents?.[e];return D`<span class="pick fixed" style=${Ws(n)} data-tip="New cards go to this agent while the filter is on">${this.projectMark(n?.project)}${Cu(n)}${n?.name??e}</span>`}projectMark(e){if(!e)return T;let n=this.state.projects?.[e]?.icon;return D`<span class="project-badge" data-tip=${e}>${n?D`<img src=${n} alt="">`:Gu`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 6.5a1.5 1.5 0 0 1 1.5-1.5h4.6l2 2.2h8.4A1.5 1.5 0 0 1 21 8.7v9.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/></svg>`}</span>`}cardProject(e){return e.project??this.state.agents?.[e.agent??""]?.project}filterBar(){let e=new Set(Object.keys(this.state.projects??{}));for(let o of Object.values(this.state.agents??{}))o.project&&e.add(o.project);for(let o of this.state.cards){let s=this.cardProject(o);s&&e.add(s)}let n=o=>{this.projectFilter=o;try{localStorage.setItem("projectFilter",o??"")}catch{}if(o&&this.agentFilter&&this.state.agents?.[this.agentFilter]?.project!==o){this.agentFilter=null;try{localStorage.setItem("agentFilter","")}catch{}}},r=Object.values(this.state.agents??{}).filter(o=>!this.projectFilter||o.project===this.projectFilter),i=o=>{this.agentFilter=o;try{localStorage.setItem("agentFilter",o??"")}catch{}};return D`<nav class="filter-bar">
       <button class="chip ${this.projectFilter?"":"on"}" @click=${()=>n(null)}>All projects</button>
@@ -1356,6 +1361,20 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
     .card.dismissed { opacity: .6; }
     .settings { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin-top: 18px; }
     .settings h3 { margin: 10px 0 0; font-size: 15px; }
+    .themes { display: flex; gap: 12px; }
+    .theme-choice { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px; border-radius: 10px; font: inherit;
+      font-size: 13px; color: var(--fg); background: none; border: 2px solid transparent; cursor: pointer; }
+    .theme-choice.on { border-color: var(--fg); }
+    .theme-preview { position: relative; display: block; width: 96px; height: 64px; border-radius: 6px; overflow: hidden; border: 1px solid #8884; }
+    .theme-preview.light { background: #f7f7f5; } .theme-preview.dark { background: #161618; }
+    .theme-preview i { position: absolute; left: 10px; right: 10px; border-radius: 3px; box-sizing: border-box; }
+    .theme-preview .tp-bar { top: 7px; height: 5px; right: 50px; }
+    .theme-preview .tp-card.one { top: 18px; height: 19px; } .theme-preview .tp-card.two { top: 41px; height: 15px; }
+    .theme-preview.light .tp-bar { background: #1d1d1f; } .theme-preview.dark .tp-bar { background: #ececee; }
+    .theme-preview.light .tp-card { background: #e2efe4; border: 1px solid #4fae6a; } .theme-preview.dark .tp-card { background: #233528; border: 1px solid #4fae6a; }
+    .theme-split { position: relative; display: block; width: 96px; height: 64px; }
+    .theme-split .theme-preview { position: absolute; inset: 0; }
+    .theme-split .theme-preview.dark { clip-path: polygon(100% 0, 100% 100%, 0 100%); }
     .settings h3:first-child { margin-top: 0; }
     .quiet-pill.inverted { background: var(--fg); color: var(--bg); border-color: var(--fg); }
     .settings .row { display: flex; align-items: center; gap: 8px; font-size: 14px; }

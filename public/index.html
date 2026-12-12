@@ -13,13 +13,18 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <!-- A2UI's Icon component draws Material ligature icons ("check", "warning"…). -->
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined&display=block">
+  <script>try { const t = localStorage.getItem('theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch {}</script>
   <style>
     :root { --bg: #f7f7f5; --card: #fff; --fg: #1d1d1f; --muted: #6b6b70; --line: #dcdcd8; --chip: #efefec;
       --mine: #ececea; --agent-bg: #efefec; --accent: #55555a; --on-accent: #fff; }
+    /* Theme: the system's (default), or forced with data-theme="light"/"dark" (Settings → Theme). */
     @media (prefers-color-scheme: dark) {
-      :root { --bg: #161618; --card: #1f1f22; --fg: #ececee; --muted: #9a9aa0; --line: #34343a; --chip: #2a2a2f;
+      :root:not([data-theme="light"]) { --bg: #161618; --card: #1f1f22; --fg: #ececee; --muted: #9a9aa0; --line: #34343a; --chip: #2a2a2f;
         --mine: #2c2c31; --agent-bg: #2a2a2f; --accent: #b4b4ba; --on-accent: #161618; }
     }
+    :root[data-theme="dark"] { --bg: #161618; --card: #1f1f22; --fg: #ececee; --muted: #9a9aa0; --line: #34343a; --chip: #2a2a2f;
+      --mine: #2c2c31; --agent-bg: #2a2a2f; --accent: #b4b4ba; --on-accent: #161618; color-scheme: dark; }
+    :root[data-theme="light"] { color-scheme: light; }
     /* The board holds what you're reading still itself (every frame while cards animate); the browser's
        own scroll anchoring would move the page too and read as your scrolling. */
     html, body { overflow-anchor: none; }

@@ -157,6 +157,9 @@ try {
   // A newly registered agent isn't forgotten before it has made a card or listened (the board may have been up for hours).
   board('fresh', 'register', '--name', 'Fresh');
   ok((await (await fetch(base + '/api/state', authed())).json()).agents.fresh?.status === 'connected', 'a newly registered agent counts as connected');
+  // An FYI created with --done arrives ready to dismiss.
+  const fyi = board('fresh', 'create', '--kind', 'update', '--title', 'FYI', '--done', 'Just so you know');
+  ok((await card(fyi))?.dismissProposal?.reason === 'Just so you know', 'board create --done proposes dismissal');
 
   // Agents that leave: disconnected at once, no new cards for them, and their cards can be deleted
   board('carl', 'register', '--name', 'Carl');

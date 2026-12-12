@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // The agent's side of Card Mode (the topic board).
 //
-//   board create --kind decision|question|update|concern --title T [--body B] [--priority N] [--project P]   → prints the card id
+//   board create --kind decision|question|update|concern --title T [--body B] [--priority N] [--project P] [--done R]   → prints the card id
+//        (--done R: an FYI with nothing for the user to do: it arrives ready to dismiss, R saying why)
 //        (--project overrides your registered project for this card)
 //        Priority: 0–9, lower first (P0 most urgent). Pick P4–P9 yourself (default P5); P0–P3 only when the user
 //        asks for it, with --user-asked. (The user can also set it on the page.)
@@ -144,6 +145,8 @@ switch (cmd) {
   case 'create': {
     if (!me()) { console.error('board create: say which agent you are (--agent or $BOARD_AGENT)'); process.exit(2); }
     const r = await post('/api/agent/create', { kind: o.kind, title: o.title, body: o.body ?? '', priority: priority(o) ?? 5, agent: me(), project: o.project });
+    // --done <reason>: nothing for the user to do but read it (an FYI): it arrives ready to dismiss.
+    if (o.done) await post(`/api/agent/propose/${r.id}`, { dismiss: true, reason: o.done === true ? '' : o.done });
     console.log(r.id);
     break;
   }

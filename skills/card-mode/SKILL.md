@@ -112,7 +112,7 @@ acting on what it printed. Events, one line each,
 ## 4. Work the cards
 
 ```bash
-board create --kind decision|question|update|concern --title T [--body B] [--priority N]
+board create --kind decision|question|update|concern --title T [--body B] [--priority N] [--done "<reason>"]
 board reply <card> <text> (--done "<reason>" | --needs-you | --working "<what>")   # text first
 board propose <card> [--title T] [--body B] [--kind K] [--through MSG] [--priority N] [--dismiss --reason R]
 board summarized <card> <body> --through MSG [--title T]
@@ -128,7 +128,9 @@ Rules:
 1. **Every reply says where the card stands** — exactly one of `--done`
    (nothing left for the user: proposes dismissal), `--needs-you` (you're
    blocked on them), `--working <what>` (a check-in; follow up when finished).
-   The tool refuses a reply without one.
+   The tool refuses a reply without one. The same goes for a card you create:
+   if all it asks of the user is to read it (an update, a finished task), create
+   it with `--done "<reason>"` so it arrives ready to dismiss.
 2. **Housekeeping:** keep every card current, not just the one you're answering.
    Mark finished cards `--done`; fix a stale title or kind
    (`propose --kind decision`: a question that's been answered is a decision

@@ -1257,7 +1257,7 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
       data-tip=${n?"Type 0\u20139 (0 is most urgent)":"Priority: lower comes first. Click to change"}
       @click=${i=>{i.stopPropagation(),n||(this.editingPrio=e.id,this.requestUpdate(),this.updateComplete.then(()=>this.shadowRoot.querySelector(`#card-${e.id} .prio`)?.focus({preventScroll:!0})))}}
       @blur=${r}
-      @keydown=${i=>{if(!n){(i.key==="Enter"||i.key===" ")&&(i.preventDefault(),this.editingPrio=e.id,this.requestUpdate());return}if(i.key==="Escape"){i.preventDefault(),r(),i.target.blur();return}if(/^[0-9]$/.test(i.key)){i.preventDefault();let o=Number(i.key);this.selected===e.id&&(this.frozenPriority=o),e.priority=o,this.editingPrio=null,i.target.blur(),this.requestUpdate(),dn(`/api/user/setPriority/${e.id}`,{priority:o})}}}>${n?I`P<span class="prio-caret">_</span>`:`P${e.priority}`}</span>`}themePicker(){let e="system";try{e=localStorage.getItem("theme")||"system"}catch{}let n=i=>{try{localStorage.setItem("theme",i==="system"?"":i)}catch{}i==="system"?delete document.documentElement.dataset.theme:document.documentElement.dataset.theme=i,this.requestUpdate()},r=i=>I`<span class="theme-preview ${i}"><i class="tp-bar"></i><i class="tp-card one"></i><i class="tp-card two"></i></span>`;return I`<div class="themes">${["system","light","dark"].map(i=>I`
+      @keydown=${i=>{if(!n){(i.key==="Enter"||i.key===" ")&&(i.preventDefault(),this.editingPrio=e.id,this.requestUpdate());return}if(i.key==="Escape"){i.preventDefault(),r(),i.target.blur();return}if(/^[0-9]$/.test(i.key)){i.preventDefault();let o=Number(i.key);this.selected===e.id&&(this.frozenPriority=o),e.priority=o,this.editingPrio=null,i.target.blur(),this.requestUpdate(),dn(`/api/user/setPriority/${e.id}`,{priority:o})}}}>${n?I`P<span class="prio-digit prio-caret">_</span>`:I`P<span class="prio-digit">${e.priority}</span>`}</span>`}themePicker(){let e="system";try{e=localStorage.getItem("theme")||"system"}catch{}let n=i=>{try{localStorage.setItem("theme",i==="system"?"":i)}catch{}i==="system"?delete document.documentElement.dataset.theme:document.documentElement.dataset.theme=i,this.requestUpdate()},r=i=>I`<span class="theme-preview ${i}"><i class="tp-bar"></i><i class="tp-card one"></i><i class="tp-card two"></i></span>`;return I`<div class="themes">${["system","light","dark"].map(i=>I`
       <button class="theme-choice ${e===i?"on":""}" @click=${()=>n(i)}>
         ${i==="system"?I`<span class="theme-split">${r("light")}${r("dark")}</span>`:r(i)}
         <span>${i==="system"?"System":i==="light"?"Light":"Dark"}</span></button>`)}</div>`}stamp(e,n){if(!this.state.settings?.cardIcons)return S;if(n||!e.title)return e.icon&&!n?this.stampMark(e):S;let r=this.state.stamping?.includes(e.id)||!e.icon&&e.iconFor!==e.title,i=mm;return I`<button class="stamp-btn" data-tip=${r?"Drawing a stamp\u2026":"Draw a new stamp"}
@@ -1493,6 +1493,7 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
     .untitled { color: var(--muted); font-style: italic; font-weight: normal; }
     .head h2 .prio { margin-right: 4px; cursor: pointer; }
     .prio.editing { color: var(--fg); border-color: var(--accent); outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent); }
+    .prio-digit { display: inline-block; width: 1ch; text-align: center; } /* the digit and the edit caret take the same width: editing doesn't resize the badge */
     .prio-caret { animation: prio-blink 1s steps(1) infinite; }
     @keyframes prio-blink { 50% { opacity: 0; } }
     /* Not ".agent": the thread's agent messages already have that class. */
@@ -1542,7 +1543,8 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
     .card.collapsed .snooze-bar { margin: -4px -14px 4px; }
     .section { font-size: 13px; color: var(--muted); font-weight: 600; margin: 14px 0 0; }
     .when { font-size: 11.5px; color: var(--muted); opacity: .75; white-space: nowrap; }
-    .prio { vertical-align: 1.5px; font-size: 11px; padding: 1px 2px; border-radius: 4px; border: 1px solid transparent; color: var(--muted); white-space: nowrap; } /* no outline until you edit it */
+    .prio { vertical-align: 1.5px; font-size: 11px; padding: 1px 2px 1px 0; border-radius: 4px; border: 1px solid transparent; border-left-width: 0;
+      color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; } /* no outline until you edit it */
     .kind { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; padding: 2px 6px; border-radius: 4px;
       background: var(--chip); color: var(--muted); }
     .prio { font-size: 12px; color: var(--muted); }
@@ -1605,6 +1607,10 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
       .bar { margin: 0 -7px; padding: 10px 7px; gap: 4px; }
       .bar h1 { margin-right: 4px; }
       .fold-all-btn { width: 30px; }
+      /* Cards: less room between their edge and the messages (8px, not 14), and what's tied to that edge with it. */
+      main > .card:not(.starter):not(.ghost) { padding-left: 8px; padding-right: 8px; }
+      .snooze-bar, .card.collapsed .snooze-bar { margin-left: -8px; margin-right: -8px; padding-left: 8px; padding-right: 8px; }
+      .card[data-growing] > form.reply { padding-left: 8px; padding-right: 8px; }
       /* The corner buttons share the title's line only while the whole title fits beside them; else a line
          of their own below it, still at the right. The badges may wrap, and the title drops under them when
          they leave it less than ~12em (beside them, it still hangs under its own first line). */

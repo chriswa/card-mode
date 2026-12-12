@@ -630,6 +630,12 @@ class TopicBoard extends LitElement {
       const el = this.shadowRoot?.getElementById(`card-${id}`);
       if (!el) { this.leaving.delete(id); continue; }
       g.started = true;
+      // The click that dismissed it locked it (and the mouse is "on" it): let go of both, or the lock would
+      // keep pointing at a card that's gone and nothing you hover afterwards would take over.
+      if (this.locked_?.card === id) this.locked_ = null;
+      if (this.hovered === id) this.hovered = null;
+      if (this.section?.card === id) this.section = null;
+      this.refocus();
       const from = g.h + 14; // main's gap is 14px
       el.style.boxSizing = 'border-box';
       el.style.overflowY = 'clip';

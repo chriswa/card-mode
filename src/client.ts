@@ -1801,8 +1801,10 @@ class TopicBoard extends LitElement {
       border: 1px solid var(--line); background: none; color: var(--fg); cursor: pointer; }
     .chip:hover { border-color: var(--muted); }
     .chip.on { background: var(--fg); color: var(--bg); border-color: var(--fg); }
-    .agent-chip { border-color: var(--agent-line); }
-    .agent-chip.on { background: var(--agent-bg); color: var(--fg); border-color: var(--agent-line); box-shadow: 0 0 0 1px var(--agent-line); }
+    /* An agent's chip wears its colour; chosen, it inverts like any chosen chip (text colour fill, page-colour text). */
+    .agent-chip { background: var(--agent-bg); border-color: var(--agent-line); }
+    .agent-chip:hover { background: color-mix(in srgb, var(--agent-line) 40%, var(--agent-bg)); border-color: var(--agent-line); }
+    .agent-chip.on, .agent-chip.on:hover { background: var(--fg); color: var(--bg); border-color: var(--fg); }
     .chip img { width: 18px; height: 18px; }
     .filter-bar + .filter-bar { margin-top: 6px; }
     /* Funnel rows: project chip in the first column, its agents wrapping in the second (so they indent past it). */

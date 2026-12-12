@@ -89,8 +89,8 @@ of the board (pick which agent it's for).
 
 The top bar, left to right:
 
-- **Funnel**: filter by project and by agent. With an agent picked, new cards
-  go to that agent.
+- **Funnel**: filter by project or by agent: one row per project, its agents
+  beside it. With an agent picked, new cards go to that agent.
 - **Fold all / unfold all** (⌥F): folds every card you can see to its title
   row, or opens them all. Click a card's title to fold just that one.
 - **Trash**: the Dismissed view, a page of your recently dismissed cards. Reply

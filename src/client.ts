@@ -1540,7 +1540,7 @@ class TopicBoard extends LitElement {
       : svg`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 6.5a1.5 1.5 0 0 1 1.5-1.5h4.6l2 2.2h8.4A1.5 1.5 0 0 1 21 8.7v9.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/></svg>`}</span>`;
   }
 
-  // Which project's cards to show: all, or one. A row of choices under the top bar, opened by the funnel.
+  // Which cards to show: all, one project's, or one agent's. Rows under the top bar, opened by the funnel.
   // The funnel opens the filter rows; closing them drops the filters too (back to all projects, all agents).
   toggleFilters() {
     this.filterOpen = !this.filterOpen;
@@ -1551,35 +1551,30 @@ class TopicBoard extends LitElement {
     } catch {}
   }
   cardProject(c: Card) { return c.project ?? this.state.agents?.[c.agent ?? '']?.project; }
+  // "All projects" on top, then one row per project: its chip, and its agents' chips to the right (wrapping
+  // under each other, indented past the project chip). Agents without a project get a "No project" row.
+  // Picking an agent shows only its cards (and its project's) and fixes the new-card box's recipient to it.
   filterBar() {
     const names = new Set<string>(Object.keys(this.state.projects ?? {}));
-    for (const a of Object.values(this.state.agents ?? {})) if (a.project) names.add(a.project);
+    const agents = Object.values(this.state.agents ?? {});
+    for (const a of agents) if (a.project) names.add(a.project);
     for (const c of this.state.cards) { const p = this.cardProject(c); if (p) names.add(p); }
-    const pick = (p: string | null) => {
+    const set = (p: string | null, a: string | null) => {
       this.projectFilter = p;
-      try { localStorage.setItem('projectFilter', p ?? ''); } catch {}
-      // A chosen agent from another project no longer fits: back to all agents.
-      if (p && this.agentFilter && this.state.agents?.[this.agentFilter]?.project !== p) {
-        this.agentFilter = null;
-        try { localStorage.setItem('agentFilter', ''); } catch {}
-      }
+      this.agentFilter = a;
+      try { localStorage.setItem('projectFilter', p ?? ''); localStorage.setItem('agentFilter', a ?? ''); } catch {}
     };
-    // Agents: all of them, or just the chosen project's. Picking one shows only its cards, and new cards go to it.
-    const agents = Object.values(this.state.agents ?? {}).filter((a) => !this.projectFilter || a.project === this.projectFilter);
-    const pickAgent = (key: string | null) => {
-      this.agentFilter = key;
-      try { localStorage.setItem('agentFilter', key ?? ''); } catch {}
-    };
-    return html`<nav class="filter-bar">
-      <button class="chip ${this.projectFilter ? '' : 'on'}" @click=${() => pick(null)}>All projects</button>
-      ${[...names].sort().map((p) => html`<button class="chip ${this.projectFilter === p ? 'on' : ''}" @click=${() => pick(p)}>
-        ${this.projectMark(p)}${p}</button>`)}
-    </nav>
-    ${only ? nothing : html`<nav class="filter-bar">
-      <button class="chip ${this.agentFilter ? '' : 'on'}" @click=${() => pickAgent(null)}>All agents</button>
-      ${agents.map((a) => html`<button class="chip agent-chip ${this.agentFilter === a.key ? 'on' : ''}" style=${themeStyle(a)}
-        @click=${() => pickAgent(a.key)}>${agentIcon(a)}${a.name}</button>`)}
-    </nav>`}`;
+    const agentChips = (list: typeof agents) => html`<div class="filter-agents">${(only ? [] : list).map((a) => html`<button
+      class="chip agent-chip ${this.agentFilter === a.key ? 'on' : ''} ${a.status === 'disconnected' ? 'off' : ''}" style=${themeStyle(a)}
+      data-tip=${a.status === 'disconnected' ? 'Disconnected: its listener stopped' : nothing}
+      @click=${() => set(a.project ?? null, a.key)}>${agentIcon(a)}${a.name}</button>`)}</div>`;
+    const loose = agents.filter((a) => !a.project);
+    return html`<nav class="filter-bar filter-grid">
+      <button class="chip all ${this.projectFilter || this.agentFilter ? '' : 'on'}" @click=${() => set(null, null)}>All projects</button>
+      ${[...names].sort().map((p) => html`<button class="chip ${this.projectFilter === p && !this.agentFilter ? 'on' : ''}"
+        @click=${() => set(p, null)}>${this.projectMark(p)}${p}</button>${agentChips(agents.filter((a) => a.project === p))}`)}
+      ${loose.length && !only ? html`<span class="filter-none">No project</span>${agentChips(loose)}` : nothing}
+    </nav>`;
   }
 
   // The card's project (its own, else its agent's), when there is one: before the agent badge.
@@ -1810,6 +1805,13 @@ class TopicBoard extends LitElement {
     .agent-chip.on { background: var(--agent-bg); color: var(--fg); border-color: var(--agent-line); box-shadow: 0 0 0 1px var(--agent-line); }
     .chip img { width: 18px; height: 18px; }
     .filter-bar + .filter-bar { margin-top: 6px; }
+    /* Funnel rows: project chip in the first column, its agents wrapping in the second (so they indent past it). */
+    .filter-grid { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 8px; align-items: start; }
+    .filter-grid > .all { grid-column: 1 / -1; }
+    .filter-grid > .chip { justify-self: start; }
+    .filter-agents { display: flex; flex-wrap: wrap; gap: 6px; }
+    .filter-agents .chip.off { opacity: .5; }
+    .filter-none { height: 30px; display: flex; align-items: center; padding: 0 10px; font-size: 13px; color: var(--muted); }
     .bug-to { margin-top: -4px; }
     .bug-to .note { opacity: .65; }
     .pick.fixed { cursor: default; padding: 0 10px; }

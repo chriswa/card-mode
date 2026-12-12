@@ -95,12 +95,13 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
 - Collapse all / Expand all is one VS Code-style icon (stacked boxes): − collapses
   all, + (shown once every visible card is folded) expands all;
   in the top bar (⌥F too), left of the Settings gear. Left of them, a funnel opens rows (open until the browser
-  first closes them; inside the sticky top bar) of
-  project chips (All projects, or one: icon + name); the choice is kept per
-  browser (localStorage `projectFilter`), and the funnel turns accent-coloured
-  while a filter is on with the row closed (closing the row now resets both filters). A second row lists agents (only
-  the chosen project's); picking one shows only its cards and fixes the
-  new-card box's recipient to it (`onlyAgent`: the URL's `?agent=`, else this).
+  first closes them; inside the sticky top bar): "All projects" (clears both filters), then a grid row per
+  project: its chip (icon + name) in the first column, its agents' chips wrapping in the second (so wrapped
+  ones indent past the project chip); agents without a project get a "No project" row; disconnected agents
+  are dimmed but still pickable. Picking a project shows its cards; picking an agent shows only its cards (its
+  project too) and fixes the new-card box's recipient to it (`onlyAgent`: the URL's `?agent=`, else this).
+  The choice is kept per browser (localStorage `projectFilter` / `agentFilter`), and the funnel turns
+  accent-coloured while a filter is on with the rows closed (closing the rows resets both filters).
 - Title row order: P-badge (not P5), project badge, agent badge
   (hidden under `?agent=`), title … buttons; the stamp floats top right. Times
   are per message (and on the card body): a dim " (5m)" suffix, full time on hover.

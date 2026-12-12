@@ -39,14 +39,28 @@ You need:
 - Node.js 18 or newer.
 - macOS or Linux. Windows isn't supported yet.
 
-At the prompt of a Claude Code session:
+**Recommended: clone it and link it in.** Card Mode is meant to be changed:
+run from your own clone, you can ask Claude (in Card Mode, even) to change how
+the board looks or works, and see the change right away.
+
+```bash
+git clone https://github.com/chriswa/card-mode ~/code/card-mode
+ln -s ~/code/card-mode ~/.claude/skills/card-mode   # Claude Code loads the plugin from here
+```
+
+Start a new Claude Code session and type `/card-mode`. (More in
+[Hacking on it](#hacking-on-it).)
+
+**Or install the plugin** if you just want to use it as is. At the prompt of
+a Claude Code session:
 
 ```
 /plugin install card-mode --marketplace chriswa/card-mode
 ```
 
 Answer `y` to add the marketplace, then pick a scope (user scope makes it
-available everywhere).
+available everywhere). An installed plugin runs from a snapshot, so changes
+to it go nowhere; use one way or the other, not both.
 
 The repository is private, so first accept your invitation to it on GitHub,
 then make sure `git` on your machine can read it: either an SSH key GitHub

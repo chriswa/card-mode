@@ -19,7 +19,8 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
 - `tools/smoke.mjs` (`npm test`): end-to-end on a private port (48299) and temp
   data dir. Never test against the live board on 48231.
 - Data: `~/.card-mode/` (`board.json`, `token`, `config.json`, `server.log`,
-  `icons`). `BOARD_DATA` / `BOARD_PORT` override.
+  `events.log` (the board's own hard-to-see decisions: bug button shown/hidden and why,
+  agents forgotten, settings changed; local time from `date +%z`), `icons`). `BOARD_DATA` / `BOARD_PORT` override.
 
 ## Architecture decisions
 

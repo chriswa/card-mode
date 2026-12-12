@@ -136,12 +136,36 @@ function agentStatus(k) {
   return stuck ? 'unresponsive' : 'connected';
 }
 let lastStatuses = '';
+// A diary of the board's own decisions that are hard to see afterwards (why the bug button vanished, an agent
+// forgotten), in ~/.card-mode/events.log, local time.
+const EVENTS_LOG = path.join(DATA_DIR, 'events.log');
+// Local time from the OS's own offset (`date +%z`; Node's bundled time-zone data can be stale), re-read hourly.
+let osOffset = { min: 0, at: 0 };
+const localStamp = () => {
+  if (Date.now() - osOffset.at > 3600000) {
+    try { const o = execFileSync('date', ['+%z']).toString().trim(); osOffset = { min: (o[0] === '-' ? -1 : 1) * (Number(o.slice(1, 3)) * 60 + Number(o.slice(3, 5))), at: Date.now() }; } catch {}
+  }
+  return new Date(Date.now() + osOffset.min * 60000).toISOString().slice(0, 19).replace('T', ' ');
+};
+const note = (msg) => { try { fs.appendFileSync(EVENTS_LOG, `${localStamp()} ${msg}\n`); } catch {} };
+// The bug button shows only while the chosen agent is there: say whenever that changes, and why.
+let lastBug;
+function bugAvailability() {
+  const k = settingValue('bugAgent');
+  if (!k) return 'hidden: no agent chosen in Settings';
+  if (!state.agents[k]) return `hidden: ${k} is not registered (forgotten?)`;
+  const st = agentStatus(k), l = liveOf(k);
+  if (st === 'disconnected') return `hidden: ${k} disconnected (listening ${l.polls}, last poll ${Math.round((Date.now() - l.seen) / 1000)}s ago, last action ${Math.round((Date.now() - l.acted) / 1000)}s ago${l.left ? ', said leave' : ''})`;
+  return `shown: ${k} ${st}`;
+}
 setInterval(() => {
   const t = Date.now();
+  const bug = bugAvailability();
+  if (bug !== lastBug) { note(`bug button ${bug}`); lastBug = bug; }
   for (const k of Object.keys(state.agents)) {
     const l = liveOf(k);
     const open = state.cards.some((c) => !c.dismissed && c.agent === k);
-    if (agentStatus(k) === 'disconnected' && !open && (l.left || t - l.seen > 10 * 60000)) { delete state.agents[k]; live.delete(k); save(); }
+    if (agentStatus(k) === 'disconnected' && !open && (l.left || t - l.seen > 10 * 60000)) { note(`forgot agent ${k} (no open cards${l.left ? ', said leave' : ', quiet 10 min'})`); delete state.agents[k]; live.delete(k); save(); }
   }
   const now = JSON.stringify(Object.keys(state.agents).map((k) => [k, agentStatus(k)]));
   if (now !== lastStatuses) { lastStatuses = now; broadcast(); }
@@ -416,6 +440,7 @@ const server = http.createServer(async (req, res) => {
       if (!Object.hasOwn(SETTINGS, b.key)) return json(res, 400, { error: 'unknown setting' });
       if (SETTINGS[b.key].kind === 'agent' ? b.value !== null && typeof b.value !== 'string' : typeof b.value !== 'boolean') return json(res, 400, { error: 'bad value' });
       if (b.value === null) delete config[b.key]; else config[b.key] = b.value;
+      note(`setting ${b.key} = ${JSON.stringify(b.value)} (from the page)`);
       fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 1) + '\n');
       json(res, 200, { restarting: SETTINGS[b.key].restart });
       if (SETTINGS[b.key].restart) restartSoon(); else changed();

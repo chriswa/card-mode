@@ -258,7 +258,7 @@ const drafts = new Map<string, string>();
 // the moment (drafts, scroll position, what's focused or locked) is saved to sessionStorage as the page goes
 // away, however it goes (an automatic reload after a new build, ⌘R, closing the tab), and put back when it comes back.
 type PageMoment = { drafts: Record<string, string>; y: number; focus: { key: string; start: number; end: number } | null;
-  locked: { card: string; key: string | null } | null; settings?: { y: number; boardY: number } | null };
+  locked: { card: string; key: string | null } | null; settings?: { y: number; boardY: number; qr?: boolean } | null };
 function saveMoment() {
   const root = board?.shadowRoot;
   if (!root) return;
@@ -267,7 +267,7 @@ function saveMoment() {
   const focus = active?.tagName === 'TEXTAREA' && active.dataset.key ? { key: active.dataset.key, start: active.selectionStart, end: active.selectionEnd } : null;
   const b = board as unknown as { locked_: PageMoment['locked']; settingsOpen: unknown; boardY: number };
   const moment: PageMoment = { drafts: Object.fromEntries([...drafts].filter(([, v]) => v)), y: scrollY, focus, locked: b.locked_ ?? null,
-    settings: b.settingsOpen ? { y: scrollY, boardY: b.boardY } : null }; // Settings open (a board restart reloads the page): reopen it
+    settings: b.settingsOpen ? { y: scrollY, boardY: b.boardY, qr: !!(b as unknown as { qrShown: boolean }).qrShown } : null }; // Settings open (a board restart reloads the page): reopen it
   try { sessionStorage.setItem('moment', JSON.stringify(moment)); } catch {}
 }
 // A page woken up (phone unlocked, app switched back to) checks whether the page's code changed while it
@@ -305,9 +305,10 @@ function afterReload(root: ShadowRoot) {
   for (const [k, v] of Object.entries(saved.drafts)) drafts.set(k, v);
   root.querySelectorAll('textarea').forEach((ta) => { const v = saved!.drafts[ta.dataset.key!]; if (v) { ta.value = v; fit(ta); } });
   if (saved.settings && board) {
-    const { y, boardY } = saved.settings;
+    const { y, boardY, qr } = saved.settings;
     scrollTo(0, boardY);
-    void (board as unknown as { toggleSettings(): Promise<void> }).toggleSettings().then(() => scrollTo(0, y));
+    const b = board as unknown as { toggleSettings(): Promise<void>; qrShown: boolean; updateComplete: Promise<unknown> };
+    void b.toggleSettings().then(async () => { b.qrShown = !!qr; await b.updateComplete; scrollTo(0, y); });
   } else scrollTo(0, saved.y);
   if (saved.locked && board) { (board as unknown as { locked_: PageMoment['locked'] }).locked_ = saved.locked; board.refocus(); }
   if (saved.focus) {
@@ -344,7 +345,7 @@ function fit(ta: HTMLTextAreaElement) {
 }
 
 class TopicBoard extends LitElement {
-  static properties = { state: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, filterOpen: { state: true }, locked: { state: true }, settingsOpen: { state: true } };
+  static properties = { state: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, qrShown: { state: true }, filterOpen: { state: true }, locked: { state: true }, settingsOpen: { state: true } };
   // `declare`, not initialized fields: a class field would shadow Lit's reactive accessor.
   declare state: State;
   declare shown: Map<string, number>; // how many folded messages each card is showing
@@ -399,6 +400,7 @@ class TopicBoard extends LitElement {
     try { this.filterOpen = localStorage.getItem('filterOpen') !== ''; } catch { this.filterOpen = true; }
     try { this.dismissedView = !!localStorage.getItem('dismissedView'); } catch { this.dismissedView = false; }
     this.confirmDelete = null;
+    this.qrShown = false;
     // A click outside every card takes the cursor out of any reply box (which held its card).
     addEventListener('pointerdown', (e) => {
       if (e.composedPath().some((n) => n instanceof HTMLElement && n.tagName === 'ARTICLE' && n.id)) return;
@@ -1188,6 +1190,7 @@ class TopicBoard extends LitElement {
   }
   // The delete confirmation (a modal over the board).
   declare confirmDelete: string | null;
+  declare qrShown: boolean; // the phone QR code in Settings is showing (hidden until asked for)
   deleteModal() {
     const id = this.confirmDelete;
     if (!id) return nothing;
@@ -1316,6 +1319,7 @@ class TopicBoard extends LitElement {
   async toggleSettings() {
     if (this.settingsOpen) {
       this.settingsOpen = null;
+      this.qrShown = false;
       await this.updateComplete;
       scrollTo(0, this.boardY);
       return;
@@ -1360,9 +1364,13 @@ class TopicBoard extends LitElement {
       const qr = qrcode(0, 'M');
       qr.addData(phone.urls[0]!);
       qr.make();
-      qrBlock = html`<div class="qr">${unsafeSVG(qr.createSvgTag({ cellSize: 5, margin: 2, scalable: true }))}</div>
+      // Behind a button: the code carries the board's key, and onlookers could scan it off the screen.
+      qrBlock = this.qrShown ? html`<div class="qr">${unsafeSVG(qr.createSvgTag({ cellSize: 5, margin: 2, scalable: true }))}</div>
+        <button class="quiet-pill qr-btn" @click=${() => { this.qrShown = false; }}>Hide QR code</button>
         <p class="muted">Scan with your phone's camera (same Wi-Fi). The code carries the board's key: treat it like a password.
-        ${phone.urls.length > 1 ? html`Other addresses: ${phone.urls.slice(1).map((u) => new URL(u).host).join(', ')}.` : nothing}</p>`;
+        ${phone.urls.length > 1 ? html`Other addresses: ${phone.urls.slice(1).map((u) => new URL(u).host).join(', ')}.` : nothing}</p>`
+        : html`<button class="quiet-pill qr-btn" @click=${() => { this.qrShown = true; }}>Show QR code</button>
+        <p class="muted">The code carries the board's key, so it stays hidden until you ask for it.</p>`;
     }
     return html`<section class="settings">
       <h3>On your phone</h3>

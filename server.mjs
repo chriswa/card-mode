@@ -89,8 +89,10 @@ function publicState() {
   const agents = state.agents;
   // The last 10 dismissed, newest first: shown collapsed at the bottom, revived by a reply.
   const dismissed = state.cards.filter((c) => c.dismissed).sort((a, b) => (b.dismissedAt ?? '').localeCompare(a.dismissedAt ?? '')).slice(0, 50);
+  // iconV: when the agent's icon file last changed, so the page asks for the new one (same URL, else cached).
+  const iconV = (k) => { try { return Math.round(fs.statSync(path.join(ICONS, `${k}.png`)).mtimeMs); } catch { return undefined; } };
   const agentsOut = Object.fromEntries(Object.entries(agents).map(([k, a]) => [k, { ...a, status: agentStatus(k), lastSeen: new Date(liveOf(k).seen).toISOString(),
-    ...(liveOf(k).context !== undefined ? { context: liveOf(k).context } : {}) }]));
+    ...(liveOf(k).context !== undefined ? { context: liveOf(k).context } : {}), ...(a.icon ? { iconV: iconV(k) } : {}) }]));
   return { cards: state.cards.filter((c) => !c.dismissed), order: state.order, dismissed, agents: agentsOut, projects: state.projects ?? {},
     settings: { cardIcons: config.cardIcons === true, teeth: config.teeth === true, bugAgent: settingValue('bugAgent') }, stamping: [...drawing] };
 }

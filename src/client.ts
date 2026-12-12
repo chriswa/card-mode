@@ -22,7 +22,7 @@ type Card = {
   iconFor?: string; // the title the stamp was drawn for
   icon?: string; // the card's stamp: an SVG Claude drew from the title (setting cardIcons)
 };
-type Agent = { key: string; name: string; color: string; icon: boolean; project?: string;
+type Agent = { key: string; name: string; color: string; icon: boolean; iconV?: number; project?: string;
   status?: 'connected' | 'disconnected' | 'unresponsive'; lastSeen?: string;
   context?: number }; // tokens in its session's context window, as its hooks module last reported
 type Settings = { settings: { key: string; label: string; restart: boolean; kind?: 'agent'; value: boolean | string | null }[]; service: boolean; serviceInstalled: boolean;
@@ -132,7 +132,7 @@ const trashIcon = svg`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor"
 
 // An agent's icon, or its initial on a dot of its colour when it registered none.
 const agentIcon = (a?: Agent) => (a?.icon
-  ? html`<img src=${withToken(`/icons/${a.key}.png`)} alt="">`
+  ? html`<img src=${withToken(`/icons/${a.key}.png${a.iconV ? `?v=${a.iconV}` : ''}`)} alt="">`
   : html`<span class="initial" style="background: ${theme(a).line}">${(a?.name ?? '?')[0].toUpperCase()}</span>`);
 
 // ?agent=juniper shows one agent's cards; without it, everyone's.

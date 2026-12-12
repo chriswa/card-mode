@@ -98,7 +98,10 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   big triangle was removed for space). `.fold` is the class of the small text links in threads.
 - Collapse all / Expand all is one VS Code-style icon (stacked boxes): − collapses
   all, + (shown once every visible card is folded) expands all;
-  in the top bar (⌥F too), left of the Settings gear. Left of them, a funnel opens rows (open until the browser
+  in the top bar (⌥F too), left of the Settings gear. **Desktop** (wider than 600px): no funnel; the filter is always
+  shown in the sidebar under the buttons, as a list: "All projects", each project on its own line with its
+  agents one per line indented below it, "No project" for the rest (`sideFilters()`; same data and clicks
+  as the funnel's rows, from `filterModel()`; `filterOpen` does nothing there). **Phone width**: a funnel opens rows (open until the browser
   first closes them; inside the sticky top bar): "All projects" (clears both filters), then a grid row per
   project: its chip (icon + name) in the first column, its agents' chips wrapping in the second (so wrapped
   ones indent past the project chip); agents without a project get a "No project" row; disconnected agents
@@ -156,9 +159,15 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   close); the phone QR code lives there (no Phone button any more).
 - A new build (`app.js` changed) or a restarted server reloads the page by itself
   (`reloadPage`), with a "Reloaded with the latest changes" toast at the top.
-- Top bar: logo + "Card Mode", spacer,
-  funnel, collapse/expand-all, Settings gear (inverted while open). Hide working
+- Top bar (phone width): logo + "Card Mode", spacer,
+  funnel, collapse/expand-all, trash, bug, Settings gear (inverted while open). Hide working
   was removed. Teeth are off unless Settings → Show scroll-lock teeth.
+- **Desktop: the top bar is a left sidebar** (the same `<header class="bar">`, restyled by the
+  `@media (width > 600px)` block; JS twin `desktop()`): fixed, full height, scrolls on its own; logo +
+  name, the buttons (no funnel), then the filter list. The cards column is centred in the room to its
+  right (the sidebar's width goes into the host's left padding). The no-key strip moves to the top of the
+  cards column (`.main-note`, sticky). A fresh visit scrolls the new-card box to 24px from the top (70px
+  under the phone's top bar); `midAnchor()` probes the middle of `main`, not of the window.
 - The owner checks visuals closely: verify UI changes zoomed in, in Chrome,
   whole cards (an earlier `.agent` class collision overlapped text unnoticed).
 

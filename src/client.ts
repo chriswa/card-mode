@@ -291,6 +291,14 @@ function afterReload(root: ShadowRoot) {
   setTimeout(() => toast.remove(), 2000);
 }
 
+// Draw the eye to something (an empty reply box, the agent picker): one quick flash in the text colour
+// (white in the dark theme, near-black in the light one), 200ms.
+function flash(el: HTMLElement, grow = false) {
+  const on = { background: 'var(--fg)', color: 'var(--bg)', borderColor: 'var(--fg)', transform: grow ? 'scale(1.08)' : 'none' };
+  const off = { background: getComputedStyle(el).backgroundColor, color: getComputedStyle(el).color, borderColor: getComputedStyle(el).borderTopColor, transform: 'none' };
+  el.animate([off, { ...on, offset: 0.5 }, off].map((k) => ({ ...k, easing: 'ease-in-out' })), 200);
+}
+
 // The reply box grows with its text, up to eight lines, then scrolls; and shrinks back.
 function fit(ta: HTMLTextAreaElement) {
   ta.style.height = 'auto';
@@ -1127,9 +1135,7 @@ class TopicBoard extends LitElement {
   flashPicker() {
     const pick = this.shadowRoot?.querySelector<HTMLElement>('#card-starter .pick');
     rec('flash-picker');
-    const on = { background: 'var(--fg)', color: 'var(--bg)', borderColor: 'var(--fg)', transform: 'scale(1.08)' };
-    const off = { background: 'transparent', color: 'var(--muted)', borderColor: 'var(--line)', transform: 'scale(1)' };
-    pick?.animate([off, { ...on, offset: 0.5 }, off].map((k) => ({ ...k, easing: 'ease-in-out' })), 200);
+    if (pick) flash(pick, true);
   }
   // The delete confirmation (a modal over the board).
   declare confirmDelete: string | null;
@@ -1557,8 +1563,11 @@ class TopicBoard extends LitElement {
   starter() {
     const send = async (e: Event, dismiss = false) => {
       const ta = (e.target as HTMLElement).closest('form')!.querySelector('textarea')!;
-      if (!this.canStart()) { this.flashPicker(); return; } // no agent picked (or it's gone): point at the picker
-      if (!ta.value.trim()) return;
+      // Nothing to send to, or nothing to send: point at what's missing.
+      const noAgent = !this.canStart(), empty = !ta.value.trim();
+      if (noAgent) this.flashPicker();
+      if (empty) flash(ta);
+      if (noAgent || empty) return;
       const to = (this.onlyAgent ?? this.starterAgent)!;
       // The box becomes the new card: the new card's reply box lands exactly where this box's text field
       // and Send were, and the card grows upward from there (its reply box pinned to its bottom while it
@@ -1644,6 +1653,7 @@ class TopicBoard extends LitElement {
       const form = (e.target as HTMLElement).closest('form')!;
       const ta = form.querySelector('textarea')!;
       // Bringing a dismissed card back from the Dismissed view: fly back to the board with it (reviveFlow).
+      if (!dismiss && !ta.value.trim()) { flash(ta); return; } // Send with nothing written (Send & dismiss alone just dismisses)
       const reviving = gone && this.dismissedView && !dismiss;
       const replyBottom = form.getBoundingClientRect().bottom;
       if (reviving) this.reviving = { id: c.id, index: (this.state.dismissed ?? []).findIndex((d) => d.id === c.id) };
@@ -1660,7 +1670,7 @@ class TopicBoard extends LitElement {
     };
     return html`
       <form class="reply" data-sec="reply" @submit=${(e: Event) => { e.preventDefault(); void send(false, e); }}>
-        <textarea rows="1" data-key=${c.id} placeholder=${gone ? 'Reply to bring this back…' : yourTurn(c) ? 'Your turn — reply…' : 'Reply about this topic…'}
+        <textarea rows="1" data-key=${c.id} placeholder=${gone ? 'Reply to bring this back…' : yourTurn(c) ? 'Your turn — reply…' : ''}
           .value=${drafts.get(c.id) ?? ''}
           @input=${(e: Event) => { const t = e.target as HTMLTextAreaElement; drafts.set(c.id, t.value); fit(t); }}
           @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(false, e); } }}></textarea>

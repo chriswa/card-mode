@@ -2,12 +2,14 @@
 import { LitElement, html, svg, css, nothing } from 'lit';
 import { unsafeSVG } from 'lit/directives/unsafe-svg.js';
 import { repeat } from 'lit/directives/repeat.js';
+import { unsafeHTML } from 'lit/directives/unsafe-html.js';
 import qrcode from 'qrcode-generator';
 import { MessageProcessor } from '@a2ui/web_core';
 import { basicCatalog, setMarkdownRenderer } from '@a2ui/web_core/catalogs/basic/v1';
 import { renderMarkdown } from '@a2ui/markdown-it';
 import '@a2ui/lit';
 import { runAnimSelfTest } from './selftest';
+import { markdownHtml, WHEN_MARK } from './markdown';
 
 type Msg = { id: string; role: 'user' | 'agent'; text: string; at: string; structured?: unknown };
 type Card = {
@@ -205,6 +207,12 @@ function snoozeLabel(s: { until: string; relative: boolean }) {
 // How long ago something was said, as a quiet suffix on it: " (5m)", the full time on hover. Each one
 // keeps itself current: it wakes exactly when its label would change, and redraws only itself.
 const when = (iso?: string) => (iso ? html`<rel-time class="when" at=${iso} data-tip=${new Date(iso).toLocaleString()}></rel-time>` : nothing);
+
+// Markdown text (a card body, a message) with its " (5m)" at the end of its last line: the same
+// <rel-time> as when(), written into the sanitised HTML at the spot markdownHtml() marked.
+const escAttr = (v: string) => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+const mdText = (text: string, iso?: string) => unsafeHTML(markdownHtml(text).replace(WHEN_MARK, () => iso
+  ? `<rel-time class="when" at="${escAttr(iso)}" data-tip="${escAttr(new Date(iso).toLocaleString())}"></rel-time>` : ''));
 
 // Seconds until a duration of `s` seconds next changes its label (<1m, 5m, 3h, 2d).
 function untilNextLabel(s: number) {
@@ -1170,7 +1178,7 @@ class TopicBoard extends LitElement {
   }
   cardBody(c: Card, gone: boolean, proposing: boolean, surface: unknown) {
     return html`
-        ${c.body ? html`<p class="body" data-sec="body">${c.body}${when(c.created)}</p>` : nothing}
+        ${c.body ? html`<div class="body md" data-sec="body">${mdText(c.body, c.created)}</div>` : nothing}
         ${c.bodyUi && surfaces.get(c.bodyUi.surfaceId) ? html`<div class="body-ui" data-sec="body-ui"><a2ui-surface .surface=${surfaces.get(c.bodyUi.surfaceId)}></a2ui-surface></div>` : nothing}
         ${this.history(c)}
         ${this.thread(c.thread)}
@@ -1759,13 +1767,13 @@ class TopicBoard extends LitElement {
                           : html`<span class="fold-note">All ${total} earlier messages shown</span>`}
           ${shown ? html`<button class="fold" @click=${() => set(0)}>Hide them</button>` : nothing}
         </span>
-        ${shown ? html`<ol class="thread folded">${c.history.slice(total - shown).map((m) => html`<li class=${m.role} data-sec="m:${m.id}">${m.text}${when(m.at)}</li>`)}</ol>` : nothing}
+        ${shown ? html`<ol class="thread folded">${c.history.slice(total - shown).map((m) => html`<li class="${m.role} md" data-sec="m:${m.id}">${mdText(m.text, m.at)}</li>`)}</ol>` : nothing}
       </div>`;
   }
 
   thread(msgs: Msg[]) {
     if (!msgs.length) return nothing;
-    return html`<ol class="thread">${msgs.map((m) => html`<li class=${m.role} data-sec="m:${m.id}">${m.text}${when(m.at)}</li>`)}</ol>`;
+    return html`<ol class="thread">${msgs.map((m) => html`<li class="${m.role} md" data-sec="m:${m.id}">${mdText(m.text, m.at)}</li>`)}</ol>`;
   }
 
   composer(c: Card, gone = false) {
@@ -2066,16 +2074,36 @@ class TopicBoard extends LitElement {
       background-size: 100% var(--stripe-h, 0px); background-repeat: no-repeat; }
     .ready-dismiss { float: right; margin: -6px 0 -6px 10px; height: 32px; } /* Send's size; the banner keeps its height */
     .ready.bottom { margin: 10px -14px 0; }
-    .body { margin: 8px 0; white-space: pre-wrap; line-height: 1.45; }
+    .body { margin: 8px 0; line-height: 1.45; }
     .edit, .fold { font-size: 12px; background: none; border: 0; color: var(--accent); cursor: pointer; padding: 0; }
     .fold-line { display: flex; gap: 14px; align-items: baseline; margin-top: 4px; }
     .fold-note { font-size: 12px; color: var(--muted); }
     .thread.folded { opacity: .55; border-left: 2px dashed var(--line); padding-left: 8px; margin-bottom: 0; }
     .thread { list-style: none; padding: 0; margin: 8px 0; display: flex; flex-direction: column; gap: 6px; }
-    .thread li { padding: 6px 10px; border-radius: 8px; max-width: 85%; white-space: pre-wrap; font-size: 14px; }
+    .thread > li { padding: 6px 10px; border-radius: 8px; max-width: 85%; font-size: 14px; min-width: 0; }
+    /* Rendered markdown (src/markdown.ts): compact, so a plain message looks as it did as pre-wrap text. */
+    .md { overflow-wrap: anywhere; }
+    .md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
+    .md p, .md ul, .md ol, .md pre, .md blockquote, .md table, .md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { margin: 0 0 .55em; }
+    .md li > p, .md li > ul, .md li > ol { margin: 0; }
+    .md ul, .md ol { padding-left: 1.4em; } .md ul { list-style: disc; } .md ul ul { list-style: circle; } .md ol { list-style: decimal; }
+    .md li + li { margin-top: .15em; }
+    .md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { font-weight: 650; line-height: 1.3; }
+    .md h1 { font-size: 1.2em; } .md h2 { font-size: 1.12em; } .md h3 { font-size: 1.06em; } .md h4, .md h5, .md h6 { font-size: 1em; }
+    .md a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+    .md code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .88em;
+      background: color-mix(in srgb, var(--fg) 8%, transparent); border-radius: 4px; padding: .1em .3em; }
+    .md pre { background: color-mix(in srgb, var(--fg) 7%, transparent); border-radius: 6px; padding: 6px 9px;
+      overflow-x: auto; white-space: pre; line-height: 1.4; }
+    .md pre code { background: none; padding: 0; font-size: .86em; }
+    .md blockquote { padding-left: 9px; border-left: 3px solid color-mix(in srgb, var(--fg) 20%, transparent); color: var(--muted); }
+    .md hr { border: 0; border-top: 1px solid color-mix(in srgb, var(--fg) 20%, transparent); }
+    .md table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: .93em; }
+    .md th, .md td { border: 1px solid color-mix(in srgb, var(--fg) 20%, transparent); padding: 2px 8px; text-align: left; vertical-align: top; overflow-wrap: normal; }
+    .md th { font-weight: 600; background: color-mix(in srgb, var(--fg) 5%, transparent); }
     /* The user's words are always neutral; the agent's take its theme (blue for now — per agent later). */
-    .thread li.agent { background: var(--card); align-self: flex-start; }
-    .thread li.user { background: var(--chip); align-self: flex-end; }
+    .thread > li.agent { background: var(--card); align-self: flex-start; }
+    .thread > li.user { background: var(--chip); align-self: flex-end; }
     .body-ui { margin: 8px 0; }
     /* A2UI theming. Its borderless (link-style) Button colours itself but not the Text inside it, so
        its label came out in body colour; give it the link colour, as a link. */

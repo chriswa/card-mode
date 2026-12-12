@@ -2044,10 +2044,14 @@ class TopicBoard extends LitElement {
     .slot:empty { display: none; }
     /* Same size as the reply box's buttons. */
     .corner, .reply button { height: 32px; padding: 0 12px; font: inherit; font-size: 13px; border-radius: 6px; cursor: pointer; }
-    /* Outlined buttons on a card: a darker shade of the card's own colour, not a grey that clashes with it. */
-    .card { --btn-line: light-dark(color-mix(in srgb, var(--card-tint, var(--card)) 78%, #000), color-mix(in srgb, var(--card-tint, var(--card)) 50%, #000)); }
-    .corner { border: 1px solid var(--btn-line, var(--line)); background: var(--bg); color: var(--fg); }
-    .corner.update { border-color: var(--accent); color: var(--accent); }
+    /* Two kinds of button on a card: the main action (Send) filled with the agent's colour; everything else
+       (Summarize, Dismiss, Send & dismiss) tonal: no outline, filled with a darker shade of the card's own
+       colour, a touch lighter on hover. */
+    .card { --btn-tonal: light-dark(color-mix(in srgb, var(--card-tint, var(--card)) 88%, #000), color-mix(in srgb, var(--card-tint, var(--card)) 62%, #000));
+      --btn-tonal-hover: light-dark(color-mix(in srgb, var(--card-tint, var(--card)) 80%, #000), color-mix(in srgb, var(--card-tint, var(--card)) 80%, #fff)); }
+    .corner { border: 0; background: var(--btn-tonal, var(--chip)); color: var(--fg); }
+    .corner:not(.danger):not(.update):hover, .reply button.quiet:not(.off):hover { background: var(--btn-tonal-hover, var(--chip)); }
+    .corner.update { border: 1px solid var(--accent); color: var(--accent); }
     .head { min-height: 32px; }
     /* Ready to dismiss: a hatched strip across the whole card, like a ticket stub — not a message. */
     /* A plain block (not flex), so its stripes run the card's full width under a floating stamp; only its words wrap around it. */
@@ -2092,7 +2096,7 @@ class TopicBoard extends LitElement {
     .reply textarea { flex: 1; resize: none; overflow-y: hidden; box-sizing: border-box; font: inherit; line-height: 20px; min-height: 32px; padding: 5px 8px; border-radius: 6px;
       border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
     .reply button { border-radius: 6px; border: 0; padding: 0 12px; background: var(--accent); color: var(--on-accent); cursor: pointer; }
-    .reply button.quiet, .corner.quiet { background: none; border: 1px solid var(--btn-line, var(--line)); color: var(--fg); }
+    .reply button.quiet, .corner.quiet { background: var(--btn-tonal, var(--chip)); border: 0; color: var(--fg); }
     /* Phone width: the cards take (nearly) the whole width, and the title row and reply boxes rearrange
        rather than squeeze. Desktop is untouched. */
     @media (max-width: 600px) {

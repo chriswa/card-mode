@@ -146,9 +146,9 @@ Rules:
    up to there moves to the card's history; anything newer stays.
 4. **Titles:** retitle on an update or summary only when clearly better —
    a renamed card is hard to find again.
-5. **Priorities** are integers, lower first; P5 is the default and isn't shown.
-   Pick P4–P10 yourself. Anything else (P1–P3, 0, negative, above 10) only when
-   the user asks, with `--user-asked`.
+5. **Priorities** are 0–9, lower first; P5 is the default. Pick P4–P9
+   yourself; P0–P3 only when the user asks, with `--user-asked`. The user can
+   also set a card's priority on the page (you aren't told; it only sorts).
 6. **Snooze and revive** when the user asks ("snooze this till tomorrow 9am",
    "bring this back after X"). `--until` without a zone is the user's local time.
 7. Don't reply in the terminal (the mute enforces it); the user is reading the board. Keep chat output

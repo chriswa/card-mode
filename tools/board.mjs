@@ -3,8 +3,8 @@
 //
 //   board create --kind decision|question|update|concern --title T [--body B] [--priority N] [--project P]   → prints the card id
 //        (--project overrides your registered project for this card)
-//        Priority: an integer, lower first (P1 most urgent). Pick P4–P10 yourself (default P5, which isn't shown); anything
-//        else only when the user asks for it, with --user-asked.
+//        Priority: 0–9, lower first (P0 most urgent). Pick P4–P9 yourself (default P5); P0–P3 only when the user
+//        asks for it, with --user-asked. (The user can also set it on the page.)
 //   board reply <card> <text> (--done [R] | --needs-you | --working W)
 //        Every reply says where the card stands, and you must pick one:
 //        --done [R]    you've done what was asked and nothing needs the user: proposes dismissal (R: why)
@@ -78,8 +78,9 @@ function priority(o) {
   if (o.priority === undefined) return undefined;
   const n = Number(o.priority);
   if (!Number.isInteger(n)) { console.error('board: --priority must be an integer'); process.exit(2); }
-  if ((n < 4 || n > 10) && !o['user-asked']) {
-    console.error('board: agents set P4–P10 on their own; P' + n + ' needs --user-asked (the user asked for it)');
+  if (n < 0 || n > 9) { console.error('board: --priority is 0–9'); process.exit(2); }
+  if (n < 4 && !o['user-asked']) {
+    console.error('board: agents set P4–P9 on their own; P' + n + ' needs --user-asked (the user asked for it)');
     process.exit(2);
   }
   return n;

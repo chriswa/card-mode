@@ -146,6 +146,14 @@ const user = {
   },
   // The user takes the agent's proposed update: the card changes, and the thread it folded in
   // (up to `through`) moves to the card's history. Anything said since stays in the thread.
+  // The user sets a card's priority on the page (P0 to P9). Only the user's sorting cares, so the agent
+  // isn't told; a pending agent proposal is dropped.
+  setPriority(c, { priority }) {
+    const n = Number(priority);
+    if (!Number.isInteger(n) || n < 0 || n > 9) return;
+    c.priority = n;
+    c.proposedPriority = null;
+  },
   takePriority(c) {
     if (c.proposedPriority === null) return;
     c.priority = c.proposedPriority;

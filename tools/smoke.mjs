@@ -138,6 +138,14 @@ try {
   board('bob', 'summarized', s1.id, 'summary', '--through', sumThrough);
   ok((await card(s1.id)).waiting, 'a partial summary keeps the card waiting on your later message');
 
+  // The user sets priorities on the page, 0–9, without telling the agent
+  board('bob', 'inbox');
+  await post(`/api/user/setPriority/${n.id}`, { priority: 0 });
+  ok((await card(n.id)).priority === 0, 'the user can set P0');
+  await post(`/api/user/setPriority/${n.id}`, { priority: 12 });
+  ok((await card(n.id)).priority === 0, 'priorities above 9 are refused');
+  ok(!board('bob', 'inbox').includes(n.id), 'the agent is not told about a priority change');
+
   // The bug button
   board('bob', 'inbox');
   const bug = await (await post('/api/user/bug', { agent: 'bob', log: [{ t: 1, e: 'scroll', y: 0 }], snapshot: { scrollY: 0 } })).json();

@@ -204,6 +204,10 @@ function yourTurn(c: Card) {
   return !!(c.ask && !c.ask.answered) || c.kind === 'decision' || c.kind === 'question';
 }
 
+// What you've typed in each box (card id, or 'new'), kept apart from the text boxes themselves: folding a
+// card removes its box, and the draft must outlive that.
+const drafts = new Map<string, string>();
+
 // Everything survives a reload. Lasting choices (folded cards, filters, the agent picked for the next card,
 // whether the filter rows and Recently dismissed are open) live in localStorage as they change. The rest of
 // the moment (drafts, scroll position, what's focused or locked) is saved to sessionStorage as the page goes
@@ -213,11 +217,10 @@ type PageMoment = { drafts: Record<string, string>; y: number; focus: { key: str
 function saveMoment() {
   const root = board?.shadowRoot;
   if (!root) return;
-  const drafts: Record<string, string> = {};
-  root.querySelectorAll('textarea').forEach((ta) => { if (ta.value) drafts[ta.dataset.key!] = ta.value; });
+  root.querySelectorAll('textarea').forEach((ta) => { if (ta.value) drafts.set(ta.dataset.key!, ta.value); else drafts.delete(ta.dataset.key!); });
   const active = root.activeElement as HTMLTextAreaElement | null;
   const focus = active?.tagName === 'TEXTAREA' && active.dataset.key ? { key: active.dataset.key, start: active.selectionStart, end: active.selectionEnd } : null;
-  const moment: PageMoment = { drafts, y: scrollY, focus, locked: (board as unknown as { locked_: PageMoment['locked'] }).locked_ ?? null };
+  const moment: PageMoment = { drafts: Object.fromEntries([...drafts].filter(([, v]) => v)), y: scrollY, focus, locked: (board as unknown as { locked_: PageMoment['locked'] }).locked_ ?? null };
   try { sessionStorage.setItem('moment', JSON.stringify(moment)); } catch {}
 }
 function reloadPage() {
@@ -239,6 +242,7 @@ function afterReload(root: ShadowRoot) {
     });
     return;
   }
+  for (const [k, v] of Object.entries(saved.drafts)) drafts.set(k, v);
   root.querySelectorAll('textarea').forEach((ta) => { const v = saved!.drafts[ta.dataset.key!]; if (v) { ta.value = v; fit(ta); } });
   scrollTo(0, saved.y);
   if (saved.locked && board) { (board as unknown as { locked_: PageMoment['locked'] }).locked_ = saved.locked; board.refocus(); }
@@ -717,6 +721,8 @@ class TopicBoard extends LitElement {
     }
   }
   updated() {
+    // A box re-created with a draft in it (a card unfolded) gets its full height back.
+    this.shadowRoot!.querySelectorAll('textarea').forEach((ta) => { if (ta.value && ta.scrollHeight > ta.clientHeight + 2) fit(ta); });
     this.stripeHeights();
     this.setClock();
     this.watchTeeth();
@@ -841,7 +847,7 @@ class TopicBoard extends LitElement {
         class="card ${this.selected === c.id ? 'selected' : ''} ${this.selected === c.id && this.sticky ? 'sticky' : ''} ${this.collapsed.has(c.id) ? 'collapsed' : ''} ${gone ? 'dismissed' : ''} ${proposing ? 'proposed' : ''} ${!gone && yourTurn(c) ? 'turn' : ''} ${c.working || c.waiting ? 'busy' : ''} ${c.summarizing ? 'summarizing' : ''}" data-kind=${c.kind} style=${themeStyle(this.state.agents?.[c.agent ?? ''])}>
         ${this.stamp(c, gone)}
         <div class="head" data-sec="head">
-          <h2><span class="title-hit" @click=${(e: MouseEvent) => this.titleClick(c.id, e)}>${snoozed(c) ? html`<span class="snooze" data-tip=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</span>` : nothing}${c.priority !== 5 ? html`<span class="prio" data-tip="Priority: lower comes first">P${c.priority}</span>` : nothing}${this.projectBadge(c)}${this.onlyAgent ? nothing : this.agentBadge(c.agent)}${(c.working || c.waiting || c.summarizing) && !gone
+          <h2><span class="title-hit" @click=${(e: MouseEvent) => this.titleClick(c.id, e)}>${snoozed(c) ? html`<span class="snooze" data-tip=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</span>` : nothing}${this.prioBadge(c)}${this.projectBadge(c)}${this.onlyAgent ? nothing : this.agentBadge(c.agent)}${(c.working || c.waiting || c.summarizing) && !gone
             ? html`<span class="working-spin" data-tip=${c.working ? `Working: ${c.working}` : c.summarizing ? 'Summarizing' : 'Waiting for the agent'}>${refreshIcon}</span>` : nothing}${c.title || html`<span class="untitled">Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></h2>
           <span class="slot">${corner}</span>
         </div>
@@ -1055,6 +1061,32 @@ class TopicBoard extends LitElement {
     await post('/api/user/bug', { agent, log: flight.slice(), snapshot });
   }
 
+  // The priority badge, always shown. Click it and type a digit (0 is the most urgent) to set it: the card
+  // re-sorts at once and the badge closes. Escape or clicking elsewhere closes it unchanged.
+  private editingPrio: string | null = null;
+  prioBadge(c: Card) {
+    const editing = this.editingPrio === c.id;
+    const close = () => { if (this.editingPrio === c.id) { this.editingPrio = null; this.requestUpdate(); } };
+    return html`<span class="prio ${editing ? 'editing' : ''}" tabindex="0" role="button"
+      data-tip=${editing ? 'Type 0–9 (0 is most urgent)' : 'Priority: lower comes first. Click to change'}
+      @click=${(e: Event) => { e.stopPropagation(); if (!editing) { this.editingPrio = c.id; this.requestUpdate(); void this.updateComplete.then(() => (this.shadowRoot!.querySelector(`#card-${c.id} .prio`) as HTMLElement | null)?.focus({ preventScroll: true })); } }}
+      @blur=${close}
+      @keydown=${(e: KeyboardEvent) => {
+        if (!editing) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); this.editingPrio = c.id; this.requestUpdate(); } return; }
+        if (e.key === 'Escape') { e.preventDefault(); close(); (e.target as HTMLElement).blur(); return; }
+        if (/^[0-9]$/.test(e.key)) {
+          e.preventDefault();
+          const n = Number(e.key);
+          if (this.selected === c.id) this.frozenPriority = n; // re-sort now, even though you're on it
+          c.priority = n;
+          this.editingPrio = null;
+          (e.target as HTMLElement).blur();
+          this.requestUpdate();
+          void post(`/api/user/setPriority/${c.id}`, { priority: n });
+        }
+      }}>${editing ? html`P<span class="prio-caret">_</span>` : `P${c.priority}`}</span>`;
+  }
+
   // The card's stamp (setting cardIcons), top-right. Click it for a new one. While one is being drawn
   // (or there isn't one yet), a spinning refresh arrow.
   stamp(c: Card, gone: boolean) {
@@ -1168,6 +1200,7 @@ class TopicBoard extends LitElement {
       const { id } = await (await post('/api/user/new', { text: ta.value, agent: to, dismiss })).json();
       this.pickStarter(null); // every new topic names its agent afresh
       ta.value = '';
+      drafts.delete(ta.dataset.key!);
       fit(ta);
       ta.blur();
       if (dismiss) { this.locked_ = null; this.refocus(); return; } // it went straight to Recently dismissed
@@ -1192,8 +1225,8 @@ class TopicBoard extends LitElement {
         @pointerdown=${(e: PointerEvent) => this.clickLock('starter', e)}>
         <div class="starter-head" data-sec="head">${this.onlyAgent ? this.fixedAgent(this.onlyAgent) : this.agentPicker()}<h2>New Card</h2></div>
         <form class="reply" data-sec="reply" @submit=${(e: Event) => { e.preventDefault(); void send(e); }}>
-          <textarea rows="1" data-key="new" placeholder="Start a new topic…"
-            @input=${(e: Event) => fit(e.target as HTMLTextAreaElement)}
+          <textarea rows="1" data-key="new" placeholder="Start a new topic…" .value=${drafts.get('new') ?? ''}
+            @input=${(e: Event) => { const t = e.target as HTMLTextAreaElement; drafts.set('new', t.value); fit(t); }}
             @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(e); } }}></textarea>
           <button type="submit" ?disabled=${!(this.onlyAgent ?? this.starterAgent)} data-tip=${this.onlyAgent ?? this.starterAgent ? '' : 'Pick an agent first'}>Send</button>
           <button type="button" class="quiet" ?disabled=${!(this.onlyAgent ?? this.starterAgent)}
@@ -1232,6 +1265,7 @@ class TopicBoard extends LitElement {
       const ta = form.querySelector('textarea')!;
       await post(`/api/user/reply/${c.id}`, { text: ta.value, dismiss });
       ta.value = '';
+      drafts.delete(ta.dataset.key!);
       fit(ta);
       if (dismiss) return;
       // Ready for the next message: the box back in view, with the cursor in it.
@@ -1242,7 +1276,8 @@ class TopicBoard extends LitElement {
     return html`
       <form class="reply" data-sec="reply" @submit=${(e: Event) => { e.preventDefault(); void send(false, e); }}>
         <textarea rows="1" data-key=${c.id} placeholder=${gone ? 'Reply to bring this back…' : yourTurn(c) ? 'Your turn — reply…' : 'Reply about this topic…'}
-          @input=${(e: Event) => fit(e.target as HTMLTextAreaElement)}
+          .value=${drafts.get(c.id) ?? ''}
+          @input=${(e: Event) => { const t = e.target as HTMLTextAreaElement; drafts.set(c.id, t.value); fit(t); }}
           @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(false, e); } }}></textarea>
         <button type="submit">Send</button>
         <button type="button" class="quiet" @click=${(e: Event) => send(true, e)}>Send &amp; dismiss</button>
@@ -1380,7 +1415,10 @@ class TopicBoard extends LitElement {
     .head h2 > * { vertical-align: baseline; }
     .head h2 .kind { margin-right: 6px; }
     .untitled { color: var(--muted); font-style: italic; font-weight: normal; }
-    .head h2 .prio { margin-right: 7px; }
+    .head h2 .prio { margin-right: 7px; cursor: pointer; }
+    .prio.editing { color: var(--fg); border-color: var(--accent); outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent); }
+    .prio-caret { animation: prio-blink 1s steps(1) infinite; }
+    @keyframes prio-blink { 50% { opacity: 0; } }
     /* Not ".agent": the thread's agent messages already have that class. */
     /* inline-block, not flex: its baseline is then its text's, so "Juniper" sits on the title's baseline. */
     .agent-badge { display: inline-block; line-height: 20px; height: 22px; box-sizing: border-box; font-size: 12px; font-weight: 600;

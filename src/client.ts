@@ -343,6 +343,10 @@ function flash(el: HTMLElement, grow = false) {
   el.animate([off, { ...on, offset: 0.5 }, off].map((k) => ({ ...k, easing: 'ease-in-out' })), 200);
 }
 
+// A finger doesn't hover: a tap must not make a card "the one you're on" (it would stay that way after the
+// finger lifts). On touch, the hold follows what you type in, else the middle of the screen (midAnchor).
+const touch = (e: PointerEvent) => e.pointerType === 'touch';
+
 // The reply box grows with its text, up to eight lines, then scrolls; and shrinks back.
 function fit(ta: HTMLTextAreaElement) {
   // At phone width a box with text in it puts its buttons on a line of their own (CSS), which changes its
@@ -483,6 +487,7 @@ class TopicBoard extends LitElement {
     // so moving over it re-aims the hold at the gap's point under the pointer, and moving off it hands the
     // hold back to whatever you're now over.
     addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'touch') { this.pointerY = undefined; return; } // a finger doesn't hover: see touch()
       this.pointerY = e.clientY;
       const g = this.ghostHold;
       if (!g || this.locked_ || this.typing()) return;
@@ -1129,7 +1134,7 @@ class TopicBoard extends LitElement {
       ${this.locked ? html`<div class="main-note">${lockedNote}</div>` : nothing}
       ${this.settingsOpen ? this.settingsSheet() : html`
       <main class=${this.state.settings?.teeth ? '' : 'no-teeth'} @pointermove=${(e: PointerEvent) => this.gapMove(e)}
-        @pointerleave=${() => { if (!this.locked_) { this.hovered = null; this.section = null; this.refocus(); } }}>
+        @pointerleave=${(e: PointerEvent) => { if (!touch(e) && !this.locked_) { this.hovered = null; this.section = null; this.refocus(); } }}>
         <div id="top-space"></div>
         ${this.dismissedView ? html`
           <h2 class="view-title">Dismissed cards</h2>
@@ -1166,9 +1171,9 @@ class TopicBoard extends LitElement {
     const surface = c.ask ? surfaces.get(c.ask.surfaceId) : undefined;
     return html`
       <article id="card-${c.id}" @focusin=${() => this.refocus()} @focusout=${() => setTimeout(() => this.refocus())}
-        @pointerenter=${() => { this.hovered = c.id; this.refocus(); }}
-        @pointerleave=${(e: PointerEvent) => { this.hovered = this.cardNear(e); this.section = null; this.refocus(); }}
-        @pointermove=${(e: PointerEvent) => this.hoverSection(c.id, e)}
+        @pointerenter=${(e: PointerEvent) => { if (touch(e)) return; this.hovered = c.id; this.refocus(); }}
+        @pointerleave=${(e: PointerEvent) => { if (touch(e)) return; this.hovered = this.cardNear(e); this.section = null; this.refocus(); }}
+        @pointermove=${(e: PointerEvent) => { if (!touch(e)) this.hoverSection(c.id, e); }}
         @pointerdown=${(e: PointerEvent) => this.clickLock(c.id, e)}
         class="card ${this.selected === c.id ? 'selected' : ''} ${this.selected === c.id && this.sticky ? 'sticky' : ''} ${this.collapsed.has(c.id) ? 'collapsed' : ''} ${gone ? 'dismissed' : ''} ${proposing ? 'proposed' : ''} ${!gone && yourTurn(c) ? 'turn' : ''} ${c.working || c.waiting ? 'busy' : ''} ${c.summarizing ? 'summarizing' : ''}" data-kind=${c.kind} style=${themeStyle(this.state.agents?.[c.agent ?? ''])}>
         ${this.stamp(c, gone)}
@@ -1318,7 +1323,7 @@ class TopicBoard extends LitElement {
     return dist <= 30 ? best : null;
   }
   gapMove(e: PointerEvent) {
-    if ((e.target as Element).closest?.('article')) return;
+    if (touch(e) || (e.target as Element).closest?.('article')) return;
     const near = this.cardNear(e);
     if (near !== this.hovered) { this.hovered = near; this.section = null; this.refocus(); }
   }
@@ -1795,8 +1800,8 @@ class TopicBoard extends LitElement {
       <article id="card-starter" class="card starter ${this.selected === 'starter' ? 'selected' : ''} ${this.selected === 'starter' && this.sticky ? 'sticky' : ''}"
         style=${themeStyle(this.state.agents?.[this.onlyAgent ?? this.starterAgent ?? ''])}
         @focusin=${() => this.refocus()} @focusout=${() => setTimeout(() => this.refocus())}
-        @pointerenter=${() => { this.hovered = 'starter'; this.refocus(); }}
-        @pointerleave=${(e: PointerEvent) => { this.hovered = this.cardNear(e); this.section = null; this.refocus(); }}
+        @pointerenter=${(e: PointerEvent) => { if (touch(e)) return; this.hovered = 'starter'; this.refocus(); }}
+        @pointerleave=${(e: PointerEvent) => { if (touch(e)) return; this.hovered = this.cardNear(e); this.section = null; this.refocus(); }}
         @pointerdown=${(e: PointerEvent) => this.clickLock('starter', e)}>
         <div class="starter-head" data-sec="head">${this.onlyAgent ? this.fixedAgent(this.onlyAgent) : this.agentPicker()}<h2>New Card</h2></div>
         <form class="reply" data-sec="reply" ?data-text=${!!drafts.get('new')} @submit=${(e: Event) => { e.preventDefault(); void send(e); }}>

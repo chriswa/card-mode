@@ -176,9 +176,19 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   close); the phone QR code lives there (no Phone button any more). Phone width: **Agents** is a second such
   screen (robot button, left of the gear); the two buttons never move and you can go straight from one to the
   other; while either is open the other bar buttons give way to a "back to your cards" button (three cards)
-  left of them (`closeScreen`). The open screen survives a reload (`saveMoment`: `settings` / `agents`).
-  Desktop has no Agents screen (the sidebar is it): the robot and cards buttons are hidden, and widening the
-  window past `WIDE` closes it.
+  left of them (`closeScreen`). Desktop has no Agents screen (the sidebar is it): the robot and cards buttons
+  are hidden, and widening the window past `WIDE` closes it.
+- **Phone pages** (`Page`, `page()`, `goPage`): Agents ← Cards → Dismissed, side by side. Swipe sideways
+  (`setupSwipe`: touch pointers only, `.page { touch-action: pan-y }` so vertical scrolling stays the browser's;
+  starts only once clearly sideways, not after a 500ms press, not from text boxes, the priority pad, menus,
+  modals, sideways scrollers, A2UI, the bar, nor with text selected or Settings open), the page following the
+  finger, snapping on release (30% of the width or a fling); the click a swipe would make is eaten. The page
+  coming in is a `.peek` (fixed under the bar, `inert`, drawn at that page's own scroll, ids stripped in
+  `updated`), so the swap after the snap is invisible. Each page keeps its scroll (`pageY`); Settings covers
+  whichever page you're on (gear again goes back to it; any page button closes it). The bar follows: robot
+  inverted on Agents, trash on Dismissed. The Dismissed page names itself in the bar and its cards get a 3px
+  dashed border (the eye's busy-card outline is thin and outside). Survives a reload (`saveMoment`: `pages`,
+  `settings`; `dismissedView` in localStorage).
 - A new build (`app.js` changed) or a restarted server reloads the page by itself
   (`reloadPage`), with a "Reloaded with the latest changes" toast at the top.
 - **The live feed never goes stale silently** (`liveFeed` in client.ts): `/api/events` sends a `ping`

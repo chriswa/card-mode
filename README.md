@@ -111,6 +111,8 @@ takes you back to the board.
   row, or opens them all. Click a card's title to fold just that one.
 - **Trash**: the Dismissed view, a page of your recently dismissed cards. Reply
   to one there and it comes back to your board, and the board takes you with it.
+  On a phone, Agents, your cards and Dismissed are pages side by side: swipe
+  right from your cards for Agents, left for Dismissed.
 - **Bug** (⌥B): something on the page looked wrong? Press it right away. It
   files the page's last 3 seconds (pointer, scrolling, every card's position)
   with the board and hands it to the agent you chose in Settings → **Send bug

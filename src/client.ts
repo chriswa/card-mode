@@ -29,6 +29,7 @@ type Agent = { key: string; name: string; color: string; icon: boolean; iconV?: 
   compactError?: string }; // the last compact failed (shown for 2 minutes)
 type Settings = { settings: { key: string; label: string; restart: boolean; kind?: 'agent'; value: boolean | string | null }[]; service: boolean; serviceInstalled: boolean;
   platform: string; connect: { lan: boolean; urls: string[]; tailscaleControl?: string | null } | null };
+type Page = 'agents' | 'cards' | 'dismissed'; // phone width: the pages you swipe between, left to right
 type State = { cards: Card[]; order: string[]; dismissed?: Card[]; agents?: Record<string, Agent>;
   projects?: Record<string, { name: string; icon?: string }>;
   settings?: { cardIcons: boolean; teeth?: boolean; bugAgent?: string | null }; stamping?: string[] };
@@ -323,18 +324,19 @@ const drafts = new Map<string, string>();
 // away, however it goes (an automatic reload after a new build, ⌘R, closing the tab), and put back when it comes back.
 type PageMoment = { drafts: Record<string, string>; y: number; focus: { key: string; start: number; end: number } | null;
   locked: { card: string; key: string | null } | null; settings?: { y: number; boardY: number; qr?: boolean } | null;
-  agents?: { y: number; boardY: number } | null; // the Agents screen open (phone width)
+  pages?: { agents: boolean; y: Record<string, number> }; // phone width: on the Agents page, and each page's scroll
   compact?: string | null }; // the compact confirmation open for this agent
 function saveMoment() {
   const root = board?.shadowRoot;
   if (!root) return;
-  root.querySelectorAll('textarea').forEach((ta) => { if (ta.value) drafts.set(ta.dataset.key!, ta.value); else drafts.delete(ta.dataset.key!); });
+  root.querySelectorAll<HTMLTextAreaElement>('textarea:not(.peek textarea)').forEach((ta) => { if (ta.value) drafts.set(ta.dataset.key!, ta.value); else drafts.delete(ta.dataset.key!); });
   const active = root.activeElement as HTMLTextAreaElement | null;
   const focus = active?.tagName === 'TEXTAREA' && active.dataset.key ? { key: active.dataset.key, start: active.selectionStart, end: active.selectionEnd } : null;
-  const b = board as unknown as { locked_: PageMoment['locked']; settingsOpen: unknown; agentsOpen: boolean; boardY: number; confirmCompact: string | null };
+  const b = board as unknown as { locked_: PageMoment['locked']; settingsOpen: unknown; agentsOpen: boolean; boardY: number; confirmCompact: string | null;
+    pageY: Record<string, number>; page(): string };
   const moment: PageMoment = { drafts: Object.fromEntries([...drafts].filter(([, v]) => v)), y: scrollY, focus, locked: b.locked_ ?? null,
     settings: b.settingsOpen ? { y: scrollY, boardY: b.boardY, qr: !!(b as unknown as { qrShown: boolean }).qrShown } : null, // Settings open (a board restart reloads the page): reopen it
-    agents: b.agentsOpen ? { y: scrollY, boardY: b.boardY } : null,
+    pages: { agents: b.agentsOpen, y: { ...b.pageY, [b.page()]: b.settingsOpen ? b.boardY : scrollY } },
     compact: b.confirmCompact };
   try { sessionStorage.setItem('moment', JSON.stringify(moment)); } catch {}
 }
@@ -441,17 +443,22 @@ function afterReload(root: ShadowRoot) {
   }
   for (const [k, v] of Object.entries(saved.drafts)) drafts.set(k, v);
   root.querySelectorAll('textarea').forEach((ta) => { const v = saved!.drafts[ta.dataset.key!]; if (v) { ta.value = v; fit(ta); } });
-  if (saved.settings && board) {
-    const { y, boardY, qr } = saved.settings;
-    scrollTo(0, boardY);
-    const b = board as unknown as { toggleSettings(): Promise<void>; qrShown: boolean; updateComplete: Promise<unknown> };
-    void b.toggleSettings().then(async () => { b.qrShown = !!qr; await b.updateComplete; scrollTo(0, y); });
-  } else if (saved.agents && board && !desktop()) {
-    const { y, boardY } = saved.agents;
-    scrollTo(0, boardY);
-    const b = board as unknown as { toggleAgents(): Promise<void>; updateComplete: Promise<unknown> };
-    void b.toggleAgents().then(async () => { await b.updateComplete; scrollTo(0, y); });
-  } else scrollTo(0, saved.agents?.boardY ?? saved.y);
+  // Phone width: each page's scroll, and the Agents page if that was the one showing (under Settings, maybe).
+  const b = board as unknown as { toggleSettings(): Promise<void>; goPage(p: string): Promise<void>; qrShown: boolean;
+    updateComplete: Promise<unknown>; pageY: Record<string, number>; page(): string } | undefined;
+  if (b && saved.pages && !desktop()) Object.assign(b.pageY, saved.pages.y);
+  const agentsToo = !!(b && saved.pages?.agents && !desktop());
+  if (b && (saved.settings || agentsToo)) {
+    void (async () => {
+      if (agentsToo) { scrollTo(0, b.pageY.cards ?? 0); await b.goPage('agents'); }
+      if (saved!.settings) {
+        const { y, boardY, qr } = saved!.settings;
+        scrollTo(0, boardY);
+        await b.toggleSettings();
+        b.qrShown = !!qr; await b.updateComplete; scrollTo(0, y);
+      }
+    })();
+  } else scrollTo(0, saved.y);
   if (saved.compact && board) (board as unknown as { confirmCompact: string | null }).confirmCompact = saved.compact;
   if (saved.locked && board) { (board as unknown as { locked_: PageMoment['locked'] }).locked_ = saved.locked; board.refocus(); }
   if (saved.focus) {
@@ -493,7 +500,7 @@ function fit(ta: HTMLTextAreaElement) {
 }
 
 class TopicBoard extends LitElement {
-  static properties = { state: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, confirmCompact: { state: true }, qrShown: { state: true }, qrVia: { state: true }, undim: { state: true }, locked: { state: true }, settingsOpen: { state: true }, agentsOpen: { state: true } };
+  static properties = { state: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, confirmCompact: { state: true }, qrShown: { state: true }, qrVia: { state: true }, undim: { state: true }, locked: { state: true }, settingsOpen: { state: true }, agentsOpen: { state: true }, peek: { state: true } };
   // `declare`, not initialized fields: a class field would shadow Lit's reactive accessor.
   declare state: State;
   declare shown: Map<string, number>; // how many folded messages each card is showing
@@ -502,6 +509,7 @@ class TopicBoard extends LitElement {
   declare locked: boolean; // the token is missing or wrong
   declare settingsOpen: Settings | null; // the settings sheet, when open
   declare agentsOpen: boolean; // phone width: the Agents screen (the desktop sidebar's projects and agents) is showing
+  declare peek: Page | null; // phone width, mid-swipe: the page being dragged in beside the current one
   private frozenPriority?: number;
   private hovered: string | null = null; // the card under the mouse
   declare sticky: boolean;
@@ -541,6 +549,7 @@ class TopicBoard extends LitElement {
     this.locked = false;
     this.settingsOpen = null;
     this.agentsOpen = false;
+    this.peek = null;
     try { this.starterAgent = localStorage.getItem('starterAgent') || null; } catch { this.starterAgent = null; } // survives a reload, like the draft
     this.pickerOpen = false;
     try { this.projectFilter = localStorage.getItem('projectFilter') || null; } catch { this.projectFilter = null; }
@@ -617,6 +626,7 @@ class TopicBoard extends LitElement {
     addEventListener('resize', this.barHeight, { passive: true });
     // The Agents screen is the phone's stand-in for the desktop sidebar: a window widened past WIDE leaves it.
     matchMedia(`(width > ${WIDE}px)`).addEventListener('change', (e) => { if (e.matches && this.agentsOpen) void this.closeScreen(); });
+    this.setupSwipe();
     // The agent picker behaves like a pull-down: anything outside it (a click, focusing a field, Escape) closes it.
     const root = this.shadowRoot!;
     const outside = (e: Event) => { if (this.pickerOpen && !e.composedPath().some((n) => n instanceof HTMLElement && n.classList.contains('picker'))) this.pickerOpen = false; };
@@ -1149,6 +1159,7 @@ class TopicBoard extends LitElement {
     }
   }
   updated() {
+    this.shadowRoot!.querySelectorAll('.peek [id]').forEach((el) => el.removeAttribute('id')); // see peekPage
     const quiet = this.quietRender;
     // A box re-created with a draft in it (a card unfolded) gets its full height back.
     this.shadowRoot!.querySelectorAll('textarea').forEach((ta) => { if (ta.value && ta.scrollHeight > ta.clientHeight + 2) fit(ta); });
@@ -1245,7 +1256,7 @@ class TopicBoard extends LitElement {
       ${this.compactModal()}
       <header class="bar ${APP ? 'app' : ''}">
         <h1 class="board-title"><img class="logo" src="/favicon.svg" alt=""><span class="title-name">${APP?.board || 'Card Mode'}</span></h1>
-        ${screen || this.dismissedView ? nothing : this.filterTitle()}
+        ${screen ? nothing : this.dismissedView ? html`<h1 class="page-title"><span class="page-title-icon">${trashIcon}</span>Dismissed cards</h1>` : this.filterTitle()}
         <span class="spacer"></span>
         <span class="bar-buttons">${screen ? html`
           <button class="fold-all-btn cards-btn" data-tip="Back to your cards" aria-label="Back to your cards"
@@ -1267,8 +1278,8 @@ class TopicBoard extends LitElement {
           ${this.bugAgent ? html`<button class="fold-all-btn" data-tip="Report a bug: sends the last 3 seconds of what happened on the page to ${this.bugAgent.name} (⌥B)" aria-label="Report a bug"
             @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => void this.reportBug()}><span class="msym bug">bug_report</span></button>` : nothing}
 `}
-        <button class="fold-all-btn agents-btn ${this.agentsOpen ? 'inverted' : ''} ${this.filtered() && !this.agentsOpen ? 'filtering' : ''}"
-          data-tip=${this.filtered() ? 'Agents (a filter is on)' : 'Agents'} aria-label="Agents" aria-pressed=${this.agentsOpen}
+        <button class="fold-all-btn agents-btn ${this.agentsOpen && !this.settingsOpen ? 'inverted' : ''} ${this.filtered() && !this.agentsOpen ? 'filtering' : ''}"
+          data-tip=${this.filtered() ? 'Agents (a filter is on)' : 'Agents'} aria-label="Agents" aria-pressed=${this.agentsOpen && !this.settingsOpen}
           @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => void this.toggleAgents()}>${robotIcon}</button>
         <button class="fold-all-btn gear ${this.settingsOpen ? 'inverted' : ''}" data-tip="Settings" aria-label="Settings" aria-pressed=${!!this.settingsOpen}
           @click=${() => this.toggleSettings()}><span class="msym">settings</span></button></span>
@@ -1277,19 +1288,39 @@ class TopicBoard extends LitElement {
       </header>
       ${this.locked ? html`<div class="main-note">${lockedNote}</div>` : nothing}
       ${this.settingsOpen ? this.settingsSheet() : this.agentsOpen ? this.agentsScreen() : html`
-      <main class="${this.state.settings?.teeth ? '' : 'no-teeth'} ${this.undim ? 'undim' : ''}" @pointermove=${(e: PointerEvent) => this.gapMove(e)}
+      <main class="page ${this.state.settings?.teeth ? '' : 'no-teeth'} ${this.undim ? 'undim' : ''} ${this.dismissedView ? 'dismissed-page' : ''}" @pointermove=${(e: PointerEvent) => this.gapMove(e)}
         @pointerleave=${(e: PointerEvent) => { if (!touch(e) && !this.locked_) { this.hovered = null; this.section = null; this.refocus(); } }}>
         <div id="top-space"></div>
         ${this.dismissedView ? html`
-          <h2 class="view-title">Dismissed cards</h2>
-          <p class="view-note">Reply to one to bring it back to your board.</p>
+          ${this.dismissedHead()}
           ${this.dismissedList().length ? repeat(this.dismissedList(), (c) => c.id, (c) => this.card(c, true)) : html`<p class="view-note">Nothing dismissed yet.</p>`}` : html`
           <div class="headroom"></div>
           ${this.starter()}
           ${repeat(listed, key, item)}
           ${listedSnoozed.length ? html`<h3 class="section">Snoozed</h3>${repeat(listedSnoozed, key, item)}` : nothing}`}
         <div id="bottom-space"></div>
-      </main>`}`;
+      </main>`}
+      ${this.peek ? this.peekPage(this.peek, listed, listedSnoozed) : nothing}`;
+  }
+  dismissedHead() {
+    return html`<h2 class="view-title">Dismissed cards</h2>
+      <p class="view-note">Reply to one to bring it back to your board.</p>`;
+  }
+  // Mid-swipe (phone width): the page coming in, drawn as it will look (at its own scroll), beside the current
+  // one. Not interactive, and its ids are stripped after each render (updated), so nothing finds its cards.
+  peekPage(p: Page, listed: (Card | { ghost: string })[], listedSnoozed: (Card | { ghost: string })[]) {
+    const real = (l: (Card | { ghost: string })[]) => l.filter((c): c is Card => !('ghost' in c));
+    const content = p === 'agents' ? this.agentsScreen(true)
+      : html`<div class="peek-main ${this.undim ? 'undim' : ''} ${p === 'dismissed' ? 'dismissed-page' : ''}">
+        <div style="height: ${this.topSpace}px"></div>
+        ${p === 'dismissed' ? html`${this.dismissedHead()}${this.dismissedList().map((c) => this.card(c, true))}` : html`
+          <div class="headroom"></div>
+          ${this.starter()}
+          ${real(listed).map((c) => this.card(c))}
+          ${listedSnoozed.length ? html`<h3 class="section">Snoozed</h3>${real(listedSnoozed).map((c) => this.card(c))}` : nothing}`}
+      </div>`;
+    return html`<div class="peek ${this.peekSide < 0 ? 'left' : ''}" inert aria-hidden="true"><div class="peek-col" style="transform: translateY(${-(this.pageY[p] ?? 0)}px)">
+      <div class="peek-bar-room"></div>${content}</div></div>`;
   }
 
   card(c: Card, gone = false) {
@@ -1434,13 +1465,120 @@ class TopicBoard extends LitElement {
     return list;
   }
   // The Dismissed view (the trash button): its own page of dismissed cards. Kept across reloads.
-  showDismissed(on: boolean) {
+  showDismissed(on: boolean) { void this.goPage(on ? 'dismissed' : 'cards'); }
+  // Phone width, the pages side by side (swipe between them, or the buttons): Agents ← Cards → Dismissed. Each
+  // keeps its own scroll. Settings is no page: it covers whichever page you're on, and going to a page closes it.
+  // Desktop has Cards and Dismissed only, each opening at the top, as before.
+  page(): Page { return this.agentsOpen ? 'agents' : this.dismissedView ? 'dismissed' : 'cards'; }
+  pageY: Record<Page, number> = { agents: 0, cards: 0, dismissed: 0 };
+  async goPage(to: Page) {
+    const from = this.page();
+    if (from === to && !this.settingsOpen) return;
+    rec('page', { from, to, settings: !!this.settingsOpen });
+    this.pageY[from] = this.settingsOpen ? this.boardY : scrollY;
+    this.settingsOpen = null;
+    this.qrShown = false;
     this.quietRender = true;
-    this.dismissedView = on;
-    try { localStorage.setItem('dismissedView', on ? '1' : ''); } catch {}
+    this.agentsOpen = to === 'agents';
+    this.dismissedView = to === 'dismissed';
+    try { localStorage.setItem('dismissedView', this.dismissedView ? '1' : ''); } catch {}
     this.locked_ = null; this.hovered = null; this.section = null;
     this.refocus();
-    void this.updateComplete.then(() => scrollTo(0, 0));
+    await this.updateComplete;
+    scrollTo(0, desktop() ? 0 : this.pageY[to]);
+  }
+  // Phone width: swiping sideways pages between Agents, Cards and Dismissed, the pages following the finger and
+  // snapping on release. Touch only, and only once the finger has clearly gone sideways (vertical scrolling is
+  // the browser's: the page is touch-action: pan-y). Never from a text box, the priority pad, a menu, a modal,
+  // something that scrolls sideways itself (code, tables) or A2UI; nor while text is selected, after a long
+  // press (that's selecting), or with Settings open (it's no page).
+  private swipe: { id: number; x0: number; y0: number; t0: number; from: Page; to: Page | null; on: boolean; dx: number; v: number; lx: number; lt: number } | null = null;
+  private swipeAnim = false; // a release is animating: no new swipe until it's done
+  private eatClick = 0; // a swipe just ended: the click it would make is not a tap
+  private peekSide: 1 | -1 = 1; // the peek comes in from the right (1) or the left (-1)
+  private neighbour(from: Page, dx: number): Page | null {
+    if (from === 'cards') return dx > 0 ? 'agents' : 'dismissed';
+    if (from === 'agents') return dx < 0 ? 'cards' : null;
+    return dx > 0 ? 'cards' : null;
+  }
+  private swipeable(e: PointerEvent) {
+    if (e.pointerType !== 'touch' || !e.isPrimary || desktop() || this.settingsOpen || this.swipeAnim) return false;
+    if (this.confirmDelete || this.confirmCompact || this.pickerOpen) return false;
+    const sel = getSelection();
+    if (sel && !sel.isCollapsed) return false;
+    for (const n of e.composedPath()) {
+      if (!(n instanceof HTMLElement)) continue;
+      if (n.matches('textarea, input, select, [contenteditable], .prio-pad, .menu, .modal-back, pre, table, header.bar') || n.tagName.startsWith('A2UI-')) return false;
+      if (n.scrollWidth > n.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(n).overflowX)) return false;
+    }
+    return true;
+  }
+  private setupSwipe() {
+    const els = () => ({ page: this.shadowRoot?.querySelector<HTMLElement>('.page') ?? null, peek: this.shadowRoot?.querySelector<HTMLElement>('.peek') ?? null });
+    const place = (dx: number) => {
+      const { page, peek } = els();
+      const w = innerWidth, sw = this.swipe;
+      if (page) page.style.transform = dx ? `translateX(${dx}px)` : '';
+      if (peek && sw?.to) peek.style.transform = `translateX(${dx + (sw.to === this.neighbour(sw.from, 1) ? -w : w)}px)`;
+    };
+    addEventListener('pointerdown', (e) => {
+      this.swipe = null;
+      if (!this.swipeable(e)) return;
+      this.swipe = { id: e.pointerId, x0: e.clientX, y0: e.clientY, t0: e.timeStamp, from: this.page(), to: null, on: false, dx: 0, v: 0, lx: e.clientX, lt: e.timeStamp };
+    }, { passive: true });
+    addEventListener('pointermove', (e) => {
+      const sw = this.swipe;
+      if (!sw || e.pointerId !== sw.id) return;
+      const dx = e.clientX - sw.x0, dy = e.clientY - sw.y0;
+      if (!sw.on) {
+        if (Math.hypot(dx, dy) < 10) return;
+        // Clearly sideways, and not after a long press (that's the start of a text selection).
+        if (Math.abs(dx) < Math.abs(dy) * 1.5 || e.timeStamp - sw.t0 > 500) { this.swipe = null; return; }
+        sw.on = true;
+        sw.to = this.neighbour(sw.from, dx);
+        rec('swipe', { from: sw.from, to: sw.to });
+        this.locked_ = null; this.hovered = null; this.section = null;
+        if (sw.to) { this.peekSide = sw.to === this.neighbour(sw.from, 1) ? -1 : 1; this.peek = sw.to; }
+      }
+      const dt = e.timeStamp - sw.lt;
+      if (dt > 0) sw.v = 0.7 * ((e.clientX - sw.lx) / dt) + 0.3 * sw.v;
+      sw.lx = e.clientX; sw.lt = e.timeStamp;
+      // No page that way: a little give, nothing more.
+      sw.dx = sw.to && Math.sign(dx) === Math.sign(this.neighbour(sw.from, 1) === sw.to ? 1 : -1) ? dx : dx * 0.2;
+      place(sw.dx);
+    }, { passive: true });
+    const end = async (e: PointerEvent, cancelled: boolean) => {
+      const sw = this.swipe;
+      if (!sw || e.pointerId !== sw.id) return;
+      this.swipe = null;
+      if (!sw.on) return;
+      this.eatClick = e.timeStamp;
+      const w = innerWidth, dir = sw.to === this.neighbour(sw.from, 1) ? 1 : -1;
+      const go = !cancelled && !!sw.to && Math.sign(sw.dx) === dir && (Math.abs(sw.dx) > w * 0.3 || (Math.abs(sw.dx) > 30 && sw.v * dir > 0.4));
+      rec('swipe', { end: go ? sw.to : 'back', dx: Math.round(sw.dx), v: Math.round(sw.v * 100) / 100 });
+      this.swipeAnim = true;
+      await this.updateComplete; // the peek is drawn
+      const { page, peek } = els();
+      const to = go ? dir * w : 0;
+      const ms = ANIMATE_HEIGHTS ? Math.max(120, Math.min(260, Math.abs(to - sw.dx) / Math.max(0.8, Math.abs(sw.v)))) * (HEIGHT_MS / 400) : 0;
+      const slide = (el: HTMLElement | null, from: number, at: number) => el?.animate([{ transform: `translateX(${from}px)` }, { transform: `translateX(${at}px)` }],
+        { duration: ms, easing: 'cubic-bezier(.2,.7,.3,1)', fill: 'forwards' });
+      const off = sw.to === this.neighbour(sw.from, 1) ? -w : w;
+      const anims = [slide(page, sw.dx, to), sw.to ? slide(peek, sw.dx + off, to + off) : undefined];
+      if (page) page.style.transform = '';
+      if (peek) peek.style.transform = '';
+      if (ms) await Promise.all(anims.map((a) => a?.finished.catch(() => {})));
+      if (go && sw.to) await this.goPage(sw.to);
+      this.peek = null;
+      await this.updateComplete;
+      anims.forEach((a) => a?.cancel());
+      for (const el of this.shadowRoot!.querySelectorAll<HTMLElement>('.page')) el.style.transform = '';
+      this.swipeAnim = false;
+    };
+    addEventListener('pointerup', (e) => void end(e, false), { passive: true });
+    addEventListener('pointercancel', (e) => void end(e, true), { passive: true });
+    // A swipe that started on a button or a card's title isn't a tap on it.
+    addEventListener('click', (e) => { if (e.timeStamp - this.eatClick < 400) { e.stopPropagation(); e.preventDefault(); } }, { capture: true });
   }
   // You replied to a dismissed card in the Dismissed view: it's back on your board. Everything else in the
   // Dismissed view flies off to the right, the board comes back with its cards flying in from the left, and
@@ -1530,39 +1668,27 @@ class TopicBoard extends LitElement {
     });
   }
 
-  // Settings and Agents (phone width) are screens in place of the cards. Each opens at its top, you can go
-  // from one straight to the other, and closing either (its button again, or the cards button) puts the board
-  // back where you were.
+  // Settings opens at its top, over whichever page you're on; closing it (the gear again) puts that page back
+  // where you were. Agents (phone width) is the page left of the cards: the robot button goes there, or back to
+  // the cards. The cards button (shown on Agents and Settings) goes to the cards.
   private boardY = 0;
   async toggleSettings() {
-    if (this.settingsOpen) return this.closeScreen();
-    const fromBoard = !this.agentsOpen;
-    if (fromBoard) this.boardY = scrollY;
+    if (this.settingsOpen) {
+      this.settingsOpen = null;
+      this.qrShown = false;
+      await this.updateComplete;
+      scrollTo(0, this.boardY);
+      return;
+    }
+    this.boardY = scrollY;
     await this.showSettings();
-    if (!this.settingsOpen) { if (fromBoard) return; return this.closeScreen(); } // couldn't load it
-    rec('screen', { open: 'settings' });
-    this.agentsOpen = false;
+    if (!this.settingsOpen) return; // couldn't load it
+    rec('page', { settings: true });
     await this.updateComplete;
     scrollTo(0, 0);
   }
-  async toggleAgents() {
-    if (this.agentsOpen) return this.closeScreen();
-    if (!this.settingsOpen) this.boardY = scrollY;
-    rec('screen', { open: 'agents' });
-    this.settingsOpen = null;
-    this.qrShown = false;
-    this.agentsOpen = true;
-    await this.updateComplete;
-    scrollTo(0, 0);
-  }
-  async closeScreen() {
-    rec('screen', { open: null });
-    this.settingsOpen = null;
-    this.qrShown = false;
-    this.agentsOpen = false;
-    await this.updateComplete;
-    scrollTo(0, this.boardY);
-  }
+  toggleAgents() { return this.goPage(this.agentsOpen && !this.settingsOpen ? 'cards' : 'agents'); }
+  closeScreen() { return this.goPage('cards'); }
   async showSettings() {
     const headers = { 'x-card-mode-token': TOKEN };
     const [r, c] = await Promise.all([fetch('/api/settings', { headers }), fetch('/api/connect', { headers })]);
@@ -1907,8 +2033,8 @@ class TopicBoard extends LitElement {
   // Phone width: the Agents screen (the robot button), in place of the cards like Settings: the desktop
   // sidebar's list of projects and agents, with their context sizes and compact buttons. Tapping one filters
   // the board; the screen stays open (the cards button goes back).
-  agentsScreen() {
-    return html`<section class="agents-screen">
+  agentsScreen(peek = false) {
+    return html`<section class="agents-screen ${peek ? '' : 'page'}">
       <h2 class="view-title">Agents</h2>
       <p class="view-note">Tap a project or an agent to show only its cards; tap it again for everything.</p>
       ${this.sideFilters(true)}
@@ -2102,7 +2228,7 @@ class TopicBoard extends LitElement {
     .logo { width: 26px; height: 26px; flex: none; }
     .spacer { flex: 1; }
     .pill { border-radius: 999px; padding: 4px 12px; background: var(--accent); color: var(--on-accent); border: 0; cursor: pointer; }
-    main { display: flex; flex-direction: column; gap: 14px; margin-top: 14px; }
+    main, .peek-main { display: flex; flex-direction: column; gap: 14px; margin-top: 14px; }
     .empty { color: var(--muted); }
     /* A card is tinted with its agent's colour; the messages inside are neutral. */
     .card { border: 1.5px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--card-tint, var(--card)); }
@@ -2113,16 +2239,16 @@ class TopicBoard extends LitElement {
     /* Only cards waiting on the user are at full strength (and whichever one is focused). */
     /* Dimming fades the card's contents and blends its colours toward the page, but the card itself stays opaque,
        so a card gliding behind it never shows through. */
-    main > .card, main > .card > * { transition: opacity .2s ease, background-color .2s ease, border-color .2s ease; } /* fade, not snap */
+    :is(main, .peek-main) > .card, :is(main, .peek-main) > .card > * { transition: opacity .2s ease, background-color .2s ease, border-color .2s ease; } /* fade, not snap */
     /* Dim only while the agent is on it: you wrote and it hasn't answered (waiting), it said it's working, or it's
        summarizing. A card it raised and left with you (an update, a question) stays at full strength. */
-    main > .card.busy:not(.proposed), main > .card.summarizing {
+    :is(main, .peek-main) > .card.busy:not(.proposed), :is(main, .peek-main) > .card.summarizing {
       background-color: color-mix(in srgb, var(--card-tint, var(--card)) 45%, var(--bg));
       border-color: color-mix(in srgb, var(--line) 45%, var(--bg)); }
-    main > .card.busy:not(.proposed) > *, main > .card.summarizing > * { opacity: .45; }
+    :is(main, .peek-main) > .card.busy:not(.proposed) > *, :is(main, .peek-main) > .card.summarizing > * { opacity: .45; }
     /* The eye button: no dimming, a dashed outline instead, so a busy card stays easy to read. */
-    main.undim > .card.busy:not(.proposed), main.undim > .card.summarizing { background-color: var(--card-tint, var(--card)); border-color: var(--line); outline: 1.5px dashed var(--muted); outline-offset: 3px; }
-    main.undim > .card.busy:not(.proposed) > *, main.undim > .card.summarizing > * { opacity: 1; }
+    :is(main, .peek-main).undim > .card.busy:not(.proposed), :is(main, .peek-main).undim > .card.summarizing { background-color: var(--card-tint, var(--card)); border-color: var(--line); outline: 1.5px dashed var(--muted); outline-offset: 3px; }
+    :is(main, .peek-main).undim > .card.busy:not(.proposed) > *, :is(main, .peek-main).undim > .card.summarizing > * { opacity: 1; }
     /* Focused (hovered or typed in): a column of triangles down each side, pointing in. */
     .card { position: relative; }
     .card.selected { z-index: 3; } /* gliding cards pass behind the one you're on */
@@ -2471,7 +2597,7 @@ class TopicBoard extends LitElement {
       /* iOS zooms the page into any text field under 16px when it's focused: keep the boxes at 16px here. */
       .card .reply textarea, textarea, input[type="text"], input:not([type]) { font-size: 16px; } /* .card .reply: beats the reply box's own font rule */
       /* Cards: less room between their edge and the messages (8px, not 14), and what's tied to that edge with it. */
-      main > .card:not(.starter):not(.ghost) { padding-left: 8px; padding-right: 8px; }
+      :is(main, .peek-main) > .card:not(.starter):not(.ghost) { padding-left: 8px; padding-right: 8px; }
       .snooze-bar, .card.collapsed .snooze-bar, .ready, .needs { margin-left: -8px; margin-right: -8px; padding-left: 8px; padding-right: 8px; }
       .card[data-growing] > form.reply { padding-left: 8px; padding-right: 8px; }
       /* The corner buttons share the title's line only while the whole title fits beside them; else a line
@@ -2509,6 +2635,20 @@ class TopicBoard extends LitElement {
         display: grid; place-items: center; cursor: pointer; }
       .filter-x:hover { background: var(--card); color: var(--fg); }
       .filter-x .msym { font-size: 20px; }
+      /* The Dismissed page says so: its name in the bar (in place of the board's), and every card on it has a
+         thick dashed border (not the eye's thin dashed outline around busy cards). */
+      .bar:has(.page-title) .board-title { display: none; }
+      .page-title { font-size: 17px; gap: 7px; min-width: 0; white-space: nowrap; overflow: hidden; }
+      .page-title-icon { display: flex; flex: none; }
+      .page-title-icon svg { width: 22px; height: 22px; }
+      :is(main, .peek-main).dismissed-page > .card:not(.ghost) { border: 3px dashed color-mix(in srgb, var(--muted) 75%, var(--bg)); }
+      /* Swiping between the pages (setupSwipe): sideways is ours, up and down the browser's. */
+      .page { touch-action: pan-y pinch-zoom; }
+      /* The page coming in, mid-swipe: a copy of its column, fixed under the top bar, scrolled where it was. */
+      .peek { position: fixed; inset: 0; z-index: 4; overflow: hidden; background: var(--bg); pointer-events: none; transform: translateX(100%); }
+      .peek.left { transform: translateX(-100%); }
+      .peek-col { max-width: 760px; margin: 0 auto; padding: 0 7px; }
+      .peek-bar-room { height: var(--bar-h, 0px); }
       /* The robot button says a filter is on even with the title scrolled... (it's always there): a small dot. */
       .agents-btn { position: relative; }
       .agents-btn.filtering::after { content: ''; position: absolute; top: 2px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--fg); }

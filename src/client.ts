@@ -1518,7 +1518,8 @@ class TopicBoard extends LitElement {
     let qrBlock: unknown = nothing;
     if (phone?.lan && phone.urls.length) {
       // Two kinds of address: the Wi-Fi one (home only) and the Tailscale one (100.64.0.0/10: anywhere, through
-      // a tailnet). With both, a switch picks which one the code holds, Tailscale first.
+      // a tailnet), the latter only when this computer is on a tailnet. A switch picks which one the code holds,
+      // Tailscale first; without a Tailscale address its side is greyed out and says so.
       const tailscale = (u: string) => { const [a, b] = new URL(u).hostname.split('.').map(Number); return a === 100 && b >= 64 && b < 128; };
       const ts = phone.urls.filter(tailscale), wifi = phone.urls.filter((u) => !tailscale(u));
       const via = ts.length && wifi.length ? this.qrVia : ts.length ? 'tailscale' : 'wifi';
@@ -1527,12 +1528,12 @@ class TopicBoard extends LitElement {
       qr.addData(pick[0]!);
       qr.make();
       const others = phone.urls.filter((u) => u !== pick[0]);
-      const sw = ts.length && wifi.length ? html`<div class="qr-via" role="radiogroup">
+      const sw = wifi.length ? html`<div class="qr-via" role="radiogroup">
           ${(['tailscale', 'wifi'] as const).map((v) => html`<button role="radio" aria-checked=${via === v} class=${via === v ? 'on' : ''}
-            @click=${() => { this.qrVia = v; }}>${v === 'tailscale' ? 'Tailscale' : 'Wi-Fi'}</button>`)}</div>` : nothing;
+            ?disabled=${v === 'tailscale' && !ts.length} @click=${() => { this.qrVia = v; }}>${v === 'tailscale' ? 'Tailscale' : 'Wi-Fi'}</button>`)}</div>` : nothing;
       const how = via === 'tailscale'
         ? html`Works anywhere, through Tailscale (${new URL(pick[0]!).hostname}). In the Card Mode app, scan it and pick a tailnet (New tailnet…, then sign in); the tailnet must let the phone reach this computer on port ${new URL(pick[0]!).port}.`
-        : html`Works on the same Wi-Fi (${new URL(pick[0]!).hostname}). Scan it with the phone's camera, or in the Card Mode app with no tailnet.`;
+        : html`Works on the same Wi-Fi (${new URL(pick[0]!).hostname}). Scan it with the phone's camera, or in the Card Mode app with no tailnet.${ts.length ? nothing : html` <b>Tailscale not detected</b> on this computer: with Tailscale running here, the board can also be reached from anywhere.`}`;
       // Behind a button: the code carries the board's key, and onlookers could scan it off the screen.
       qrBlock = this.qrShown ? html`${sw}<div class="qr">${unsafeSVG(qr.createSvgTag({ cellSize: 5, margin: 2, scalable: true }))}</div>
         <button class="quiet-pill qr-btn" @click=${() => { this.qrShown = false; }}>Hide QR code</button>
@@ -2203,6 +2204,7 @@ class TopicBoard extends LitElement {
     .sheet { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
     .qr-via { display: inline-flex; margin: 8px 0 4px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
     .qr-via button { font: inherit; font-size: 13px; padding: 4px 12px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+    .qr-via button:disabled { opacity: .45; cursor: default; }
     .qr-via button.on { background: var(--btn-tonal, var(--line)); color: var(--fg); }
     .qr { width: 220px; height: 220px; background: #fff; border-radius: 8px; padding: 6px; }
     .qr svg { width: 100%; height: 100%; }

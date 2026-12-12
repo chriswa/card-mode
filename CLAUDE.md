@@ -152,6 +152,12 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   bounces, snaps, wrong end heights and drift. Results in a panel and `window.__animTest`.
 - **No browser tooltips**: use `data-tip`, never `title=`; the page draws its
   own (`setupTips`).
+- **Markdown** in card bodies and thread messages (both sides; not titles): `src/markdown.ts`, the
+  markdown-it + DOMPurify already bundled for A2UI, but our own instances: raw HTML off (escaped), images
+  off, links only http(s)/mailto with `target=_blank rel="noopener noreferrer"`, a fixed tag list,
+  `breaks: true` (a single newline still breaks, as the old pre-wrap did). `markdownHtml()` caches by text
+  and marks the end of the last line, where `mdText()` writes the " (5m)" `<rel-time>`. Styles under `.md`;
+  thread bubbles are `.thread > li` (a bare `.thread li` would hit list items inside messages).
 - **Settings is its own view** (cards hidden, button inverted, click again to
   close); the phone QR code lives there (no Phone button any more).
 - A new build (`app.js` changed) or a restarted server reloads the page by itself

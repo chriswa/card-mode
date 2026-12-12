@@ -121,6 +121,8 @@ board snooze <card> --for 15m|2h|3d | --until <local date/time> | --wake
 board revive <card>                   board cards        (everything, as JSON, with message ids)
 ```
 
+Card bodies and messages render markdown (GFM, tables included); titles stay plain text.
+
 Rules:
 
 1. **Every reply says where the card stands** — exactly one of `--done`

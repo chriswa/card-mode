@@ -640,11 +640,15 @@ const server = http.createServer(async (req, res) => {
       const deadline = Date.now() + wait;
       const l = who ? liveOf(who) : null;
       if (l) { l.polls++; l.seen = Date.now(); delete l.left; }
+      // A listener killed mid-wait (its `board next` stopped) must not be handed events: they'd be lost.
+      let gone = false, wake = () => {};
+      res.on('close', () => { if (!res.writableEnded) { gone = true; wake(); } });
       try {
-        while (!state.inbox.some(mine) && Date.now() < deadline) {
-          await new Promise((r) => { const t = setTimeout(r, deadline - Date.now()); waiters.push(() => { clearTimeout(t); r(); }); });
+        while (!gone && !state.inbox.some(mine) && Date.now() < deadline) {
+          await new Promise((r) => { const t = setTimeout(r, deadline - Date.now()); wake = () => { clearTimeout(t); r(); }; waiters.push(wake); });
         }
       } finally { if (l) { l.polls--; l.seen = Date.now(); } }
+      if (gone) return;
       const events = state.inbox.filter(mine);
       if (l && events.length) l.busyUntil = Date.now() + 5 * 60000;
       state.inbox = state.inbox.filter((e) => !mine(e));

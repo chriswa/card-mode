@@ -1196,20 +1196,20 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
           ${Kt(i,s,a)}
           ${o.length?S`<h3 class="section">Snoozed</h3>${Kt(o,s,a)}`:T}`}
         <div id="bottom-space"></div>
-      </main>`}`}card(e,n=!1){let r=!n&&!!e.dismissProposal,i=n?T:r?S`<button class="corner" @click=${()=>Bt(`/api/user/dismiss/${e.id}`)}>Dismiss</button>`:e.pendingEdit?S`<button class="corner update" data-tip="The agent has rewritten this card: take it" @click=${()=>Bt(`/api/user/takeEdit/${e.id}`)}>Update</button>`:T,o=!n&&e.thread.length&&!e.summarizing?S`<button class="corner quiet" data-tip="Fold this thread into the card" @click=${()=>Bt(`/api/user/summarize/${e.id}`)}>Summarize</button>`:T,s=!n&&this.agentState(e.agent)==="gone"?S`<button class="corner danger" data-tip="Delete this card (its agent is gone)" @click=${()=>{this.confirmDelete=e.id}}>Delete</button>`:T,a=S`${o}${i}${s}`,c=e.ask?od.get(e.ask.surfaceId):void 0;return S`
+      </main>`}`}card(e,n=!1){let r=!n&&!!e.dismissProposal,i=n?T:r?S`<button class="corner" @click=${()=>Bt(`/api/user/dismiss/${e.id}`)}>Dismiss</button>`:e.pendingEdit?S`<button class="corner update" data-tip="The agent has rewritten this card: take it" @click=${()=>Bt(`/api/user/takeEdit/${e.id}`)}>Update</button>`:T,o=e.thread.length>1||e.thread.length===1&&e.thread[0].role!=="user",s=!n&&o&&!e.summarizing?S`<button class="corner quiet" data-tip="Fold this thread into the card" @click=${()=>Bt(`/api/user/summarize/${e.id}`)}>Summarize</button>`:T,a=!n&&this.agentState(e.agent)==="gone"?S`<button class="corner danger" data-tip="Delete this card (its agent is gone)" @click=${()=>{this.confirmDelete=e.id}}>Delete</button>`:T,c=S`${s}${i}${a}`,u=e.ask?od.get(e.ask.surfaceId):void 0;return S`
       <article id="card-${e.id}" @focusin=${()=>this.refocus()} @focusout=${()=>setTimeout(()=>this.refocus())}
-        @pointerenter=${u=>{Yo(u)||(this.hovered=e.id,this.refocus())}}
-        @pointerleave=${u=>{Yo(u)||(this.hovered=this.cardNear(u),this.section=null,this.refocus())}}
-        @pointermove=${u=>{Yo(u)||this.hoverSection(e.id,u)}}
-        @pointerdown=${u=>this.clickLock(e.id,u)}
+        @pointerenter=${l=>{Yo(l)||(this.hovered=e.id,this.refocus())}}
+        @pointerleave=${l=>{Yo(l)||(this.hovered=this.cardNear(l),this.section=null,this.refocus())}}
+        @pointermove=${l=>{Yo(l)||this.hoverSection(e.id,l)}}
+        @pointerdown=${l=>this.clickLock(e.id,l)}
         class="card ${this.selected===e.id?"selected":""} ${this.selected===e.id&&this.sticky?"sticky":""} ${this.collapsed.has(e.id)?"collapsed":""} ${n?"dismissed":""} ${r?"proposed":""} ${!n&&kA(e)?"turn":""} ${e.working||e.waiting?"busy":""} ${e.summarizing?"summarizing":""}" data-kind=${e.kind} style=${Si(this.state.agents?.[e.agent??""])}>
         ${this.stamp(e,n)}
         ${$c(e)?S`<div class="snooze-bar" data-tip=${new Date(e.snooze.until).toLocaleString()}>${Y4(e.snooze)}</div>`:T}
         <div class="head" data-sec="head">
-          <h2><span class="title-hit" @click=${u=>this.titleClick(e.id,u)}><span class="badges">${this.prioBadge(e)}${this.filtered()?T:this.projectBadge(e)}${this.onlyAgent?this.agentWarn(e.agent):this.agentBadge(e.agent)}${(e.working||e.waiting||e.summarizing)&&!n?S`<span class="working-spin" data-tip=${e.working?`Working: ${e.working}`:e.summarizing?"Summarizing":"Waiting for the agent"}>${wm}</span>`:T}</span><span class="title-text">${e.title||S`<span class="untitled">Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></span></h2>
-          <span class="slot">${a}</span>
+          <h2><span class="title-hit" @click=${l=>this.titleClick(e.id,l)}><span class="badges">${this.prioBadge(e)}${this.filtered()?T:this.projectBadge(e)}${this.onlyAgent?this.agentWarn(e.agent):this.agentBadge(e.agent)}${(e.working||e.waiting||e.summarizing)&&!n?S`<span class="working-spin" data-tip=${e.working?`Working: ${e.working}`:e.summarizing?"Summarizing":"Waiting for the agent"}>${wm}</span>`:T}</span><span class="title-text">${e.title||S`<span class="untitled">Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></span></h2>
+          <span class="slot">${c}</span>
         </div>
-        ${this.collapsed.has(e.id)?T:this.cardBody(e,n,r,c)}
+        ${this.collapsed.has(e.id)?T:this.cardBody(e,n,r,u)}
       </article>`}readyBanner(e,n){return S`<div class="ready ${n}" data-sec="ready"><button class="corner ready-dismiss"
       @click=${()=>Bt(`/api/user/dismiss/${e.id}`)}>Dismiss</button><span class="ready-tag">✓ Ready to dismiss</span>${e.dismissProposal.reason?S`<span class="ready-why">${e.dismissProposal.reason}</span>`:T}</div>`}cardBody(e,n,r,i){return S`
         ${e.body?S`<div class="body md" data-sec="body">${Cm(e.body,e.created)}</div>`:T}

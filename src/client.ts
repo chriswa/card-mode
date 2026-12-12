@@ -1243,8 +1243,10 @@ class TopicBoard extends LitElement {
       : c.pendingEdit
         ? html`<button class="corner update" data-tip="The agent has rewritten this card: take it" @click=${() => post(`/api/user/takeEdit/${c.id}`)}>Update</button>`
         : nothing;
-    // Summarize whenever there's a thread to fold (even while the agent is busy with the card).
-    const summarize = !gone && c.thread.length && !c.summarizing
+    // Summarize whenever there's a thread to fold (even while the agent is busy with the card), but not for a
+    // lone message of yours (a card you just started, waiting on the agent): nothing to fold yet.
+    const foldable = c.thread.length > 1 || (c.thread.length === 1 && c.thread[0].role !== 'user');
+    const summarize = !gone && foldable && !c.summarizing
       ? html`<button class="corner quiet" data-tip="Fold this thread into the card" @click=${() => post(`/api/user/summarize/${c.id}`)}>Summarize</button>`
       : nothing;
     // A card whose agent is gone can be deleted (red; asks first).

@@ -115,19 +115,20 @@ function broadcast() {
 // ---------- agents: alive or not ----------
 // An agent's listener (`board next`) long-polls its inbox, back to back: that's its heartbeat. Connected
 // while a poll is open, one ended under a minute ago, or it was handed events in the last 5 minutes (it's
-// working on them); otherwise disconnected. A connected agent that
-// hasn't done anything for 30 s since you wrote to it (on a card still waiting on it) is unresponsive.
+// working on them); otherwise disconnected. A connected agent that has left a message of yours unread for
+// 2 minutes is unresponsive.
 // Disconnected agents with no open cards are forgotten after 10 minutes; `board leave` says goodbye now.
 const live = new Map(); // agent key -> { polls, seen (ms), acted (ms) }
 const STARTED = Date.now();
 const liveOf = (k) => live.get(k) ?? live.set(k, { polls: 0, seen: STARTED, acted: STARTED }).get(k);
-const lastUserAt = (c) => Date.parse([...c.thread].reverse().find((m) => m.role === 'user')?.at ?? 0) || 0;
 function agentStatus(k) {
   const l = liveOf(k), t = Date.now();
   if (l.left) return 'disconnected';
   // (after handing it events, give it 5 minutes to work before expecting its listener back)
   if (!l.polls && t - Math.max(l.seen, l.acted) > 60000 && t > (l.busyUntil ?? 0)) return 'disconnected';
-  const stuck = state.cards.some((c) => !c.dismissed && c.agent === k && c.waiting && t - lastUserAt(c) > 30000 && l.acted < lastUserAt(c));
+  // Something you sent has sat unread in its inbox for 2 minutes: it isn't picking up. (Read but not yet
+  // answered is just an agent at work.)
+  const stuck = state.inbox.some((e) => e.agent === k && t - Date.parse(e.at) > 120000);
   return stuck ? 'unresponsive' : 'connected';
 }
 let lastStatuses = '';

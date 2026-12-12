@@ -148,6 +148,13 @@ Rules:
    "bring this back after X"). `--until` without a zone is the user's local time.
 7. Don't reply in the terminal (the mute enforces it); the user is reading the board. Keep chat output
    to a line about what you did.
+8. **Keep yourself free to answer.** The user may write on several cards at
+   once, and you only hear them between tasks. Anything that takes more than a
+   minute or two (building, testing, research), hand to a background subagent or
+   background task, and keep your own turns short: read the event, start the work,
+   re-arm `board next`. While a card's work runs, say what's happening with
+   `board working <card> "<what>"` (it shows on the card's waiting line, no
+   message), and reply when it's done.
 
 ## A2UI on cards
 

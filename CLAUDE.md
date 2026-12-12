@@ -68,8 +68,8 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
 - **Agent liveness** (server, in memory only): the inbox long-poll is the
   heartbeat. `disconnected` = no open poll or action for 60s, and no events
   handed over in the last 5 min (it may be working on them), or `board leave`;
-  `unresponsive` = connected but no agent action for 30s after the user's last
-  message on a waiting card. Disconnected agents can't receive new cards; their
+  `unresponsive` = connected but a user message has sat unread in its inbox
+  for 2 min (read-but-unanswered is just work, not a warning). Disconnected agents can't receive new cards; their
   cards get a red Delete (modal confirm; `/api/user/deleteCard`, the only hard
   delete). Gone agents with no open cards are forgotten after 10 min.
 

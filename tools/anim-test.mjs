@@ -31,6 +31,9 @@ for (const [title, replies] of [['Short one', 0], ['Two replies', 2], ['Long thr
   const id = board('create', '--kind', 'update', '--title', title, '--body', `The body of "${title}".`);
   for (let i = 0; i < replies; i++) board('reply', id, lorem(1 + (i % 3)), '--done', 'seeded');
 }
+// Tess keeps listening, so the board counts her as connected (new cards can go to her).
+const listener = spawn(process.execPath, [path.join(ROOT, 'tools/board.mjs'), 'watch'], { env: { ...env, BOARD_AGENT: 'tess' }, stdio: 'ignore' });
+process.on('exit', () => listener.kill());
 const token = fs.readFileSync(path.join(DATA, 'token'), 'utf8').trim();
 console.log(`http://127.0.0.1:${PORT}/?t=${token}&selftest=anim&animms=${ms}&ease=linear`);
 console.log('(Ctrl-C stops the test board and deletes its data)');

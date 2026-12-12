@@ -109,8 +109,8 @@ On the cards:
 
 Agents: an agent's listener is its heartbeat. If it stops (the session ended or
 crashed), the agent's cards say **disconnected**, you can't start new cards for
-it, and each of its cards gets a red **Delete** (it asks first). An agent that's
-listening but hasn't answered you for 30 seconds shows **no response**. Agents
+it, and each of its cards gets a red **Delete** (it asks first). An agent that
+hasn't even read your message after 2 minutes shows **no response**. Agents
 that are gone and have no cards left are forgotten after 10 minutes (or at once,
 if they said `board leave`).
 

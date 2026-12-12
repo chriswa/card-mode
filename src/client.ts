@@ -1,6 +1,7 @@
 // The topic board in the browser: hand-written Lit, with A2UI only inside each card's "ask" slot.
 import { LitElement, html, svg, css, nothing } from 'lit';
 import { unsafeSVG } from 'lit/directives/unsafe-svg.js';
+import { repeat } from 'lit/directives/repeat.js';
 import qrcode from 'qrcode-generator';
 import { MessageProcessor } from '@a2ui/web_core';
 import { basicCatalog, setMarkdownRenderer } from '@a2ui/web_core/catalogs/basic/v1';
@@ -514,6 +515,7 @@ class TopicBoard extends LitElement {
     rec('render', { changed: [...changed.keys()].join(','), selected: this.selected, hovered: this.hovered, section: this.section, locked: this.locked_ });
     this.catchLeavers();
     this.measureHeights();
+    this.tops = new Map(this.cardEls().map((el) => [el.id, el.getBoundingClientRect().top]));
     // Until the new heights are locked in (updated), keep the page from getting shorter: measuring the new
     // layout would otherwise let the browser pull the scroll up (a card shrank under you), a jump.
     const below = this.shadowRoot?.getElementById('bottom-space');
@@ -530,11 +532,16 @@ class TopicBoard extends LitElement {
     if (this.ghostHold && this.leaving.has(this.ghostHold.id)) { this.anchor = this.ghostHold; return; }
     this.ghostHold = undefined;
     const el = this.selected && !this.leaving.has(this.selected) ? this.shadowRoot?.getElementById(`card-${this.selected}`) : null;
-    if (!el) { this.anchor = this.edgeAnchor() ?? this.midAnchor(); rec('anchor', { mid: true, ...this.anchor }); return; }
+    if (!el) {
+      this.anchor = this.edgeAnchor() ?? this.midAnchor();
+      if (this.anchor) this.anchor.at -= this.flyDy(this.anchor.id);
+      rec('anchor', { mid: true, ...this.anchor });
+      return;
+    }
     const part = this.focusPart(el);
     const typing = part?.dataset.sec === 'reply' && !!(this.shadowRoot!.activeElement && el.contains(this.shadowRoot!.activeElement));
     const r = (part ?? el).getBoundingClientRect();
-    this.anchor = { id: this.selected!, key: part?.dataset.sec, edge: typing ? 'bottom' : 'top', at: typing ? r.bottom : r.top };
+    this.anchor = { id: this.selected!, key: part?.dataset.sec, edge: typing ? 'bottom' : 'top', at: (typing ? r.bottom : r.top) - this.flyDy(this.selected!) };
     if (part) {
       const secs = [...el.querySelectorAll<HTMLElement>('[data-sec]')], i = secs.indexOf(part);
       const off = (s: HTMLElement) => ({ key: s.dataset.sec!, off: s.getBoundingClientRect().top - this.anchor!.at });
@@ -676,7 +683,7 @@ class TopicBoard extends LitElement {
     }
     const el = (this.anchor.key && sec(this.anchor.key)) || card;
     const r = el.getBoundingClientRect();
-    const y = this.anchor.frac !== undefined ? r.top + this.anchor.frac * r.height : this.anchor.edge === 'top' ? r.top : r.bottom;
+    const y = (this.anchor.frac !== undefined ? r.top + this.anchor.frac * r.height : this.anchor.edge === 'top' ? r.top : r.bottom) - this.flyDy(this.anchor.id);
     this.scrollToHold(y - this.anchor.at);
     this.heldAtY = scrollY;
   }
@@ -707,6 +714,39 @@ class TopicBoard extends LitElement {
     this.pads = new Map(this.cardEls().map((el) => [el.id, parseFloat(getComputedStyle(el).paddingTop)]));
   }
   private quietRender = false; // a view switch: everything is new on screen, nothing should grow or flash
+  // Reordering: every card that jumped to a new place (a priority changed, say) glides there from where it was
+  // drawn, on a curve (out to the left on the way down, to the right on the way up), behind the card you're
+  // holding, which stays put. `tops` is where each card was drawn before the render; `flights` the glides.
+  private tops = new Map<string, number>();
+  private flights = new Map<HTMLElement, Animation>();
+  // How far a card is currently drawn from its place (mid-glide): the scroll lock works on places, not drawings.
+  private flyDy(id: string) {
+    const el = this.shadowRoot?.getElementById(`card-${id}`);
+    if (!el || !this.flights.has(el)) return 0;
+    return new DOMMatrixReadOnly(getComputedStyle(el).transform).m42;
+  }
+  private glide(quiet: boolean) {
+    if (!ANIMATE_HEIGHTS || quiet || !this.tops.size) return;
+    const held = this.anchor ? `card-${this.anchor.id}` : null;
+    const els = this.cardEls().filter((el) => el.id !== held && !el.dataset.ghost && this.tops.has(el.id));
+    for (const el of els) this.flights.get(el)?.cancel(); // measure where each now sits
+    for (const el of els) {
+      const dy = this.tops.get(el.id)! - el.getBoundingClientRect().top;
+      if (Math.abs(dy) < 2) { this.flights.delete(el); el.style.zIndex = ''; continue; }
+      const side = dy < 0 ? -1 : 1; // moving down: out to the left; up: to the right
+      const reach = Math.min(90, Math.abs(dy) * 0.3);
+      const frames: Keyframe[] = [];
+      for (let i = 0; i <= 20; i++) {
+        const k = i / 20, e = EASE_LINEAR ? k : k < 0.5 ? 4 * k ** 3 : 1 - (-2 * k + 2) ** 3 / 2;
+        frames.push({ transform: `translate(${(side * reach * Math.sin(Math.PI * e)).toFixed(1)}px, ${(dy * (1 - e)).toFixed(1)}px)` });
+      }
+      el.style.zIndex = '1'; // above the cards it passes, below the held one (z-index 3)
+      const a = el.animate(frames, { duration: Math.max(HEIGHT_MS, 300) });
+      this.flights.set(el, a);
+      rec('glide', { card: el.id.slice(5), dy: Math.round(dy) });
+      a.onfinish = () => { if (this.flights.get(el) === a) { this.flights.delete(el); el.style.zIndex = ''; } };
+    }
+  }
   private animateHeights() {
     const quiet = this.quietRender; // a view switch: cards new to the view just appear; known ones still animate
     this.quietRender = false;
@@ -876,6 +916,7 @@ class TopicBoard extends LitElement {
     }
   }
   updated() {
+    const quiet = this.quietRender;
     // A box re-created with a draft in it (a card unfolded) gets its full height back.
     this.shadowRoot!.querySelectorAll('textarea').forEach((ta) => { if (ta.value && ta.scrollHeight > ta.clientHeight + 2) fit(ta); });
     this.stripeHeights();
@@ -907,6 +948,7 @@ class TopicBoard extends LitElement {
     if (below) below.style.height = `${this.bottomSpace}px`;
     this.giveBackBelow();
     this.keepInSight();
+    this.glide(quiet);
     // Everything but the selected card takes the agent's proposals as they come.
     for (const c of this.state.cards) {
       if (c.id === this.selected || this.taking.has(c.id)) continue;
@@ -954,6 +996,8 @@ class TopicBoard extends LitElement {
     }
     // A ghost is born at its card's full height (plus the gap its negative margin takes back), so the page
     // never sees it at nothing: at the bottom of the page, even one frame shorter makes the browser scroll up.
+    // Keyed: a card keeps its element when the order changes (so it can glide to its new place, see glide).
+    const key = (c: Card | { ghost: string }) => ('ghost' in c ? `ghost:${c.ghost}` : c.id);
     const item = (c: Card | { ghost: string }) => ('ghost' in c
       ? html`<article class="card ghost" id="card-${c.ghost}" data-ghost
           style="height: ${(this.leaving.get(c.ghost)?.h ?? 0) + 14}px; box-sizing: border-box; overflow-y: clip"></article>`
@@ -994,11 +1038,11 @@ class TopicBoard extends LitElement {
         ${this.dismissedView ? html`
           <h2 class="view-title">Dismissed cards</h2>
           <p class="view-note">Reply to one to bring it back to your board.</p>
-          ${this.dismissedList().length ? this.dismissedList().map((c) => this.card(c, true)) : html`<p class="view-note">Nothing dismissed yet.</p>`}` : html`
+          ${this.dismissedList().length ? repeat(this.dismissedList(), (c) => c.id, (c) => this.card(c, true)) : html`<p class="view-note">Nothing dismissed yet.</p>`}` : html`
           <div class="headroom"></div>
           ${this.starter()}
-          ${listed.map(item)}
-          ${listedSnoozed.length ? html`<h3 class="section">Snoozed</h3>${listedSnoozed.map(item)}` : nothing}`}
+          ${repeat(listed, key, item)}
+          ${listedSnoozed.length ? html`<h3 class="section">Snoozed</h3>${repeat(listedSnoozed, key, item)}` : nothing}`}
         <div id="bottom-space"></div>
       </main>`}`;
   }
@@ -1075,7 +1119,7 @@ class TopicBoard extends LitElement {
     rec('flash-picker');
     const on = { background: 'var(--fg)', color: 'var(--bg)', borderColor: 'var(--fg)', transform: 'scale(1.08)' };
     const off = { background: 'transparent', color: 'var(--muted)', borderColor: 'var(--line)', transform: 'scale(1)' };
-    pick?.animate([off, { ...on, offset: 0.25 }, { ...off, offset: 0.5 }, { ...on, offset: 0.75 }, off].map((k) => ({ ...k, easing: 'ease-in-out' })), 900);
+    pick?.animate([off, { ...on, offset: 0.5 }, off].map((k) => ({ ...k, easing: 'ease-in-out' })), 200);
   }
   // The delete confirmation (a modal over the board).
   declare confirmDelete: string | null;
@@ -1641,6 +1685,7 @@ class TopicBoard extends LitElement {
     main > .card:not(.starter):not(.turn):not(.proposed), main > .card.summarizing { opacity: .45; } /* summarizing is the agent working too */ /* agent's turn: dim, even under the mouse */
     /* Focused (hovered or typed in): a column of triangles down each side, pointing in. */
     .card { position: relative; }
+    .card.selected { z-index: 3; } /* gliding cards pass behind the one you're on */
     main.no-teeth .card::before, main.no-teeth .card::after { display: none; } /* Settings → Show scroll-lock teeth */
     .card.selected::before, .card.selected::after {
       content: ''; position: absolute; top: var(--teeth-top, 4px); height: var(--teeth-h, 0px); width: 7.5px;
@@ -1749,8 +1794,8 @@ class TopicBoard extends LitElement {
     /* Starts bright and fully opaque, then settles to the card's own look: a new card is the agent's to work on,
        so that's dimmed. */
     @keyframes card-flash { from { opacity: 1; background-color: color-mix(in srgb, var(--card-tint, var(--card)) 55%, var(--agent-line, #8a8a90)); } }
-    .agent-warn { display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 7px 0 4px; margin-right: 7px; border-radius: 5px;
-      font-size: 12px; font-weight: 600; vertical-align: 0; border: 1px solid #d99a2b; color: #d99a2b; }
+    .agent-warn { display: inline-flex; align-items: center; gap: 3px; height: 22px; box-sizing: border-box; padding: 0 7px 0 4px; margin-right: 7px; border-radius: 5px;
+      font-size: 12px; font-weight: 600; vertical-align: -1.5px; border: 1px solid #d99a2b; color: #d99a2b; }
     .agent-warn.bad { border-color: #e05252; color: #e05252; }
     .agent-warn .msym { font-size: 15px; }
     .corner.danger, .danger-btn { background: #c93c3c; color: #fff; border: 0; }
@@ -1767,7 +1812,7 @@ class TopicBoard extends LitElement {
     .card.ghost { padding: 0; border: 0; background: none; margin-top: -14px; pointer-events: none; } /* see closeGhosts */
     article { scroll-margin-top: 64px; }
     /* The new-topic box: dashed, and tinted with the chosen agent's colour (the colour the new card will be). */
-    .card.starter { background: var(--card-tint, none); border-style: dashed; padding: 8px 10px; }
+    .card.starter { background: var(--card-tint, none); border-style: dashed; padding: 8px 10px; margin-bottom: 14px; } /* twice the usual gap below it */
     .card.starter .reply { margin-top: 0; }
     .head { display: flex; align-items: flex-start; gap: 8px; min-height: 30px; }
     .head h2 { font-size: 15px; margin: 0; flex: 1; line-height: 24px; padding-top: 4px; }
@@ -1782,7 +1827,7 @@ class TopicBoard extends LitElement {
     @keyframes prio-blink { 50% { opacity: 0; } }
     /* Not ".agent": the thread's agent messages already have that class. */
     /* inline-block, not flex: its baseline is then its text's, so "Juniper" sits on the title's baseline. */
-    .agent-badge { display: inline-block; line-height: 20px; height: 22px; box-sizing: border-box; font-size: 12px; font-weight: 600;
+    .agent-badge { display: inline-block; vertical-align: 1.5px; line-height: 20px; height: 22px; box-sizing: border-box; font-size: 12px; font-weight: 600;
       padding: 0 7px 0 3px; border-radius: 5px; background: var(--agent-bg); color: var(--fg); border: 1px solid var(--agent-line); margin-right: 7px; }
     /* A project: icon only (its name is the tooltip). Coloured icons welcome; without one, a folder. */
     .project-badge { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px;
@@ -1815,13 +1860,14 @@ class TopicBoard extends LitElement {
     .menu .project-badge img, .menu .project-badge svg, .pick .project-badge img, .pick .project-badge svg { width: 20px; height: 20px; }
     .card.starter { border-color: var(--agent-line, var(--line)); }
     .reply button:disabled, .reply button.off { opacity: .4; cursor: not-allowed; }
-    /* A snoozed card wears a full-width white bar across its top saying until when. */
-    .snooze-bar { margin: -12px -14px 10px; padding: 4px 14px; border-radius: 8px 8px 0 0; background: #fff; color: #000;
+    /* A snoozed card wears a full-width bar across its top saying until when, in the text colour (white in the
+       dark theme, near-black in the light one) with the page colour on it. */
+    .snooze-bar { margin: -12px -14px 10px; padding: 4px 14px; border-radius: 8px 8px 0 0; background: var(--fg); color: var(--bg);
       font-size: 12px; font-weight: 600; }
     .card.collapsed .snooze-bar { margin: -4px -14px 4px; }
     .section { font-size: 13px; color: var(--muted); font-weight: 600; margin: 14px 0 0; }
     .when { font-size: 11.5px; color: var(--muted); opacity: .75; white-space: nowrap; }
-    .prio { font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+    .prio { vertical-align: 1.5px; font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
     .kind { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; padding: 2px 6px; border-radius: 4px;
       background: var(--chip); color: var(--muted); }
     .prio { font-size: 12px; color: var(--muted); }

@@ -41,6 +41,10 @@ survive plugin updates.
 
 ## 2. Register
 
+Already registered earlier in this session (say, `/card-mode`, then `/unmute-tui`,
+then `/card-mode` again)? Keep that key, name and colour; don't register again
+under a new name. Skip to giving the link and muting.
+
 Use the name the user already knows you by:
 - Inside a terminal multiplexer (`$TERMINAL_ID` set):
   `eval "$TERMINAL_CLI agent-name \"$TERMINAL_ID\""` — use that name
@@ -83,6 +87,10 @@ Bash, `run_in_background: true`, **not** a Monitor:
 ```bash
 board next --agent <key>
 ```
+
+If a `board next` you started earlier in this session is still running (check
+your background tasks), keep it and don't start another: two listeners split
+the user's events between them, so each sees only some.
 
 It waits until the user does something on one of your cards, prints it, and
 exits; that exit wakes you. **Start a new one every time one finishes**, before

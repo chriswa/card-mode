@@ -163,6 +163,22 @@ const TOKEN = (() => {
   }
   return token;
 })();
+// Inside the Card Mode iPhone app (card-mode-mobile), the page is told so: the app's user script sets
+// window.cardModeApp = { platform, board } before this runs, on every load (so the board's own reloads keep it);
+// ?app=ios&board=<name> does the same, for trying it in a browser. Embedded, the title is the board's name and
+// Settings shows which board this is and a way back to the app's boards list, in place of phone access (toggle and
+// QR code), which is for connecting a phone in the first place.
+const APP = (() => {
+  const w = (window as unknown as { cardModeApp?: { platform?: unknown; board?: unknown } }).cardModeApp;
+  if (w?.platform) return { platform: String(w.platform), board: String(w.board ?? '') };
+  const params = new URLSearchParams(location.search);
+  const platform = params.get('app');
+  return platform ? { platform, board: params.get('board') ?? '' } : null;
+})();
+// A message to the app's native side (WKWebView's script message handler `cardModeApp`).
+const toApp = (message: { type: string; [k: string]: unknown }) =>
+  (window as unknown as { webkit?: { messageHandlers?: { cardModeApp?: { postMessage(m: unknown): void } } } })
+    .webkit?.messageHandlers?.cardModeApp?.postMessage(message);
 const withToken = (url: string) => `${url}${url.includes('?') ? '&' : '?'}t=${encodeURIComponent(TOKEN)}`;
 
 const post = (url: string, body: unknown = {}) =>
@@ -1103,8 +1119,12 @@ class TopicBoard extends LitElement {
       <div class="tip" id="tip" role="tooltip"></div>
       ${this.deleteModal()}
       ${this.compactModal()}
-      <header class="bar ${this.barHidden ? 'gone' : ''}">
-        <h1><img class="logo" src="/favicon.svg" alt="">Card Mode</h1>
+      <header class="bar ${this.barHidden ? 'gone' : ''} ${APP ? 'app' : ''}">
+        <h1>${APP && !this.settingsOpen
+          // In the app the logo is what hides the top bar (phone width), in place of the caret; not from Settings.
+          ? html`<button class="logo-btn" data-tip="Hide the top bar" aria-label="Hide the top bar" aria-expanded="true"
+              @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => void this.toggleBar()}><img class="logo" src="/favicon.svg" alt=""></button>`
+          : html`<img class="logo" src="/favicon.svg" alt="">`}<span class="title-name">${APP?.board || 'Card Mode'}</span></h1>
         <span class="spacer"></span>
         <span class="bar-buttons">${this.settingsOpen ? nothing : html`
           ${(() => {
@@ -1129,6 +1149,9 @@ class TopicBoard extends LitElement {
       </header>
       ${(() => { // phone width only (CSS): hides and shows the top bar; sits in the bar's corner, floats once it's gone
         const hidden = this.barHidden || this.barLeaving, label = hidden ? 'Show the top bar' : 'Hide the top bar';
+        // In the app: no caret (the logo hides the bar); once it's gone, the menu button floats where the logo was.
+        if (APP) return hidden ? html`<button class="bar-toggle floating app-left" data-tip=${label} aria-label=${label} aria-expanded="false"
+          @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => void this.toggleBar()}><span class="msym">menu</span></button>` : nothing;
         return html`<button class="bar-toggle ${hidden ? 'floating' : ''}" data-tip=${label} aria-label=${label} aria-expanded=${hidden ? 'false' : 'true'}
           @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => void this.toggleBar()}><span class="msym">${hidden ? 'menu' : 'expand_less'}</span></button>`;
       })()}
@@ -1442,10 +1465,13 @@ class TopicBoard extends LitElement {
         <p class="muted">The code carries the board's key, so it stays hidden until you ask for it.</p>`;
     }
     return html`<section class="settings">
+      ${APP ? html`<h3>Board</h3>
+      <div class="row app-board">You're on <b>${APP.board || 'this board'}</b>.
+        <button class="quiet-pill switch-board" @click=${() => toApp({ type: 'switchBoard' })}>Switch board</button></div>` : html`
       <h3>On your phone</h3>
       ${toggle('lan', qrBlock)}
       ${phone?.lan ? nothing : html`<p class="muted">Off, the board only listens on this computer. On, it also listens on your
-        local network (plain HTTP, so only on networks you trust), and a QR code appears here for your phone.</p>`}
+        local network (plain HTTP, so only on networks you trust), and a QR code appears here for your phone.</p>`}`}
       <h3>Theme</h3>
       ${this.themePicker()}
       <h3>Cards</h3>
@@ -1920,7 +1946,8 @@ class TopicBoard extends LitElement {
     /* The filter rows live in the sticky top bar, so they stay in view while a filter is open. */
     .bar .filters { flex-basis: 100%; }
     .bar .filters .filter-bar:first-child { margin-top: 4px; }
-    .logo { width: 26px; height: 26px; }
+    .logo { width: 26px; height: 26px; flex: none; }
+    .logo-btn { display: flex; flex: none; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
     .spacer { flex: 1; }
     .pill { border-radius: 999px; padding: 4px 12px; background: var(--accent); color: var(--on-accent); border: 0; cursor: pointer; }
     main { display: flex; flex-direction: column; gap: 14px; margin-top: 14px; }
@@ -2291,6 +2318,12 @@ class TopicBoard extends LitElement {
       .bar-toggle .msym { font-size: 24px; }
       .bar-toggle.floating { background: var(--card); border-color: var(--line); color: var(--fg);
         box-shadow: 0 2px 8px rgba(0,0,0,.3); } /* the same shadow as the agent picker's */
+      /* In the app (APP): the title is the board's name and gives way to the buttons, cut short with an
+         ellipsis rather than wrapping; no caret, so no room kept for it; the menu button floats over the logo. */
+      .bar.app .spacer, .bar.app .bar-room { display: none; }
+      .bar.app h1 { flex: 1 1 0; min-width: 0; }
+      .bar.app h1 .title-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .bar-toggle.app-left { right: auto; left: max(calc(4px + env(safe-area-inset-left, 0px)), calc((100vw - 760px) / 2 + 4px)); }
     }
     /* Desktop: the top bar is a left sidebar (fixed, full height, scrolling on its own): logo and name, the
        buttons, then the filter list, always shown (so no funnel). The cards column stays centred in the room
@@ -2305,6 +2338,7 @@ class TopicBoard extends LitElement {
       .bar-buttons { position: fixed; top: 12px; right: 16px; z-index: 6; display: flex; gap: 4px; padding: 3px; border-radius: 9px;
         background: color-mix(in srgb, var(--bg) 88%, transparent); }
       .bar .spacer, .bar .funnel, .bar .filters, .bar .locked, .bar-room, .bar-toggle { display: none; } /* the sidebar never hides */
+      .logo-btn { pointer-events: none; cursor: default; } /* …so the app's logo hides nothing here */
       .side-filters { flex-basis: 100%; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 5px; margin-top: 14px; }
       .side-filters .chip { max-width: 100%; box-sizing: border-box; flex: none; }
       .side-filters .chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

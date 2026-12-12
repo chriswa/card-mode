@@ -123,6 +123,10 @@ const foldAllIcon = (expand: boolean) => svg`<svg viewBox="0 0 16 16" fill="none
   <path d="M4.5 2.5h8a1 1 0 0 1 1 1v8"/><rect x="2.5" y="4.5" width="9" height="9" rx="1"/>
   <path d="M4.8 9h4.4${expand ? 'M7 6.8v4.4' : ''}"/></svg>`;
 
+// A bin with a lid and ribs, for the Dismissed view (drawn like the funnel and fold-all icons).
+const trashIcon = svg`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round">
+  <path d="M2.3 4.2h11.4M6.1 4.2V2.5h3.8v1.7M3.7 4.2l.8 9.3a1 1 0 0 0 1 .9h5a1 1 0 0 0 1-.9l.8-9.3M6.6 6.8v5M9.4 6.8v5"/></svg>`;
+
 // An agent's icon, or its initial on a dot of its colour when it registered none.
 const agentIcon = (a?: Agent) => (a?.icon
   ? html`<img src=${withToken(`/icons/${a.key}.png`)} alt="">`
@@ -314,6 +318,9 @@ function flash(el: HTMLElement, grow = false) {
 
 // The reply box grows with its text, up to eight lines, then scrolls; and shrinks back.
 function fit(ta: HTMLTextAreaElement) {
+  // At phone width a box with text in it puts its buttons on a line of their own (CSS), which changes its
+  // width: so this comes before measuring.
+  ta.closest('form')?.toggleAttribute('data-text', !!ta.value);
   ta.style.height = 'auto';
   const line = parseFloat(getComputedStyle(ta).lineHeight) || 20;
   const pad = ta.offsetHeight - ta.clientHeight + parseFloat(getComputedStyle(ta).paddingTop) + parseFloat(getComputedStyle(ta).paddingBottom);
@@ -1067,7 +1074,7 @@ class TopicBoard extends LitElement {
           })()}
           <button class="fold-all-btn ${this.dismissedView ? 'inverted' : ''}" data-tip=${this.dismissedView ? 'Back to your board' : 'Dismissed cards'}
             aria-label="Dismissed cards" @pointerdown=${(e: Event) => e.preventDefault()}
-            @click=${() => this.showDismissed(!this.dismissedView)}><span class="msym bug">delete</span></button>
+            @click=${() => this.showDismissed(!this.dismissedView)}>${trashIcon}</button>
           ${this.bugAgent ? html`<button class="fold-all-btn" data-tip="Report a bug: sends the last 3 seconds of what happened on the page to ${this.bugAgent.name} (⌥B)" aria-label="Report a bug"
             @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => void this.reportBug()}><span class="msym bug">bug_report</span></button>` : nothing}
 `}
@@ -1668,7 +1675,7 @@ class TopicBoard extends LitElement {
         @pointerleave=${(e: PointerEvent) => { this.hovered = this.cardNear(e); this.section = null; this.refocus(); }}
         @pointerdown=${(e: PointerEvent) => this.clickLock('starter', e)}>
         <div class="starter-head" data-sec="head">${this.onlyAgent ? this.fixedAgent(this.onlyAgent) : this.agentPicker()}<h2>New Card</h2></div>
-        <form class="reply" data-sec="reply" @submit=${(e: Event) => { e.preventDefault(); void send(e); }}>
+        <form class="reply" data-sec="reply" ?data-text=${!!drafts.get('new')} @submit=${(e: Event) => { e.preventDefault(); void send(e); }}>
           <textarea rows="1" data-key="new" placeholder="Start a new topic…" .value=${drafts.get('new') ?? ''}
             @input=${(e: Event) => { const t = e.target as HTMLTextAreaElement; drafts.set('new', t.value); fit(t); }}
             @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(e); } }}></textarea>
@@ -1724,7 +1731,7 @@ class TopicBoard extends LitElement {
       ta.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     };
     return html`
-      <form class="reply" data-sec="reply" @submit=${(e: Event) => { e.preventDefault(); void send(false, e); }}>
+      <form class="reply" data-sec="reply" ?data-text=${!!drafts.get(c.id)} @submit=${(e: Event) => { e.preventDefault(); void send(false, e); }}>
         <textarea rows="1" data-key=${c.id} placeholder=${gone ? 'Reply to bring this back…' : yourTurn(c) ? 'Your turn — reply…' : ''}
           .value=${drafts.get(c.id) ?? ''}
           @input=${(e: Event) => { const t = e.target as HTMLTextAreaElement; drafts.set(c.id, t.value); fit(t); }}
@@ -1789,11 +1796,11 @@ class TopicBoard extends LitElement {
     .card.collapsed .fold-mark { transform: rotate(-90deg); }
     /* Collapse all / expand all, in the top bar. */
     .fold-all { display: flex; gap: 2px; }
-    .fold-all-btn { width: 26px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; cursor: pointer;
+    .fold-all-btn { width: 39px; height: 33px; padding: 0; border: 0; border-radius: 7px; background: none; cursor: pointer;
       color: var(--muted); display: flex; align-items: center; justify-content: center; }
     .fold-all-btn:hover { color: var(--fg); background: var(--card); }
-    .fold-all-btn svg { width: 16px; height: 16px; }
-    .fold-all-btn.gear .msym, .fold-all-btn .msym.bug { font-size: 19px; }
+    .fold-all-btn svg { width: 24px; height: 24px; }
+    .fold-all-btn.gear .msym, .fold-all-btn .msym.bug { font-size: 28px; }
     .fold-all-btn.inverted { background: var(--fg); color: var(--bg); }
     .fold-all-btn.active { color: var(--accent); } /* a project filter is on (row closed) */
     .filter-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
@@ -2023,6 +2030,28 @@ class TopicBoard extends LitElement {
       border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
     .reply button { border-radius: 6px; border: 0; padding: 0 12px; background: var(--accent); color: var(--on-accent); cursor: pointer; }
     .reply button.quiet, .corner.quiet { background: none; border: 1px solid var(--line); color: var(--fg); }
+    /* Phone width: the cards take (nearly) the whole width, and the title row and reply boxes rearrange
+       rather than squeeze. Desktop is untouched. */
+    @media (max-width: 600px) {
+      :host { padding: 0 7px 70vh; overflow-x: clip; } /* the teeth would poke past the window's edge */
+      .bar { margin: 0 -7px; padding: 10px 7px; gap: 4px; }
+      .bar h1 { margin-right: 4px; }
+      .fold-all-btn { width: 34px; }
+      /* The corner buttons share the title's line only while the whole title fits beside them; else a line
+         of their own below it, still at the right. The badges may wrap, and the title drops under them when
+         they leave it less than ~12em (beside them, it still hangs under its own first line). */
+      .head { flex-wrap: wrap; row-gap: 6px; }
+      .head h2 { flex: 1 1 auto; min-width: 0; }
+      .slot { margin-left: auto; }
+      .head h2 .title-hit { flex-wrap: wrap; }
+      .head h2 .badges { flex: 0 1 auto; flex-wrap: wrap; height: auto; min-height: 24px; row-gap: 4px; }
+      .head h2 .title-text { flex: 1 1 12em; }
+      .card > .stamp-btn, .card > .stamp, .card > .stamp-btn .stamp { width: 40px; height: 40px; }
+      .card > .stamp-btn, .card > .stamp { margin: -4px -4px 4px 8px; }
+      /* A reply box with something in it: the text gets the whole width, the buttons a line below it. */
+      .reply[data-text] { flex-wrap: wrap; justify-content: flex-end; }
+      .reply[data-text] textarea { flex-basis: 100%; }
+    }
   `;
 }
 customElements.define('topic-board', TopicBoard);

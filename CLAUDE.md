@@ -75,6 +75,11 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   for 2 min (read-but-unanswered is just work, not a warning). Disconnected agents can't receive new cards; their
   cards get a red Delete (modal confirm; `/api/user/deleteCard`, the only hard
   delete). Gone agents with no open cards are forgotten after 10 min.
+- **Forgotten working lines**: a card with `working` set that its agent hasn't touched (any
+  `/api/agent/<action>/<card>`) for 5 min gets one `stale-working` event in the agent's inbox (not
+  for disconnected agents), then nothing until the agent touches the card again. In memory only (the
+  clock starts at server start); `BOARD_STALE_WORKING_MS` overrides for testing. These events don't
+  count toward `unresponsive`.
 - **Context size per agent**: the hooks module reports `$.session.usage().context.tokens`
   after each main turn to `POST /api/agent/context` (board URL, token and agent key read from
   the link the skill gave the mute tool); in memory only; shown as "(125k)" on filter chips.
@@ -169,6 +174,12 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   close); the phone QR code lives there (no Phone button any more).
 - A new build (`app.js` changed) or a restarted server reloads the page by itself
   (`reloadPage`), with a "Reloaded with the latest changes" toast at the top.
+- **The live feed never goes stale silently** (`liveFeed` in client.ts): `/api/events` sends a `ping`
+  every 15s (`BOARD_PING_MS`). Silence for 40s, waking up (visibilitychange/pageshow) after a missed
+  ping, or a `/api/user/*` post the feed doesn't echo within 2.5s closes the EventSource and opens a
+  fresh one (full state first). A connection that died quietly (laptop asleep, network change) never
+  errors, so this is the only way out. Down for 3s+ (or a missed ping): a small "Reconnecting…" pill
+  at the bottom. Same `boot` on reconnect = no reload; a new one still reloads.
 - Top bar (phone width): logo + "Card Mode", spacer,
   collapse/expand-all, trash, bug, Settings gear (inverted while open). Hide working
   was removed. Teeth are off unless Settings → Show scroll-lock teeth.

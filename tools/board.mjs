@@ -42,6 +42,10 @@
 //   board url [--agent K]                            the link to give the user (it carries the board's token)
 //   board config [key [value]]                       list or set settings (lan true: reachable from a phone)
 //   board next                                       wait for the user's next events, print them, exit
+//        one line each: BOARD <type> on <card> "<title>" [<msg id>]: …   Types: new-topic, new-topic-and-dismiss,
+//        reply, reply-and-dismiss, revived, answer, summarize, dismissed, bug-report, and the board's own
+//        stale-working (a card still says --working but you haven't touched it for 5 minutes: reply, or
+//        refresh the line with board working; sent once until you touch the card again)
 //   board watch                                      the same, forever (for a Monitor)
 const PORT = Number(process.env.BOARD_PORT || 48231);
 const base = `http://127.0.0.1:${PORT}`;

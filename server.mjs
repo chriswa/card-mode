@@ -122,6 +122,9 @@ function broadcast() {
   const data = `data: ${JSON.stringify(publicState())}\n\n`;
   for (const res of streams) res.write(data);
 }
+// A keepalive on every page's stream. A connection that dies quietly (a laptop or phone asleep, a network
+// change) never errors on the page; hearing nothing for a while is how the page knows to reconnect.
+setInterval(() => { for (const res of streams) res.write('event: ping\ndata: \n\n'); }, Number(process.env.BOARD_PING_MS || 15000)).unref();
 
 // ---------- agents: alive or not ----------
 // An agent's listener (`board next`) long-polls its inbox, back to back: that's its heartbeat. Connected
@@ -139,7 +142,8 @@ function agentStatus(k) {
   if (!l.polls && t - Math.max(l.seen, l.acted) > 60000 && t > (l.busyUntil ?? 0)) return 'disconnected';
   // Something you sent has sat unread in its inbox for 2 minutes: it isn't picking up. (Read but not yet
   // answered is just an agent at work.)
-  const stuck = state.inbox.some((e) => e.agent === k && t - Date.parse(e.at) > 120000);
+  // (The board's own reminders don't count: an agent deep in a long job hasn't stopped listening to you.)
+  const stuck = state.inbox.some((e) => e.agent === k && e.type !== 'stale-working' && t - Date.parse(e.at) > 120000);
   return stuck ? 'unresponsive' : 'connected';
 }
 let lastStatuses = '';
@@ -185,9 +189,31 @@ setInterval(() => {
     }
     if (l.compactError && t - l.compactError.at > 2 * 60000) { delete l.compactError; expired = true; }
   }
+  staleWorking(t);
   const now = JSON.stringify(Object.keys(state.agents).map((k) => [k, agentStatus(k)]));
   if (now !== lastStatuses || expired) { lastStatuses = now; broadcast(); }
 }, 5000).unref();
+
+// A forgotten working line: a card still says the agent is on it, but the agent hasn't touched the card
+// (reply, working, propose…) for 5 minutes. Its inbox gets one `stale-working` event, so its listener wakes
+// it; not again until it touches the card (which restarts the clock). In memory only: after a restart the
+// clock starts from the restart. Agents that are disconnected aren't told (they'd find it on return, stale).
+const STALE_WORKING_MS = Number(process.env.BOARD_STALE_WORKING_MS || 5 * 60000);
+const touched = new Map(); // card id -> { at (ms), told }
+const touch = (c) => touched.set(c.id, { at: Date.now(), told: false });
+function staleWorking(t) {
+  for (const c of state.cards) {
+    if (c.dismissed || !c.working || !c.agent || !state.agents[c.agent]) continue;
+    const s = touched.get(c.id) ?? touched.set(c.id, { at: STARTED, told: false }).get(c.id);
+    if (s.told || t - s.at < STALE_WORKING_MS || agentStatus(c.agent) === 'disconnected') continue;
+    s.told = true;
+    const mins = Math.round(STALE_WORKING_MS / 60000);
+    const quiet = mins >= 1 ? `${mins} minute${mins === 1 ? '' : 's'}` : `${Math.round(STALE_WORKING_MS / 1000)} seconds`;
+    toAgent({ type: 'stale-working', card: c.id, title: c.title,
+      text: `still marked working ("${c.working}") with no update for ${quiet}: reply, or refresh the line with board working` });
+    note(`stale-working sent to ${c.agent} for ${c.id} (working "${c.working}")`);
+  }
+}
 
 // ---------- the agent's inbox ----------
 const waiters = [];
@@ -715,6 +741,7 @@ const server = http.createServer(async (req, res) => {
       const c = card(parts[3]);
       if (!c || !own(agent, parts[2])) return json(res, 404, { error: 'unknown' });
       if (c.agent) liveOf(c.agent).acted = Date.now();
+      touch(c);
       agent[parts[2]](c, b);
       changed();
       return json(res, 200, {});

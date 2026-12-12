@@ -181,8 +181,14 @@ const toApp = (message: { type: string; [k: string]: unknown }) =>
     .webkit?.messageHandlers?.cardModeApp?.postMessage(message);
 const withToken = (url: string) => `${url}${url.includes('?') ? '&' : '?'}t=${encodeURIComponent(TOKEN)}`;
 
-const post = (url: string, body: unknown = {}) =>
-  fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-card-mode-token': TOKEN }, body: JSON.stringify(body) });
+const post = (url: string, body: unknown = {}) => {
+  const sent = Date.now();
+  const r = fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-card-mode-token': TOKEN }, body: JSON.stringify(body) });
+  // Every user action changes the board, so the live feed should echo it within moments. If it doesn't, the
+  // feed has died quietly (the card you just made would never show): reconnect, which brings the whole state.
+  if (url.startsWith('/api/user/')) void r.then((res) => { if (res.ok) setTimeout(() => liveFeed.checkEcho(sent), 2500); }, () => {});
+  return r;
+};
 
 // A2UI Text is markdown; without a renderer it shows the raw ** and _.
 setMarkdownRenderer(renderMarkdown);
@@ -312,8 +318,77 @@ const checkBuild = async () => {
   const now = await fetchBuild();
   if (now !== undefined && build !== undefined && now !== build) reloadPage();
 };
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') void checkBuild(); });
-addEventListener('pageshow', (e) => { if (e.persisted) void checkBuild(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { void checkBuild(); liveFeed.wake(); } });
+addEventListener('pageshow', (e) => { if (e.persisted) { void checkBuild(); liveFeed.wake(); } });
+
+// The live feed (/api/events): the whole state first, then every change, a `ping` every 15s. A connection
+// can die without an error (a laptop or phone asleep, a network change, a proxy dropping it), leaving the
+// page frozen on old state. So: hearing nothing for 40s, waking up after missing a ping, or a user action
+// that the feed doesn't echo, closes it and opens a fresh one. While it's down for more than a few seconds,
+// a small "Reconnecting…" says what's on screen may be old. Reconnecting to the same server doesn't reload
+// the page; a new `boot` (the server restarted) still does.
+const liveFeed = (() => {
+  const SILENT_MS = 40000, MISSED_PING_MS = 20000, DOWN_MS = 3000;
+  let es: EventSource | null = null;
+  let started = 0; // when the page first opened it
+  let opened = 0; // when the current EventSource was made
+  let heard = 0; // when anything last arrived on it
+  let boot: string | undefined;
+  let onState: (s: string) => void = () => {};
+  let onLocked: () => void = () => {};
+  const note = document.createElement('div');
+  note.className = 'reconnecting';
+  note.textContent = 'Reconnecting…';
+  const showDown = (down: boolean) => {
+    if (down === note.isConnected) return;
+    rec('feed', { down });
+    if (down) document.body.append(note); else note.remove();
+  };
+  const isUp = () => !!es && es.readyState === EventSource.OPEN && Date.now() - heard < MISSED_PING_MS;
+  const heardNow = () => { heard = Date.now(); showDown(false); };
+  function open(why: string) {
+    rec('feed', { open: why });
+    es?.close();
+    const s = es = new EventSource(withToken('/api/events'));
+    opened = Date.now();
+    s.onopen = heardNow;
+    // A wrong or missing token: the stream can't open, and the board says how to get in.
+    s.onerror = async () => {
+      if (s !== es || s.readyState !== EventSource.CLOSED) return; // CONNECTING: the browser retries itself
+      const r = await fetch('/api/state', { headers: { 'x-card-mode-token': TOKEN } }).catch(() => null);
+      if (r?.status === 401) { onLocked(); s.close(); es = null; }
+    };
+    // A new build or a restarted server: reload straight away (drafts, scroll, focus and the rest are kept),
+    // with a toast saying so.
+    s.addEventListener('boot', (e) => {
+      heardNow();
+      const next = (e as MessageEvent).data;
+      if (boot && boot !== next) reloadPage();
+      boot = next;
+    });
+    s.addEventListener('reload', () => reloadPage());
+    s.addEventListener('ping', heardNow);
+    s.onmessage = (e) => { heardNow(); onState(e.data); };
+  }
+  const restart = (why: string) => { if (es || why === 'start') open(why); };
+  setInterval(() => {
+    if (!es) return; // never started, or locked out
+    const t = Date.now();
+    started ||= opened;
+    const quiet = t - Math.max(heard, opened);
+    if (es.readyState === EventSource.CLOSED && t - opened > 5000) restart('closed');
+    else if (quiet > SILENT_MS) restart(`silent ${Math.round(quiet / 1000)}s`);
+    showDown(!isUp() && t - started > DOWN_MS && t - heard > DOWN_MS);
+  }, 1000);
+  return {
+    start(state: (s: string) => void, locked: () => void) { onState = state; onLocked = locked; restart('start'); },
+    // The page came back (unlocked, switched to, out of the back-forward cache): if it missed a ping while
+    // away, its connection may be dead without knowing it.
+    wake() { if (es && !isUp()) restart('wake'); },
+    // A user action at `sent`: if nothing has arrived since, the feed missed the change.
+    checkEcho(sent: number) { if (es && heard < sent) restart('no echo'); },
+  };
+})();
 function reloadPage() {
   try { sessionStorage.setItem('reloadToast', '1'); } catch {}
   location.reload(); // pagehide saves the moment
@@ -572,26 +647,10 @@ class TopicBoard extends LitElement {
   connectedCallback() {
     super.connectedCallback();
     board = this;
-    const es = new EventSource(withToken('/api/events'));
-    // A wrong or missing token: the stream can't open, and the board says how to get in.
-    es.onerror = async () => {
-      if (es.readyState !== EventSource.CLOSED) return;
-      const r = await fetch('/api/state', { headers: { 'x-card-mode-token': TOKEN } }).catch(() => null);
-      if (r?.status === 401) this.locked = true;
-    };
-    // A new build or a restarted server: reload straight away (drafts, scroll, focus and the rest are kept),
-    // with a toast saying so.
-    let boot: string | undefined;
-    es.addEventListener('boot', (e) => {
-      const next = (e as MessageEvent).data;
-      if (boot && boot !== next) reloadPage();
-      boot = next;
-    });
-    es.addEventListener('reload', () => reloadPage());
-    es.onmessage = (e) => {
-      this.state = JSON.parse(e.data);
+    liveFeed.start((data) => {
+      this.state = JSON.parse(data);
       rec('state', { cards: this.state.cards.map((c) => `${c.id}${c.waiting ? '*' : ''}`).join(' ') });
-    };
+    }, () => { this.locked = true; });
   }
 
   // Whatever changes above the selected card, it stays where it is on screen: its top, or its

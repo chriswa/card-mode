@@ -62,13 +62,6 @@ Answer `y` to add the marketplace, then pick a scope (user scope makes it
 available everywhere). An installed plugin runs from a snapshot, so changes
 to it go nowhere; use one way or the other, not both.
 
-The repository is private, so first accept your invitation to it on GitHub,
-then make sure `git` on your machine can read it: either an SSH key GitHub
-knows (loaded in `ssh-agent`), or the GitHub CLI with
-`gh auth login` **and** `gh auth setup-git` (the second lets `git` use the
-login over HTTPS). Without that, the install fails with little explanation;
-`git ls-remote https://github.com/chriswa/card-mode` should list branches.
-
 ## Use
 
 In any Claude Code session, type:

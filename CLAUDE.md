@@ -53,8 +53,7 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
 - **Hacking flow**: the plugin cache is a snapshot, so developers symlink a
   clone into `~/.claude/skills/card-mode` (Claude Code loads a plugin from a
   skills folder that has `.claude-plugin/`, and hot-reloads its hooks module).
-  The owner's machine works this way: `~/.claude/skills/card-mode` →
-  `~/research/card-mode`.
+  The owner's machine works this way.
 
 ## Board model (non-obvious rules)
 
@@ -187,7 +186,7 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
 
 ## Elsewhere
 
-- Repo: private `github.com/chriswa/card-mode` (collaborator Chris-spare).
+- Repo: `github.com/chriswa/card-mode` (public).
   Commit as you go; the owner pushes when they say so.
-- Node's bundled time-zone data is stale on this machine (Vancouver is UTC-7
-  year-round); `board snooze` formats local time from the OS offset.
+- Node's bundled time-zone data can be stale (a zone that changed its rules
+  recently); `board snooze` and events.log format local time from the OS offset.

@@ -271,12 +271,11 @@ function fit(ta: HTMLTextAreaElement) {
 }
 
 class TopicBoard extends LitElement {
-  static properties = { state: { state: true }, stale: { state: true }, showGone: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, filterOpen: { state: true }, locked: { state: true }, settingsOpen: { state: true } };
+  static properties = { state: { state: true }, stale: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, filterOpen: { state: true }, locked: { state: true }, settingsOpen: { state: true } };
   // `declare`, not initialized fields: a class field would shadow Lit's reactive accessor.
   declare state: State;
   declare shown: Map<string, number>; // how many folded messages each card is showing
   declare stale: boolean; // a newer version of the page is available
-  declare showGone: boolean; // the recently dismissed section is open
   declare collapsed: Set<string>; // cards shown as just their title row
   declare selected: string | null; // the card under the mouse, or being typed in: it doesn't move
   declare locked: boolean; // the token is missing or wrong
@@ -288,6 +287,7 @@ class TopicBoard extends LitElement {
   declare projectFilter: string | null; // show only this project's cards (null: all)
   declare agentFilter: string | null; // show only this agent's cards, and send new ones to it (null: all)
   declare filterOpen: boolean; // the project filter row is showing
+  declare dismissedView: boolean; // the Dismissed view is showing instead of the board
   private shownCards: Card[] = []; // the cards on screen as of the last render (for the fold-all hotkey)
   declare pickerOpen: boolean; // the focus came from a click or a form control, not just the mouse passing
   private pinned: string | null = null; // a topic the user just started: on top until focus leaves it
@@ -299,7 +299,6 @@ class TopicBoard extends LitElement {
     this.state = { cards: [], order: [] };
     this.shown = new Map();
     this.stale = false;
-    try { this.showGone = !!localStorage.getItem('showGone'); } catch { this.showGone = false; }
     let saved: string[] = [];
     try { saved = JSON.parse(localStorage.getItem('collapsed') || '[]'); } catch {}
     this.collapsed = new Set(saved);
@@ -312,6 +311,7 @@ class TopicBoard extends LitElement {
     try { this.projectFilter = localStorage.getItem('projectFilter') || null; } catch { this.projectFilter = null; }
     try { this.agentFilter = localStorage.getItem('agentFilter') || null; } catch { this.agentFilter = null; }
     try { this.filterOpen = !!localStorage.getItem('filterOpen'); } catch { this.filterOpen = false; }
+    try { this.dismissedView = !!localStorage.getItem('dismissedView'); } catch { this.dismissedView = false; }
     // A click outside every card takes the cursor out of any reply box (which held its card).
     addEventListener('pointerdown', (e) => {
       if (e.composedPath().some((n) => n instanceof HTMLElement && n.tagName === 'ARTICLE' && n.id)) return;
@@ -624,7 +624,9 @@ class TopicBoard extends LitElement {
     this.heights = new Map(this.cardEls().map((el) => [el.id, el.getBoundingClientRect().height]));
     this.pads = new Map(this.cardEls().map((el) => [el.id, parseFloat(getComputedStyle(el).paddingTop)]));
   }
+  private quietRender = false; // a view switch: everything is new on screen, nothing should grow or flash
   private animateHeights() {
+    if (this.quietRender) { this.quietRender = false; return; }
     if (!ANIMATE_HEIGHTS || !this.heights.size) return; // the first render just appears
     const now = performance.now();
     for (const el of this.cardEls()) {
@@ -644,6 +646,12 @@ class TopicBoard extends LitElement {
         const from = this.startedFrom && performance.now() - this.startedFrom.at < 5000 ? this.startedFrom : undefined;
         if (from) { this.startedFrom = undefined; this.holdNew = { id: el.id.slice(5), at: from.replyBottom }; }
         before = from ? from.h : 0;
+        // A card an agent raised (not one you started here) flies in from the left, the way dismissed ones leave.
+        if (!from) {
+          const r = el.getBoundingClientRect();
+          el.animate([{ transform: `translateX(${-(r.right + 60)}px)` }, { transform: 'translateX(0)' }],
+            { duration: FLY_MS, easing: 'cubic-bezier(.1, .55, .45, 1)' });
+        }
       }
       el.style.height = '';
       el.style.paddingTop = el.style.paddingBottom = '';
@@ -848,6 +856,9 @@ class TopicBoard extends LitElement {
             return html`<button class="fold-all-btn" data-tip=${label} aria-label=${label} @pointerdown=${(e: Event) => e.preventDefault()}
               @click=${() => this.setCollapsed(shown, !allFolded)}>${foldAllIcon(allFolded)}</button>`;
           })()}
+          <button class="fold-all-btn ${this.dismissedView ? 'inverted' : ''}" data-tip=${this.dismissedView ? 'Back to your board' : 'Dismissed cards'}
+            aria-label="Dismissed cards" @pointerdown=${(e: Event) => e.preventDefault()}
+            @click=${() => this.showDismissed(!this.dismissedView)}><span class="msym bug">delete</span></button>
           <button class="fold-all-btn" data-tip="Report a bug: sends the last 3 seconds of what happened on the page to an agent (⌥B)" aria-label="Report a bug"
             @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => void this.reportBug()}><span class="msym bug">bug_report</span></button>
 `}
@@ -861,11 +872,14 @@ class TopicBoard extends LitElement {
       <main class=${this.state.settings?.teeth ? '' : 'no-teeth'} @pointermove=${(e: PointerEvent) => this.gapMove(e)}
         @pointerleave=${() => { if (!this.locked_) { this.hovered = null; this.section = null; this.refocus(); } }}>
         <div id="top-space"></div>
-        <div class="headroom"></div>
-        ${this.starter()}
-        ${listed.map((c) => ('ghost' in c ? html`<article class="card ghost" id="card-${c.ghost}" data-ghost></article>` : this.card(c)))}
-        ${shown.some(snoozed) ? html`<h3 class="section">Snoozed</h3>${shown.filter(snoozed).map((c) => this.card(c))}` : nothing}
-        ${this.graveyard()}
+        ${this.dismissedView ? html`
+          <h2 class="view-title">Dismissed cards</h2>
+          <p class="view-note">Reply to one to bring it back to your board.</p>
+          ${(this.state.dismissed ?? []).length ? (this.state.dismissed ?? []).map((c) => this.card(c, true)) : html`<p class="view-note">Nothing dismissed yet.</p>`}` : html`
+          <div class="headroom"></div>
+          ${this.starter()}
+          ${listed.map((c) => ('ghost' in c ? html`<article class="card ghost" id="card-${c.ghost}" data-ghost></article>` : this.card(c)))}
+          ${shown.some(snoozed) ? html`<h3 class="section">Snoozed</h3>${shown.filter(snoozed).map((c) => this.card(c))}` : nothing}`}
       </main>`}`;
   }
 
@@ -923,15 +937,47 @@ class TopicBoard extends LitElement {
   }
 
   // The last few dismissed cards, collapsed at the bottom; replying to one revives it.
-  graveyard() {
-    const gone = this.state.dismissed ?? [];
-    if (!gone.length) return nothing;
-    return html`
-      <section class="gone">
-        <button class="fold" @click=${() => { this.showGone = !this.showGone; try { localStorage.setItem('showGone', this.showGone ? '1' : ''); } catch {} }}>${this.showGone ? '▾' : '▸'} Recently dismissed</button>
-        ${this.showGone ? gone.map((c) => this.card(c, true)) : nothing}
-      </section>`;
+  // The Dismissed view (the trash button): its own page of dismissed cards. Kept across reloads.
+  showDismissed(on: boolean) {
+    this.quietRender = true;
+    this.dismissedView = on;
+    try { localStorage.setItem('dismissedView', on ? '1' : ''); } catch {}
+    this.locked_ = null; this.hovered = null; this.section = null;
+    this.refocus();
+    void this.updateComplete.then(() => scrollTo(0, 0));
   }
+  // You replied to a dismissed card in the Dismissed view: it's back on your board. Everything else in the
+  // Dismissed view flies off to the right, the board comes back with its cards flying in from the left, and
+  // the card you revived stays exactly where it is on screen (its reply box held), so you follow it home.
+  async reviveFlow(id: string, replyBottom: number) {
+    for (const el of this.cardEls()) {
+      if (el.id === `card-${id}`) continue;
+      const r = el.getBoundingClientRect();
+      if (r.bottom < 0 || r.top > innerHeight) continue;
+      this.flyOff(el.cloneNode(true) as HTMLElement, r);
+    }
+    for (let i = 0; i < 20 && !this.state.cards.some((c) => c.id === id); i++) await new Promise((r) => setTimeout(r, 50));
+    this.quietRender = true;
+    this.dismissedView = false;
+    try { localStorage.setItem('dismissedView', ''); } catch {}
+    this.pinned = id;
+    this.locked_ = { card: id, key: 'reply' };
+    await this.updateComplete;
+    this.anchor = { id, key: 'reply', edge: 'bottom', at: replyBottom };
+    this.heldAtY = scrollY;
+    this.hold();
+    const el = this.shadowRoot!.getElementById(`card-${id}`);
+    for (const other of this.cardEls()) {
+      if (other === el) continue;
+      const r = other.getBoundingClientRect();
+      if (r.bottom < 0 || r.top > innerHeight) continue;
+      other.animate([{ transform: `translateX(${-(r.right + 60)}px)` }, { transform: 'translateX(0)' }],
+        { duration: FLY_MS * 2, easing: 'cubic-bezier(.1, .55, .45, 1)' }); // ease-out: in fast, settling
+    }
+    this.locked_ = null;
+    el?.querySelector('textarea')?.focus({ preventScroll: true });
+  }
+
 
   // Typing somewhere: the selection is sticky, and the mouse passing over other cards doesn't move it.
   typing() { return this.shadowRoot?.activeElement?.tagName === 'TEXTAREA'; }
@@ -1337,11 +1383,15 @@ class TopicBoard extends LitElement {
     const send = async (dismiss: boolean, e: Event) => {
       const form = (e.target as HTMLElement).closest('form')!;
       const ta = form.querySelector('textarea')!;
+      // Bringing a dismissed card back from the Dismissed view: fly back to the board with it (reviveFlow).
+      const reviving = gone && this.dismissedView && !dismiss;
+      const replyBottom = form.getBoundingClientRect().bottom;
       await post(`/api/user/reply/${c.id}`, { text: ta.value, dismiss });
       ta.value = '';
       drafts.delete(ta.dataset.key!);
       fit(ta);
       if (dismiss) return;
+      if (reviving) { await this.reviveFlow(c.id, replyBottom); return; }
       // Ready for the next message: the box back in view, with the cursor in it.
       await this.updateComplete;
       ta.focus({ preventScroll: true });
@@ -1495,6 +1545,8 @@ class TopicBoard extends LitElement {
     /* Starts bright and fully opaque, then settles to the card's own look: a new card is the agent's to work on,
        so that's dimmed. */
     @keyframes card-flash { from { opacity: 1; background-color: color-mix(in srgb, var(--card-tint, var(--card)) 55%, var(--agent-line, #8a8a90)); } }
+    .view-title { font-size: 26px; margin: 22px 0 0; }
+    .view-note { color: var(--muted); margin: 0 0 6px; font-size: 14px; }
     .card.ghost { padding: 0; border: 0; background: none; margin-top: -14px; pointer-events: none; } /* see closeGhosts */
     article { scroll-margin-top: 64px; }
     /* The new-topic box: dashed, and tinted with the chosen agent's colour (the colour the new card will be). */

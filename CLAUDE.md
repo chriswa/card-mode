@@ -102,6 +102,12 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   row and Recently dismissed open). The moment (drafts, scroll, focus + selection,
   click-lock) is saved on `pagehide` to sessionStorage and restored (`saveMoment` /
   `afterReload`). Any new piece of UI state must join one of the two.
+- **Dismissed view** (trash button, kept across reloads): its own page of the last 50
+  dismissed cards. Replying to one revives it: the other dismissed cards fly off right,
+  the board's cards fly in from the left, and the revived card's reply box is held in
+  place so you "follow it home" (`reviveFlow`). View switches render quietly (no grow or
+  flash). Cards leave by flying right (`flyOff`, a clone; 100ms) and agent-raised ones
+  arrive from the left; the gap then closes (`closeGhosts`).
 - **Bug button** (top bar): the page keeps a 3-second flight recorder (`rec()` in
   client.ts: pointer, clicks, named keys only, focus, scroll, renders, anchors,
   holds, animations, state updates). The button posts it with a snapshot to

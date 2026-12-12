@@ -1097,8 +1097,8 @@ class TopicBoard extends LitElement {
         ${this.stamp(c, gone)}
         ${snoozed(c) ? html`<div class="snooze-bar" data-tip=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</div>` : nothing}
         <div class="head" data-sec="head">
-          <h2><span class="title-hit" @click=${(e: MouseEvent) => this.titleClick(c.id, e)}>${this.prioBadge(c)}${this.projectBadge(c)}${this.onlyAgent ? nothing : this.agentBadge(c.agent)}${(c.working || c.waiting || c.summarizing) && !gone
-            ? html`<span class="working-spin" data-tip=${c.working ? `Working: ${c.working}` : c.summarizing ? 'Summarizing' : 'Waiting for the agent'}>${refreshIcon}</span>` : nothing}${c.title || html`<span class="untitled">Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></h2>
+          <h2><span class="title-hit" @click=${(e: MouseEvent) => this.titleClick(c.id, e)}><span class="badges">${this.prioBadge(c)}${this.projectBadge(c)}${this.onlyAgent ? nothing : this.agentBadge(c.agent)}${(c.working || c.waiting || c.summarizing) && !gone
+            ? html`<span class="working-spin" data-tip=${c.working ? `Working: ${c.working}` : c.summarizing ? 'Summarizing' : 'Waiting for the agent'}>${refreshIcon}</span>` : nothing}</span><span class="title-text">${c.title || html`<span class="untitled">Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></span></h2>
           <span class="slot">${corner}</span>
         </div>
         ${this.collapsed.has(c.id) ? nothing : this.cardBody(c, gone, proposing, surface)}
@@ -1247,6 +1247,9 @@ class TopicBoard extends LitElement {
 
   clickLock(cardId: string, e: PointerEvent) {
     if ((e.target as Element).closest?.('.title-hit')) return; // folding isn't looking at it
+    // A click holds a card in place only while the teeth show you where the hold is (Settings); without
+    // them a lock you can't see is just confusing. Hovering and typing still hold.
+    if (!this.state.settings?.teeth) return;
     const part = (e.target as Element).closest?.('[data-sec]') as HTMLElement | null;
     this.locked_ = { card: cardId, key: part?.dataset.sec ?? null };
     this.refocus();
@@ -1621,7 +1624,7 @@ class TopicBoard extends LitElement {
       fit(ta);
       ta.blur();
       // A fresh New Card box: it fades in from nothing (what you wrote has moved on, or flown off).
-      if (ANIMATE_HEIGHTS) starterEl.animate([{ opacity: 0 }, { opacity: 1 }], { duration: HEIGHT_MS, easing: 'ease-out' });
+      if (ANIMATE_HEIGHTS) starterEl.animate([{ opacity: 0 }, { opacity: 1 }], { duration: HEIGHT_MS, easing: 'ease-in' }); // slow start, fast finish
       if (dismiss) { this.locked_ = null; this.refocus(); return; } // it went straight to Recently dismissed
       // Then put the cursor in the new card's reply box (it is right under the box, on top until you leave it).
       for (let i = 0; i < 20 && !this.shadowRoot!.getElementById(`card-${id}`); i++) await new Promise((r) => setTimeout(r, 50));
@@ -1896,6 +1899,11 @@ class TopicBoard extends LitElement {
       background: var(--fg); color: var(--bg); pointer-events: none; opacity: 0; transition: opacity .1s; white-space: pre-line; }
     .tip.on { opacity: 1; }
     .title-hit { cursor: pointer; } /* the title and its badges fold the card; the blank rest of the row doesn't */
+    /* A long title wraps under its own first line, not back under the badges. */
+    .head h2 .title-hit { display: inline-flex; align-items: flex-start; max-width: 100%; vertical-align: top; }
+    .head h2 .badges { display: inline-flex; align-items: center; height: 24px; flex: none; }
+    .head h2 .badges > * { vertical-align: 0; }
+    .head h2 .title-text { min-width: 0; }
     .agent-badge img { width: 18px; height: 18px; vertical-align: middle; margin: -2px 4px 0 0; }
     .pick img, .menu img { width: 20px; height: 20px; }
     .initial { display: inline-block; width: 16px; height: 16px; border-radius: 50%; color: #fff; font-size: 10px; font-weight: 700;

@@ -85,7 +85,7 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
 - **Sawtooth teeth** (dim) beside the anchored section: whole 12px
   teeth, min 1, centred on it. Hover = 4px gap; click-lock or typing =
   touching the card, with a short no-overshoot "bite" on every click. Click
-  outside cards unlocks. The gaps between cards belong to the nearer card.
+  outside cards unlocks. The click-lock exists only while Settings → Show scroll-lock teeth is on. The gaps between cards belong to the nearer card.
 - Folding: click the title or its badges (not the blank rest of the row, and
   not when the click is selecting text). A small dim triangle after the title (`.fold-mark`) shows the state (the old
   big triangle was removed for space). `.fold` is the class of the small text links in threads.

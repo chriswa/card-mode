@@ -457,7 +457,7 @@ function fit(ta: HTMLTextAreaElement) {
 }
 
 class TopicBoard extends LitElement {
-  static properties = { state: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, confirmCompact: { state: true }, qrShown: { state: true }, barHidden: { state: true }, barLeaving: { state: true }, locked: { state: true }, settingsOpen: { state: true } };
+  static properties = { state: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, confirmCompact: { state: true }, qrShown: { state: true }, qrVia: { state: true }, barHidden: { state: true }, barLeaving: { state: true }, locked: { state: true }, settingsOpen: { state: true } };
   // `declare`, not initialized fields: a class field would shadow Lit's reactive accessor.
   declare state: State;
   declare shown: Map<string, number>; // how many folded messages each card is showing
@@ -516,6 +516,7 @@ class TopicBoard extends LitElement {
     this.confirmDelete = null;
     this.confirmCompact = null;
     this.qrShown = false;
+    this.qrVia = 'tailscale';
     // A click outside every card takes the cursor out of any reply box (which held its card).
     addEventListener('pointerdown', (e) => {
       if (e.composedPath().some((n) => n instanceof HTMLElement && n.tagName === 'ARTICLE' && n.id)) return;
@@ -1309,6 +1310,7 @@ class TopicBoard extends LitElement {
   }
   // The delete confirmation (a modal over the board).
   declare confirmDelete: string | null;
+  declare qrVia: 'tailscale' | 'wifi'; // which address the phone QR code holds, when there are both
   declare qrShown: boolean; // the phone QR code in Settings is showing (hidden until asked for)
   deleteModal() {
     const id = this.confirmDelete;
@@ -1515,14 +1517,27 @@ class TopicBoard extends LitElement {
     const phone = st.connect;
     let qrBlock: unknown = nothing;
     if (phone?.lan && phone.urls.length) {
+      // Two kinds of address: the Wi-Fi one (home only) and the Tailscale one (100.64.0.0/10: anywhere, through
+      // a tailnet). With both, a switch picks which one the code holds, Tailscale first.
+      const tailscale = (u: string) => { const [a, b] = new URL(u).hostname.split('.').map(Number); return a === 100 && b >= 64 && b < 128; };
+      const ts = phone.urls.filter(tailscale), wifi = phone.urls.filter((u) => !tailscale(u));
+      const via = ts.length && wifi.length ? this.qrVia : ts.length ? 'tailscale' : 'wifi';
+      const pick = (via === 'tailscale' ? ts : wifi);
       const qr = qrcode(0, 'M');
-      qr.addData(phone.urls[0]!);
+      qr.addData(pick[0]!);
       qr.make();
+      const others = phone.urls.filter((u) => u !== pick[0]);
+      const sw = ts.length && wifi.length ? html`<div class="qr-via" role="radiogroup">
+          ${(['tailscale', 'wifi'] as const).map((v) => html`<button role="radio" aria-checked=${via === v} class=${via === v ? 'on' : ''}
+            @click=${() => { this.qrVia = v; }}>${v === 'tailscale' ? 'Tailscale' : 'Wi-Fi'}</button>`)}</div>` : nothing;
+      const how = via === 'tailscale'
+        ? html`Works anywhere, through Tailscale (${new URL(pick[0]!).hostname}). In the Card Mode app, scan it and pick a tailnet (New tailnet…, then sign in); the tailnet must let the phone reach this computer on port ${new URL(pick[0]!).port}.`
+        : html`Works on the same Wi-Fi (${new URL(pick[0]!).hostname}). Scan it with the phone's camera, or in the Card Mode app with no tailnet.`;
       // Behind a button: the code carries the board's key, and onlookers could scan it off the screen.
-      qrBlock = this.qrShown ? html`<div class="qr">${unsafeSVG(qr.createSvgTag({ cellSize: 5, margin: 2, scalable: true }))}</div>
+      qrBlock = this.qrShown ? html`${sw}<div class="qr">${unsafeSVG(qr.createSvgTag({ cellSize: 5, margin: 2, scalable: true }))}</div>
         <button class="quiet-pill qr-btn" @click=${() => { this.qrShown = false; }}>Hide QR code</button>
-        <p class="muted">Scan with your phone's camera (same Wi-Fi). The code carries the board's key: treat it like a password.
-        ${phone.urls.length > 1 ? html`Other addresses: ${phone.urls.slice(1).map((u) => new URL(u).host).join(', ')}.` : nothing}</p>`
+        <p class="muted">${how} The code carries the board's key: treat it like a password.
+        ${others.length ? html`Other addresses: ${others.map((u) => new URL(u).host).join(', ')}.` : nothing}</p>`
         : html`<button class="quiet-pill qr-btn" @click=${() => { this.qrShown = true; }}>Show QR code</button>
         <p class="muted">The code carries the board's key, so it stays hidden until you ask for it.</p>`;
     }
@@ -2186,6 +2201,9 @@ class TopicBoard extends LitElement {
     .locked { flex-basis: 100%; margin: 8px 0 4px; padding: 10px 14px; border-radius: 8px; background: #d1209a; color: #fff; font-weight: 600; }
     .locked code { color: #fff; background: rgb(0 0 0 / .2); }
     .sheet { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+    .qr-via { display: inline-flex; margin: 8px 0 4px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+    .qr-via button { font: inherit; font-size: 13px; padding: 4px 12px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+    .qr-via button.on { background: var(--btn-tonal, var(--line)); color: var(--fg); }
     .qr { width: 220px; height: 220px; background: #fff; border-radius: 8px; padding: 6px; }
     .qr svg { width: 100%; height: 100%; }
     .muted { color: var(--muted); font-size: 13px; margin: 0; }

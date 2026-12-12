@@ -637,7 +637,7 @@ class TopicBoard extends LitElement {
       let before = this.heights.get(el.id);
       if (before === undefined) {
         // A new card flashes: its background starts brighter (mixed toward its agent's colour) and eases back.
-        el.style.setProperty('--flash-ms', `${HEIGHT_MS}ms`);
+        el.style.setProperty('--flash-ms', `${HEIGHT_MS * 2}ms`); // 800ms at the normal speed
         el.removeAttribute('data-flash');
         void el.offsetWidth;
         el.setAttribute('data-flash', '');

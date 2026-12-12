@@ -1627,7 +1627,9 @@ class TopicBoard extends LitElement {
   // "No project".
   sideFilters() {
     const { projects, agents, loose, agentChip, projectChip, allChip } = this.filterModel();
-    const agentLines = (list: typeof agents) => (only ? [] : list).map(agentChip);
+    // Each agent on its own line under its project, joined to it by a drawn tree line (down the indent, then across).
+    const agentLines = (list: typeof agents) => (only ? [] : list).map((a, i, all) =>
+      html`<div class="tree-row ${i === all.length - 1 ? 'last' : ''}">${agentChip(a)}</div>`);
     return html`<nav class="side-filters">
       ${allChip}
       ${projects.map((p) => html`${projectChip(p)}${agentLines(agents.filter((a) => a.project === p))}`)}
@@ -2132,7 +2134,14 @@ class TopicBoard extends LitElement {
       .side-filters .chip { max-width: 100%; box-sizing: border-box; flex: none; }
       .side-filters .chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
       .side-filters .chip > :not(.chip-name) { flex: none; }
-      .side-filters .agent-chip { margin-left: 36px; max-width: calc(100% - 36px); } /* well in from their project: whose they are reads at a glance */
+      /* Agents well in from their project, joined to it by tree lines: a line down the indent from the project
+         and across to each agent; the last one's line turns the corner (rounded) instead of carrying on. */
+      .side-filters .tree-row { --tree-line: color-mix(in srgb, var(--muted) 55%, var(--bg)); position: relative; box-sizing: border-box; width: 100%; padding-left: 36px; display: flex; }
+      .side-filters .tree-row .agent-chip { max-width: 100%; }
+      .side-filters .tree-row::before { content: ''; position: absolute; left: 18px; top: -6px; bottom: -1px; border-left: 1.5px solid var(--tree-line); }
+      .side-filters .tree-row::after { content: ''; position: absolute; left: 18px; top: 50%; width: 14px; border-top: 1.5px solid var(--tree-line); }
+      .side-filters .tree-row.last::before { bottom: auto; height: calc(50% + 6px); border-bottom: 1.5px solid var(--tree-line); border-bottom-left-radius: 7px; width: 14px; }
+      .side-filters .tree-row.last::after { display: none; }
       .side-filters .agent-chip.off { opacity: .5; }
       .side-filters > .chip:not(.agent-chip, .all), .side-filters .filter-none { margin-top: 7px; }
       .side-filters .filter-none { padding: 0 2px; height: 26px; }

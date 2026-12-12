@@ -324,7 +324,9 @@ class TopicBoard extends LitElement {
     this.bottomSpace -= give;
     below.style.height = `${this.bottomSpace}px`;
   }
-  private anchor?: { id: string; key?: string; edge: 'top' | 'bottom'; at: number; frac?: number };
+  // near: the card's other sections, nearest first (those below, then those above), each with its offset from
+  // `at`: if the held one disappears (a thread folded away), the nearest that's still there is held instead.
+  private anchor?: { id: string; key?: string; edge: 'top' | 'bottom'; at: number; frac?: number; near?: { key: string; off: number }[] };
   constructor() {
     super();
     this.state = { cards: [], order: [] };
@@ -503,6 +505,10 @@ class TopicBoard extends LitElement {
     rec('render', { changed: [...changed.keys()].join(','), selected: this.selected, hovered: this.hovered, section: this.section, locked: this.locked_ });
     this.catchLeavers();
     this.measureHeights();
+    // Until the new heights are locked in (updated), keep the page from getting shorter: measuring the new
+    // layout would otherwise let the browser pull the scroll up (a card shrank under you), a jump.
+    const below = this.shadowRoot?.getElementById('bottom-space');
+    if (below) below.style.height = `${this.bottomSpace + document.documentElement.scrollHeight}px`;
     this.heldAtY = scrollY; // the anchor below is measured now
     if (changed.has('selected') && this.pinned && changed.get('selected') === this.pinned && this.selected !== this.pinned) this.pinned = null;
     if (changed.has('selected')) this.frozenPriority = this.state.cards.find((c) => c.id === this.selected)?.priority;
@@ -520,7 +526,12 @@ class TopicBoard extends LitElement {
     const typing = part?.dataset.sec === 'reply' && !!(this.shadowRoot!.activeElement && el.contains(this.shadowRoot!.activeElement));
     const r = (part ?? el).getBoundingClientRect();
     this.anchor = { id: this.selected!, key: part?.dataset.sec, edge: typing ? 'bottom' : 'top', at: typing ? r.bottom : r.top };
-    rec('anchor', { ...this.anchor, locked: this.locked_, sticky: this.sticky });
+    if (part) {
+      const secs = [...el.querySelectorAll<HTMLElement>('[data-sec]')], i = secs.indexOf(part);
+      const off = (s: HTMLElement) => ({ key: s.dataset.sec!, off: s.getBoundingClientRect().top - this.anchor!.at });
+      this.anchor.near = [...secs.slice(i + 1).map(off), ...secs.slice(0, Math.max(0, i)).reverse().map(off)];
+    }
+    rec('anchor', { ...this.anchor, near: this.anchor.near?.length, locked: this.locked_, sticky: this.sticky });
   }
 
   private restored = false;
@@ -645,9 +656,16 @@ class TopicBoard extends LitElement {
     // shorter at the bottom, and that's exactly the drift to undo.
     if (this.heldAtY !== undefined && scrollY !== this.heldAtY && performance.now() - lastUserScroll < 400) this.anchor.at -= scrollY - this.heldAtY;
     const card = this.shadowRoot!.getElementById(`card-${this.anchor.id}`);
-    // The part that was held; if it has gone (a message folded away), the card itself.
-    const el = card && ((this.anchor.key && card.querySelector<HTMLElement>(`[data-sec="${CSS.escape(this.anchor.key)}"]`)) || card);
-    if (!el) return;
+    if (!card) return;
+    const sec = (key: string) => card.querySelector<HTMLElement>(`[data-sec="${CSS.escape(key)}"]`);
+    // The part that was held; if it has gone (a message folded away), the nearest part still there, kept
+    // where it is now (so what's beside it on screen stays put); else the card itself.
+    if (this.anchor.key && !sec(this.anchor.key)) {
+      const n = this.anchor.near?.find((x) => sec(x.key));
+      rec('anchor-gone', { key: this.anchor.key, to: n?.key ?? 'card' });
+      if (n) this.anchor = { id: this.anchor.id, key: n.key, edge: 'top', at: this.anchor.at + n.off };
+    }
+    const el = (this.anchor.key && sec(this.anchor.key)) || card;
     const r = el.getBoundingClientRect();
     const y = this.anchor.frac !== undefined ? r.top + this.anchor.frac * r.height : this.anchor.edge === 'top' ? r.top : r.bottom;
     this.scrollToHold(y - this.anchor.at);
@@ -824,6 +842,21 @@ class TopicBoard extends LitElement {
     this.hold();
     this.stripeHeights(); // the title row moves within the card as padding eases
     if (this.anims.size) this.frame = requestAnimationFrame((t2) => this.step(t2));
+    else this.keepInSight();
+  }
+  // Never leave you in an empty stretch of page: when the cards have moved away from the window (a card
+  // shrank, and you were holding a spot below it), scroll so at least a tenth of the window shows them.
+  private keepInSight() {
+    const main = this.shadowRoot?.querySelector('main');
+    if (!main || this.anims.size) return;
+    const content = [...main.children].filter((el) => !['top-space', 'bottom-space'].includes(el.id) && !el.classList.contains('headroom'));
+    if (!content.length) return;
+    const top = content[0]!.getBoundingClientRect().top, bottom = content.at(-1)!.getBoundingClientRect().bottom;
+    const margin = innerHeight * 0.1;
+    const by = bottom < margin ? bottom - margin : top > innerHeight - margin ? top - (innerHeight - margin) : 0;
+    if (Math.abs(by) < 1) return;
+    rec('keep-in-sight', { by: Math.round(by), y: Math.round(scrollY) });
+    scrollBy({ top: by, behavior: 'smooth' });
   }
 
   private stripeHeights() {
@@ -834,7 +867,6 @@ class TopicBoard extends LitElement {
     }
   }
   updated() {
-    this.giveBackBelow();
     // A box re-created with a draft in it (a card unfolded) gets its full height back.
     this.shadowRoot!.querySelectorAll('textarea').forEach((ta) => { if (ta.value && ta.scrollHeight > ta.clientHeight + 2) fit(ta); });
     this.stripeHeights();
@@ -861,6 +893,11 @@ class TopicBoard extends LitElement {
       spacer.style.height = '0px';
       scrollBy(0, -give);
     }
+    // The heights are locked and the hold is done: drop the padding added in willUpdate.
+    const below = this.shadowRoot!.getElementById('bottom-space');
+    if (below) below.style.height = `${this.bottomSpace}px`;
+    this.giveBackBelow();
+    this.keepInSight();
     // Everything but the selected card takes the agent's proposals as they come.
     for (const c of this.state.cards) {
       if (c.id === this.selected || this.taking.has(c.id)) continue;

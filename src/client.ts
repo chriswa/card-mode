@@ -730,11 +730,19 @@ class TopicBoard extends LitElement {
     const held = this.anchor ? `card-${this.anchor.id}` : null;
     const els = this.cardEls().filter((el) => el.id !== held && !el.dataset.ghost && this.tops.has(el.id));
     for (const el of els) this.flights.get(el)?.cancel(); // measure where each now sits
+    // Where every card was and is (the held one too: cards pass it), to see who overtakes whom.
+    const moves = this.cardEls().filter((el) => !el.dataset.ghost && this.tops.has(el.id))
+      .map((el) => { const now = el.getBoundingClientRect().top; return { id: el.id, was: this.tops.get(el.id)!, now, dy: this.tops.get(el.id)! - now }; });
+    // A card swings out to the side only if it overtakes another card on the way (the one travelling further
+    // of a pair that swapped places; on a tie, the one going up). Cards just making room slide straight.
+    const overtakes = (m: (typeof moves)[number]) => moves.some((o) => o !== m && (m.was < o.was) !== (m.now < o.now)
+      && (Math.abs(m.dy) > Math.abs(o.dy) + 1 || (Math.abs(Math.abs(m.dy) - Math.abs(o.dy)) <= 1 && m.dy > 0)));
     for (const el of els) {
-      const dy = this.tops.get(el.id)! - el.getBoundingClientRect().top;
+      const m = moves.find((x) => x.id === el.id)!;
+      const dy = m.dy;
       if (Math.abs(dy) < 2) { this.flights.delete(el); el.style.zIndex = ''; continue; }
       const side = dy < 0 ? -1 : 1; // moving down: out to the left; up: to the right
-      const reach = Math.min(90, Math.abs(dy) * 0.3);
+      const reach = overtakes(m) ? Math.min(90, Math.abs(dy) * 0.3) : 0;
       const frames: Keyframe[] = [];
       for (let i = 0; i <= 20; i++) {
         const k = i / 20, e = EASE_LINEAR ? k : k < 0.5 ? 4 * k ** 3 : 1 - (-2 * k + 2) ** 3 / 2;

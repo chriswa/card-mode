@@ -2134,6 +2134,8 @@ class TopicBoard extends LitElement {
       .bar { margin: 0 -7px; padding: 10px 7px; gap: 4px; }
       .bar h1 { margin-right: 4px; }
       .fold-all-btn { width: 30px; }
+      /* iOS zooms the page into any text field under 16px when it's focused: keep the boxes at 16px here. */
+      textarea, input[type="text"], input:not([type]) { font-size: 16px; }
       /* Cards: less room between their edge and the messages (8px, not 14), and what's tied to that edge with it. */
       main > .card:not(.starter):not(.ghost) { padding-left: 8px; padding-right: 8px; }
       .snooze-bar, .card.collapsed .snooze-bar { margin-left: -8px; margin-right: -8px; padding-left: 8px; padding-right: 8px; }

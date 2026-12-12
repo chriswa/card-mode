@@ -1542,7 +1542,7 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
     .card.collapsed .snooze-bar { margin: -4px -14px 4px; }
     .section { font-size: 13px; color: var(--muted); font-weight: 600; margin: 14px 0 0; }
     .when { font-size: 11.5px; color: var(--muted); opacity: .75; white-space: nowrap; }
-    .prio { vertical-align: 1.5px; font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+    .prio { vertical-align: 1.5px; font-size: 11px; padding: 1px 2px; border-radius: 4px; border: 1px solid transparent; color: var(--muted); white-space: nowrap; } /* no outline until you edit it */
     .kind { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; padding: 2px 6px; border-radius: 4px;
       background: var(--chip); color: var(--muted); }
     .prio { font-size: 12px; color: var(--muted); }

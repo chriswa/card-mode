@@ -742,7 +742,9 @@ class TopicBoard extends LitElement {
       const dy = m.dy;
       if (Math.abs(dy) < 2) { this.flights.delete(el); el.style.zIndex = ''; continue; }
       const side = dy < 0 ? -1 : 1; // moving down: out to the left; up: to the right
-      const reach = overtakes(m) ? Math.min(90, Math.abs(dy) * 0.3) : 0;
+      // How far out: half the distance travelled, up to the edge of the window on that side.
+      const box = el.getBoundingClientRect(), room = Math.max(0, (side < 0 ? box.left : innerWidth - box.right) - 8);
+      const reach = overtakes(m) ? Math.min(room, Math.abs(dy) * 0.5) : 0;
       const frames: Keyframe[] = [];
       for (let i = 0; i <= 20; i++) {
         const k = i / 20, e = EASE_LINEAR ? k : k < 0.5 ? 4 * k ** 3 : 1 - (-2 * k + 2) ** 3 / 2;

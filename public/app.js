@@ -1515,8 +1515,8 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
     .danger-btn { height: 32px; padding: 0 14px; border-radius: 6px; font: inherit; font-size: 13px; cursor: pointer; }
     .menu li.off { opacity: .5; cursor: not-allowed; }
     .menu li.off .off-icon { margin-left: auto; font-size: 16px; color: #e05252; }
-    .modal-back { position: fixed; inset: 0; z-index: 20; background: rgb(0 0 0 / .45); display: flex; align-items: center; justify-content: center; }
-    .modal { width: min(440px, calc(100vw - 32px)); padding: 18px 20px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); }
+    .modal-back { position: fixed; inset: 0; z-index: 20; background: rgb(0 0 0 / .78); backdrop-filter: blur(2px); display: flex; align-items: center; justify-content: center; }
+    .modal { width: min(440px, calc(100vw - 32px)); padding: 18px 20px; border-radius: 12px; background: var(--card); border: 2px solid rgb(255 255 255 / .9); box-shadow: 0 12px 40px rgb(0 0 0 / .5); }
     .modal h3 { margin: 0 0 8px; font-size: 17px; }
     .modal p { margin: 0 0 16px; font-size: 14px; line-height: 1.45; }
     .modal-buttons { display: flex; justify-content: flex-end; gap: 8px; }

@@ -594,6 +594,14 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, {});
     }
     if (url.pathname === '/api/agent/cards') return json(res, 200, state.cards);
+    // The manifest, asked for with the key: its start address carries the key (after the #), so an installed
+    // or home-screen copy of the page can open the board. Without the key, the plain one.
+    if (url.pathname === '/manifest.webmanifest' && url.searchParams.has('t') && authorized(req, url)) {
+      const m = JSON.parse(fs.readFileSync(path.join(ROOT, 'public', 'manifest.webmanifest'), 'utf8'));
+      m.start_url = `/#t=${encodeURIComponent(TOKEN)}`;
+      res.writeHead(200, { 'content-type': MIME['.webmanifest'], 'cache-control': 'no-store' });
+      return res.end(JSON.stringify(m));
+    }
     // static
     const file = path.join(ROOT, 'public', url.pathname === '/' ? 'index.html' : url.pathname);
     if (!file.startsWith(path.join(ROOT, 'public')) || !fs.existsSync(file)) { res.writeHead(404); return res.end('not found'); }

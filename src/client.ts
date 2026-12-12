@@ -131,19 +131,26 @@ const agentIcon = (a?: Agent) => (a?.icon
 // ?agent=juniper shows one agent's cards; without it, everyone's.
 const only = new URLSearchParams(location.search).get('agent');
 
-// The board's token: from the link an agent gave (?t=…), then remembered in this browser. Every API
-// call carries it; the link is cleaned of it so it doesn't linger in history or get copied around.
+// The board's token: from the link an agent gave (?t=…, or #t=…), else remembered in this browser. Every
+// API call carries it. The address keeps it after the # (never sent to the server, nor in a Referer):
+// a phone's "Add to Home Screen" saves the address, and a home-screen app has storage of its own, so the
+// key has to travel in the link. The manifest's start address carries it too (see below).
 const TOKEN = (() => {
   const params = new URLSearchParams(location.search);
-  const fromLink = params.get('t');
-  if (fromLink) {
-    try { localStorage.setItem('cardModeToken', fromLink); } catch {}
+  const hash = new URLSearchParams(location.hash.slice(1));
+  let token = params.get('t') || hash.get('t') || '';
+  if (token) { try { localStorage.setItem('cardModeToken', token); } catch {} }
+  else { try { token = localStorage.getItem('cardModeToken') ?? ''; } catch {} }
+  if (token && (params.has('t') || hash.get('t') !== token)) {
     params.delete('t');
-    history.replaceState(null, '', location.pathname + (params.size ? `?${params}` : '') + location.hash);
-    return fromLink;
+    hash.set('t', token);
+    history.replaceState(null, '', location.pathname + (params.size ? `?${params}` : '') + `#${hash}`);
   }
-  try { return localStorage.getItem('cardModeToken') ?? ''; } catch { return ''; }
+  return token;
 })();
+// Installing the page as an app (Android, desktop) starts it at the manifest's start address: ask for the
+// copy of the manifest that carries the key (the server only hands it over to someone who has the key).
+if (TOKEN) document.querySelector('link[rel="manifest"]')?.setAttribute('href', `/manifest.webmanifest?t=${encodeURIComponent(TOKEN)}`);
 const withToken = (url: string) => `${url}${url.includes('?') ? '&' : '?'}t=${encodeURIComponent(TOKEN)}`;
 
 const post = (url: string, body: unknown = {}) =>

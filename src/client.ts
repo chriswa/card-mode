@@ -824,6 +824,7 @@ class TopicBoard extends LitElement {
       el.style.height = `${before}px`;
     }
     for (const el of this.anims.keys()) if (!el.isConnected) this.anims.delete(el);
+    this.clipPinned();
     if (this.anims.size && !this.frame) this.frame = requestAnimationFrame((t) => this.step(t));
   }
   // A card being dismissed flies off to the right: before the render that removes it, copy it as it looks
@@ -909,6 +910,7 @@ class TopicBoard extends LitElement {
     }
     this.hold();
     this.stripeHeights(); // the title row moves within the card as padding eases
+    this.clipPinned();
     if (this.anims.size) this.frame = requestAnimationFrame((t2) => this.step(t2));
     else this.keepInSight();
   }
@@ -927,6 +929,18 @@ class TopicBoard extends LitElement {
     scrollBy({ top: by, behavior: 'smooth' });
   }
 
+  // A card's top wins over its bottom: while a short, animating card has its reply box pinned to its bottom
+  // edge, the box never covers the title row; whatever part of it would is cut away.
+  private clipPinned() {
+    for (const el of this.cardEls()) {
+      const form = el.querySelector<HTMLElement>(':scope > form.reply');
+      if (!form) continue;
+      if (!el.hasAttribute('data-growing')) { if (form.style.clipPath) form.style.clipPath = ''; continue; }
+      const head = el.querySelector<HTMLElement>(':scope > .head');
+      const over = head ? head.getBoundingClientRect().bottom - form.getBoundingClientRect().top : 0;
+      form.style.clipPath = over > 0 ? `inset(${over.toFixed(1)}px 0 0 0)` : '';
+    }
+  }
   private stripeHeights() {
     for (const el of this.cardEls()) {
       if (!el.classList.contains('proposed')) continue;
@@ -1982,7 +1996,7 @@ class TopicBoard extends LitElement {
     /* While a card's height animates, its reply box stays pinned to the card's bottom edge and the
        content above is revealed (or hidden) behind it. */
     .card[data-growing] > form.reply { position: absolute; left: 0; right: 0; bottom: 0; margin: 0; padding: 8px 14px 12px;
-      background: var(--card-tint, var(--card)); border-radius: 0 0 9px 9px; z-index: 1; } /* covers the whole strip to the card's edges */
+      background-color: inherit; border-radius: 0 0 9px 9px; z-index: 1; } /* covers the whole strip to the card's edges, in the card's own (maybe dimmed) colour */
     .reply { align-items: flex-end; }
     .reply button { height: 32px; }
     .reply textarea { flex: 1; resize: none; overflow-y: hidden; box-sizing: border-box; font: inherit; line-height: 20px; min-height: 32px; padding: 5px 8px; border-radius: 6px;

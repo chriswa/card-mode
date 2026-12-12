@@ -100,14 +100,14 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   in the top bar (⌥F too), left of the Settings gear. **Desktop** (wider than 600px): no funnel; the filter is always
   shown in the sidebar under the buttons, as a list: "All projects", each project on its own line with its
   agents one per line indented below it, "No project" for the rest (`sideFilters()`; same data and clicks
-  as the funnel's rows, from `filterModel()`; `filterOpen` does nothing there). **Phone width**: a funnel opens rows (open until the browser
-  first closes them; inside the sticky top bar): "All projects" (clears both filters), then a grid row per
+  as the phone's rows, from `filterModel()`). **Phone width**: rows always shown inside the sticky top bar
+  (no funnel; the bar itself can be hidden): "All projects" (clears both filters), then a grid row per
   project: its chip (icon + name) in the first column, its agents' chips wrapping in the second (so wrapped
   ones indent past the project chip); agents without a project get a "No project" row; disconnected agents
   are dimmed but still pickable. Picking a project shows its cards; picking an agent shows only its cards (its
   project too) and fixes the new-card box's recipient to it (`onlyAgent`: the URL's `?agent=`, else this).
-  The choice is kept per browser (localStorage `projectFilter` / `agentFilter`), and the funnel turns
-  accent-coloured while a filter is on with the rows closed (closing the rows resets both filters).
+  Tapping the picked project or agent again goes back to all projects. The choice is kept per browser
+  (localStorage `projectFilter` / `agentFilter`).
 - Title row order: P-badge (not P5), project badge (hidden while a project or
   agent filter is on), agent badge (hidden under `?agent=` or an agent filter; its
   disconnected/no-response warning still shows), title … buttons; the stamp floats top right. Times
@@ -165,7 +165,7 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
 - A new build (`app.js` changed) or a restarted server reloads the page by itself
   (`reloadPage`), with a "Reloaded with the latest changes" toast at the top.
 - Top bar (phone width): logo + "Card Mode", spacer,
-  funnel, collapse/expand-all, trash, bug, Settings gear (inverted while open). Hide working
+  collapse/expand-all, trash, bug, Settings gear (inverted while open). Hide working
   was removed. Teeth are off unless Settings → Show scroll-lock teeth.
 - **Hiding the phone's top bar** (`toggleBar`): a round button fixed in the bar's top-right corner
   (`.bar-toggle`, outside the header; the bar keeps a `.bar-room` gap for it) slides the bar up and drops it

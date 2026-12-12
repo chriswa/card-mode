@@ -96,13 +96,13 @@ of the board (pick which agent it's for).
 
 On a computer the controls live in a sidebar on the left: the logo, the
 buttons below, and under them the filter, always shown. On a phone they're a
-bar across the top, and the filter opens from a funnel button; the round button
+bar across the top, with the filter always shown under it; the round button
 in the bar's corner hides the bar so the cards get the whole screen (tap it
 again to bring the bar back).
 
 - **Filter**: show one project's cards or one agent's: "All projects", then
-  each project with its agents under it (on a phone, beside it, behind the
-  funnel). With an agent picked, new cards go to that agent.
+  each project with its agents under it (on a phone, beside it). With an agent
+  picked, new cards go to that agent. Tap the picked one again for all projects.
 - **Fold all / unfold all** (⌥F): folds every card you can see to its title
   row, or opens them all. Click a card's title to fold just that one.
 - **Trash**: the Dismissed view, a page of your recently dismissed cards. Reply

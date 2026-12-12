@@ -119,10 +119,6 @@ const COG_PATH = (() => {
 })();
 const refreshIcon = html`<svg class="cog" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" stroke="currentColor" stroke-width="1" stroke-linejoin="round" d=${COG_PATH}></path></svg>`;
 
-// A funnel, for the project filter.
-const funnelIcon = svg`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round">
-  <path d="M2 3h12l-4.6 5.4v4.1l-2.8 1.4V8.4z"/></svg>`;
-
 // Collapse all / expand all, the way VS Code draws them: a stack of boxes with a minus or a plus.
 const foldAllIcon = (expand: boolean) => svg`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3">
   <path d="M4.5 2.5h8a1 1 0 0 1 1 1v8"/><rect x="2.5" y="4.5" width="9" height="9" rx="1"/>
@@ -361,7 +357,7 @@ function fit(ta: HTMLTextAreaElement) {
 }
 
 class TopicBoard extends LitElement {
-  static properties = { state: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, qrShown: { state: true }, filterOpen: { state: true }, barHidden: { state: true }, barLeaving: { state: true }, locked: { state: true }, settingsOpen: { state: true } };
+  static properties = { state: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, qrShown: { state: true }, barHidden: { state: true }, barLeaving: { state: true }, locked: { state: true }, settingsOpen: { state: true } };
   // `declare`, not initialized fields: a class field would shadow Lit's reactive accessor.
   declare state: State;
   declare shown: Map<string, number>; // how many folded messages each card is showing
@@ -375,7 +371,6 @@ class TopicBoard extends LitElement {
   declare starterAgent: string | null; // who the next new topic goes to
   declare projectFilter: string | null; // show only this project's cards (null: all)
   declare agentFilter: string | null; // show only this agent's cards, and send new ones to it (null: all)
-  declare filterOpen: boolean; // the project filter row is showing
   declare barHidden: boolean; // phone width: the top bar is hidden (the floating button brings it back)
   declare barLeaving: boolean; // it is sliding away (still in the layout until it has gone)
   declare dismissedView: boolean; // the Dismissed view is showing instead of the board
@@ -415,7 +410,6 @@ class TopicBoard extends LitElement {
     try { this.projectFilter = localStorage.getItem('projectFilter') || null; } catch { this.projectFilter = null; }
     try { this.agentFilter = localStorage.getItem('agentFilter') || null; } catch { this.agentFilter = null; }
     // Open unless this browser has closed it (never chosen: open).
-    try { this.filterOpen = localStorage.getItem('filterOpen') !== ''; } catch { this.filterOpen = true; }
     try { this.dismissedView = !!localStorage.getItem('dismissedView'); } catch { this.dismissedView = false; }
     try { this.barHidden = !!localStorage.getItem('barHidden'); } catch { this.barHidden = false; }
     this.barLeaving = false;
@@ -1103,9 +1097,6 @@ class TopicBoard extends LitElement {
         <h1><img class="logo" src="/favicon.svg" alt="">Card Mode</h1>
         <span class="spacer"></span>
         ${this.settingsOpen ? nothing : html`
-          <button class="fold-all-btn filter-btn funnel ${this.filterOpen ? 'inverted' : this.projectFilter || this.agentFilter ? 'active' : ''}"
-            data-tip=${this.projectFilter || this.agentFilter ? `Showing ${[this.projectFilter, this.state.agents?.[this.agentFilter ?? '']?.name].filter(Boolean).join(' · ')} only` : 'Filter by project or agent'} aria-label="Filter by project or agent"
-            @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => this.toggleFilters()}>${funnelIcon}</button>
           ${(() => {
             // One button: "+" (expand all) while every card shown is folded; otherwise "−" (collapse all).
             const allFolded = shown.length > 0 && shown.every((c) => this.collapsed.has(c.id));
@@ -1122,7 +1113,7 @@ class TopicBoard extends LitElement {
         <button class="fold-all-btn gear ${this.settingsOpen ? 'inverted' : ''}" data-tip="Settings" aria-label="Settings"
           @click=${() => this.toggleSettings()}><span class="msym">settings</span></button>
         <span class="bar-room"></span>
-        ${this.filterOpen && !this.settingsOpen ? html`<div class="filters">${this.filterBar()}</div>` : nothing}
+        ${!this.settingsOpen ? html`<div class="filters">${this.filterBar()}</div>` : nothing}
         ${this.settingsOpen ? nothing : this.sideFilters()}
         ${this.locked ? lockedNote : nothing}
       </header>
@@ -1602,16 +1593,6 @@ class TopicBoard extends LitElement {
       : svg`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 6.5a1.5 1.5 0 0 1 1.5-1.5h4.6l2 2.2h8.4A1.5 1.5 0 0 1 21 8.7v9.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/></svg>`}</span>`;
   }
 
-  // Which cards to show: all, one project's, or one agent's. Rows under the top bar, opened by the funnel.
-  // The funnel opens the filter rows; closing them drops the filters too (back to all projects, all agents).
-  toggleFilters() {
-    this.filterOpen = !this.filterOpen;
-    if (!this.filterOpen) { this.projectFilter = null; this.agentFilter = null; }
-    try {
-      localStorage.setItem('filterOpen', this.filterOpen ? '1' : '');
-      if (!this.filterOpen) { localStorage.setItem('projectFilter', ''); localStorage.setItem('agentFilter', ''); }
-    } catch {}
-  }
   // Phone width: the top bar slides up and goes (no room kept for it: the cards get the whole screen), or
   // comes back sliding down. It's sticky, over the cards, so only the moment it leaves or joins the layout
   // shifts anything, and that render holds what you're looking at like any other (willUpdate/hold). Kept per
@@ -1675,10 +1656,10 @@ class TopicBoard extends LitElement {
     const agentChip = (a: (typeof agents)[number]) => html`<button
       class="chip agent-chip ${this.agentFilter === a.key ? 'on' : ''} ${a.status === 'disconnected' ? 'off' : ''}" style=${themeStyle(a)}
       data-tip=${a.status === 'disconnected' ? 'Disconnected: its listener stopped' : nothing}
-      @click=${() => set(a.project ?? null, a.key)}>${agentIcon(a)}<span class="chip-name">${a.name}</span>${a.context === undefined ? nothing
+      @click=${() => (this.agentFilter === a.key ? set(null, null) : set(a.project ?? null, a.key))}>${agentIcon(a)}<span class="chip-name">${a.name}</span>${a.context === undefined ? nothing
         : html`<span class="ctx" data-tip=${`${a.name}'s context: ${a.context.toLocaleString()} tokens`}>(${Math.round(a.context / 1000)}k)</span>`}</button>`;
     const projectChip = (p: string) => html`<button class="chip ${this.projectFilter === p && !this.agentFilter ? 'on' : ''}"
-      @click=${() => set(p, null)}>${this.projectMark(p)}<span class="chip-name">${p}</span></button>`;
+      @click=${() => (this.projectFilter === p && !this.agentFilter ? set(null, null) : set(p, null))}>${this.projectMark(p)}<span class="chip-name">${p}</span></button>`;
     const allChip = html`<button class="chip all ${this.projectFilter || this.agentFilter ? '' : 'on'}" @click=${() => set(null, null)}>All projects</button>`;
     return { projects: [...names].sort(), agents, loose: agents.filter((a) => !a.project), agentChip, projectChip, allChip };
   }

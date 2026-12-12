@@ -154,7 +154,8 @@ Rules:
    background task, and keep your own turns short: read the event, start the work,
    re-arm `board next`. While a card's work runs, say what's happening with
    `board working <card> "<what>"` (it shows on the card's waiting line, no
-   message), and reply when it's done.
+   message), and update it as the work moves along (started, built, held back
+   and why, landing), so a long wait explains itself. Reply when it's done.
 
 ## A2UI on cards
 

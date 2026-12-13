@@ -711,7 +711,7 @@ const server = http.createServer(async (req, res) => {
         for (const e of state.inbox) if (e.agent === from) e.agent = key;
         const oldIcon = path.join(ICONS, `${from}.png`);
         if (!b.icon && state.agents[from].icon && fs.existsSync(oldIcon)) { fs.mkdirSync(ICONS, { recursive: true }); fs.renameSync(oldIcon, path.join(ICONS, `${key}.png`)); movedIcon = true; }
-        if (live.has(from)) { live.set(key, live.get(from)); live.delete(from); }
+        if (live.has(from)) { if (!live.has(key)) live.set(key, live.get(from)); live.delete(from); } // the new name's own listener wins
         if (state.agents[from].context && !state.agents[key]) state.agents[key] = { context: state.agents[from].context };
         if (b.project === undefined && !project) project = state.agents[from].project;
         note(`renamed agent ${from} to ${key}`);

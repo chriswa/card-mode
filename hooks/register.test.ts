@@ -76,6 +76,34 @@ test('after a turn the board hears the context usage, as the agent the mute link
   expect(JSON.parse(sent[0]?.init.body)).toEqual({ agent: 'juniper', tokens: 125432 })
 })
 
+test("the report carries the session's directory, for the board's forks and projects", async ($, on) => {
+  const sent: any[] = []
+  reporting(on, sent)
+  on('session.cwd', () => ({ value: '/Users/me/proj' }))
+  await $.session.start({ cwd: '/Users/me/proj', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__card-mode__mute_text_output', url: 'http://127.0.0.1:48231/?t=tok&agent=juniper' } as any)
+  await settle()
+  sent.length = 0
+  await $.turn.complete(turn)
+  await settle()
+  expect(JSON.parse(sent[0]?.init.body)).toEqual({ agent: 'juniper', tokens: 125432, cwd: '/Users/me/proj' })
+})
+
+test('with no context figure yet, the directory is still reported', async ($, on) => {
+  const sent: any[] = []
+  engine(on, [])
+  on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200000 }, rateLimits: [] } }))
+  on('session.cwd', () => ({ value: '/Users/me/proj' }))
+  on('http.fetch', (_: unknown, e: any) => { sent.push(e); return { value: { status: 200, ok: true, headers: {}, text: '{}' } } })
+  on('turn.complete', (_: unknown, e: any) => ({ text: e.answer }))
+  await $.session.start({ cwd: '/Users/me/proj', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__card-mode__mute_text_output', url: 'http://127.0.0.1:48231/?t=tok&agent=juniper' } as any)
+  await settle()
+  const reports = sent.filter(e => String(e.url).endsWith('/api/agent/context'))
+  expect(reports.length).toBe(1)
+  expect(JSON.parse(reports[0]?.init.body)).toEqual({ agent: 'juniper', cwd: '/Users/me/proj' })
+})
+
 test("a subagent's turn reports nothing, nor does a link without the token", async ($, on) => {
   const sent: any[] = []
   reporting(on, sent)

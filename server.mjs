@@ -112,7 +112,10 @@ function publicState() {
     ...((liveOf(k).context ?? a.context) !== undefined ? { context: liveOf(k).context ?? a.context } : {}), ...(a.icon ? { iconV: iconV(k) } : {}),
     ...(liveOf(k).compact ? { compact: liveOf(k).compact.phase } : {}), ...(liveOf(k).compactError ? { compactError: liveOf(k).compactError.text } : {}),
     ...(asking(k) ? { asking: { tool: liveOf(k).asking.tool, ...(liveOf(k).asking.summary ? { summary: liveOf(k).asking.summary } : {}), since: new Date(liveOf(k).asking.since).toISOString() } } : {}) }]));
-  return { cards: state.cards.filter((c) => !c.dismissed), order: state.order, dismissed, agents: agentsOut, projects: state.projects ?? {},
+  // attach: how to reach the agent's terminal, from the spawner's registry (an agent the board started).
+  const attachBy = spawnedAttach();
+  for (const a of Object.values(agentsOut)) if (a.session && attachBy.has(a.session)) a.attach = attachBy.get(a.session);
+  return { cards: state.cards.filter((c) => !c.dismissed), order: state.order, dismissed, agents: agentsOut, projects: state.projects ?? {}, home: os.homedir(),
     settings: { cardIcons: config.cardIcons === true, teeth: config.teeth === true, bugAgent: settingValue('bugAgent') }, stamping: [...drawing] };
 }
 
@@ -484,6 +487,65 @@ function restartSoon() {
   }, 200);
 }
 
+// ---------- spawning agents from the board ----------
+// The page's New agent form and fork buttons run a spawner: `<data>/spawn` (~/.card-mode/spawn) if it is an
+// executable file, else the built-in tmux one in spawn/. Contract (spawn/README.md): `spawn --dir <dir>
+// [--project <name>] [--name <agent>] [--fork <claude-session-id>]`, exit 0 = started (stdout shown), else
+// stderr is the error. Fire and forget: the new session registers itself through /card-mode.
+const SPAWN_OVERRIDE = path.join(DATA_DIR, 'spawn');
+const SPAWN_BUILTIN = path.join(ROOT, 'spawn', 'spawn.mjs');
+function spawner() {
+  try { if (fs.statSync(SPAWN_OVERRIDE).isFile()) { fs.accessSync(SPAWN_OVERRIDE, fs.constants.X_OK); return { cmd: SPAWN_OVERRIDE, pre: [], own: true }; } } catch {}
+  return { cmd: process.execPath, pre: [SPAWN_BUILTIN], own: false };
+}
+function runSpawner(args, cwd) {
+  const s = spawner();
+  return new Promise((resolve) => execFile(s.cmd, [...s.pre, ...args], { cwd, timeout: 60000, maxBuffer: 1 << 20, env: process.env },
+    (err, stdout, stderr) => resolve(err ? { ok: false, error: String(stderr || '').trim() || (err.killed ? 'the spawner timed out' : `the spawner failed (${err.code ?? err.message})`) }
+      : { ok: true, output: String(stdout).trim() })));
+}
+// The built-in spawner's registry (spawned.json): which tmux session holds which Claude session, for the page's
+// "copy the attach command" button. A replacement spawner may write the same file. Re-read when it changes.
+let spawnedCache = { mtime: -1, map: new Map() };
+function spawnedAttach() {
+  const f = path.join(DATA_DIR, 'spawned.json');
+  let mtime = 0;
+  try { mtime = fs.statSync(f).mtimeMs; } catch {}
+  if (mtime !== spawnedCache.mtime) {
+    let list = [];
+    try { list = mtime ? JSON.parse(fs.readFileSync(f, 'utf8')) : []; } catch {}
+    spawnedCache = { mtime, map: new Map((Array.isArray(list) ? list : []).filter((e) => e?.session && e.attach).map((e) => [String(e.session), String(e.attach)])) };
+  }
+  return spawnedCache.map;
+}
+const expandHome = (p) => String(p).replace(/^~(?=\/|$)/, os.homedir());
+// The directory form's completion: the subdirectories that continue what's typed (`~` for home), and whether
+// what's typed is a directory already.
+function listDirs(typed) {
+  const full = expandHome(typed);
+  const exists = !!typed && path.isAbsolute(full) && !!fs.statSync(full, { throwIfNoEntry: false })?.isDirectory();
+  if (!path.isAbsolute(full)) return { exists: false, dirs: [] };
+  const parent = full.endsWith('/') ? full : path.dirname(full) + '/';
+  const prefix = full.endsWith('/') ? '' : path.basename(full);
+  const shown = typed.slice(0, typed.length - prefix.length); // what's typed up to the last slash, as typed
+  let dirs = [];
+  try {
+    dirs = fs.readdirSync(parent, { withFileTypes: true })
+      .filter((d) => d.name.startsWith(prefix) && (prefix.startsWith('.') || !d.name.startsWith('.'))
+        && (d.isDirectory() || (d.isSymbolicLink() && fs.statSync(path.join(parent, d.name), { throwIfNoEntry: false })?.isDirectory())))
+      .map((d) => `${shown}${d.name}/`).sort().slice(0, 50);
+  } catch {}
+  return { exists, dirs };
+}
+// After a reboot, the built-in spawner brings back the sessions it started (a replacement looks after its own).
+setTimeout(() => {
+  if (spawner().own || !fs.existsSync(path.join(DATA_DIR, 'spawned.json'))) return;
+  execFile(process.execPath, [SPAWN_BUILTIN, 'revive'], { timeout: 120000, env: process.env }, (err, stdout, stderr) => {
+    for (const line of String(stdout).trim().split('\n').filter(Boolean)) note(`spawner: ${line}`);
+    if (err) note(`spawner revive failed: ${String(stderr || err.message).trim()}`);
+  });
+}, Number(process.env.BOARD_REVIVE_DELAY_MS ?? 3000)).unref();
+
 // ---------- HTTP ----------
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.map': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 const MAX_BODY = 2 * 1024 * 1024; // icons are the largest thing posted
@@ -582,9 +644,40 @@ const server = http.createServer(async (req, res) => {
       req.on('close', () => streams.delete(res));
       return;
     }
+    // The New agent form's directory box: completion and a does-it-exist check (/api/dirs?path=~/re).
+    if (url.pathname === '/api/dirs' && req.method === 'GET') return json(res, 200, listDirs(url.searchParams.get('path') ?? ''));
     // /api/user/<action>/<card?>
     if (parts[0] === 'api' && parts[1] === 'user' && req.method === 'POST') {
       const b = await body(req);
+      // Start a new agent (the New agent form), or fork one (`fork`: the agent's key; its session, directory and
+      // project are used). Runs the spawner (runSpawner) and says how it went.
+      if (parts[2] === 'spawn') {
+        const name = b.name ? String(b.name).trim() : '';
+        if (name && !/^[A-Za-z][A-Za-z0-9 _-]{0,29}$/.test(name)) return json(res, 400, { error: 'an agent name is letters, digits, spaces, - or _ (up to 30), starting with a letter' });
+        let dir, project = b.project ? String(b.project).trim() : '', fork;
+        if (project && !/^[\w. -]{1,40}$/.test(project)) return json(res, 400, { error: 'a project name is letters, digits, spaces, ., - or _ (up to 40)' });
+        if (b.fork !== undefined) {
+          const a = typeof b.fork === 'string' && Object.hasOwn(state.agents, b.fork) ? state.agents[b.fork] : null;
+          if (!a) return json(res, 404, { error: 'unknown agent' });
+          if (!a.session) return json(res, 400, { error: `${a.name}'s Claude session id isn't known (it registered without one)` });
+          fork = a.session;
+          project = a.project ?? '';
+          dir = a.cwd ?? state.projects?.[project]?.dir;
+          if (!dir) return json(res, 400, { error: `${a.name}'s directory isn't known yet` });
+        } else {
+          if (!b.dir) return json(res, 400, { error: 'choose a project or a directory' });
+          dir = path.resolve(expandHome(String(b.dir)));
+          if (!fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return json(res, 400, { error: `no such directory: ${dir}` });
+          project ||= path.basename(dir);
+        }
+        const args = ['--dir', dir, ...(project ? ['--project', project] : []), ...(name ? ['--name', name] : []), ...(fork ? ['--fork', fork] : [])];
+        const r = await runSpawner(args, dir);
+        note(`spawn ${r.ok ? 'started' : 'failed'}: ${args.join(' ')}${r.ok ? (r.output ? ` (${r.output.split('\n')[0]})` : '') : `: ${r.error}`}`);
+        if (!r.ok) return json(res, 500, { error: r.error });
+        // A new project's directory is the one it was started in.
+        if (project && !state.projects?.[project]?.dir) { state.projects ??= {}; state.projects[project] = { ...state.projects[project], name: project, dir }; changed(); }
+        return json(res, 200, { ok: true, output: r.output });
+      }
       if (parts[2] === 'restamp') { // draw this card's stamp again (the user clicked it)
         const c = card(parts[3]);
         if (!c) return json(res, 404, { error: 'unknown' });
@@ -723,12 +816,13 @@ const server = http.createServer(async (req, res) => {
         if (live.has(from)) { if (!live.has(key)) live.set(key, live.get(from)); live.delete(from); } // the new name's own listener wins
         if (state.agents[from].context && !state.agents[key]) state.agents[key] = { context: state.agents[from].context };
         if (b.project === undefined && !project) project = state.agents[from].project;
+        if (state.agents[from].cwd && !state.agents[key]?.cwd) state.agents[key] = { ...state.agents[key], cwd: state.agents[from].cwd };
         note(`renamed agent ${from} to ${key}`);
         delete state.agents[from];
       }
       const prev = state.agents[key];
       state.agents[key] = { key, name: b.name, color: b.color || 'blue', icon: !!b.icon || movedIcon || !!prev?.icon,
-        ...(project ? { project } : {}), ...(prev?.context ? { context: prev.context } : {}), ...(session ? { session } : {}) };
+        ...(project ? { project } : {}), ...(prev?.context ? { context: prev.context } : {}), ...(prev?.cwd ? { cwd: prev.cwd } : {}), ...(session ? { session } : {}) };
       // Registering is a sign of life: a new agent must not count as quiet since the board started (it would be
       // forgotten within seconds, before it has made a card or started listening).
       { const l = liveOf(key); l.seen = l.acted = Date.now(); delete l.left; }
@@ -749,9 +843,11 @@ const server = http.createServer(async (req, res) => {
         if (String(b.png).length > 300000) return json(res, 400, { error: 'PNG too big (keep it under 200 KB)' });
         icon = `data:image/png;base64,${String(b.png).replace(/[^A-Za-z0-9+/=]/g, '')}`;
       }
+      // dir: the project's directory (absolute), where the New agent form starts its agents.
+      if (b.dir !== undefined && (typeof b.dir !== 'string' || !path.isAbsolute(b.dir))) return json(res, 400, { error: 'dir must be an absolute path' });
       state.projects ??= {};
       if (b.clear) delete state.projects[name];
-      else state.projects[name] = { name, ...(icon ? { icon } : state.projects[name]?.icon ? { icon: state.projects[name].icon } : {}) };
+      else state.projects[name] = { ...state.projects[name], name, ...(icon ? { icon } : {}), ...(b.dir ? { dir: path.resolve(b.dir) } : {}) };
       changed();
       return json(res, 200, {});
     }
@@ -788,10 +884,18 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/agent/context' && req.method === 'POST') {
       const b = await body(req);
       if (typeof b.agent !== 'string' || !Object.hasOwn(state.agents, b.agent)) return json(res, 404, { error: 'unknown agent' });
-      if (!Number.isFinite(b.tokens) || b.tokens < 0) return json(res, 400, { error: 'tokens must be a number' });
-      const l = liveOf(b.agent), tokens = Math.round(b.tokens);
+      const hasTokens = b.tokens !== undefined;
+      if (hasTokens && (!Number.isFinite(b.tokens) || b.tokens < 0)) return json(res, 400, { error: 'tokens must be a number' });
+      if (b.cwd !== undefined && (typeof b.cwd !== 'string' || !path.isAbsolute(b.cwd) || b.cwd.length > 1000)) return json(res, 400, { error: 'cwd must be an absolute path' });
+      if (!hasTokens && b.cwd === undefined) return json(res, 400, { error: 'tokens or cwd required' });
+      const a = state.agents[b.agent], l = liveOf(b.agent);
+      let dirty = false;
       // Kept with the agent too (saved), so a board restart doesn't blank it until the agent's next turn.
-      if (l.context !== tokens) { l.context = tokens; state.agents[b.agent].context = tokens; save(); broadcast(); }
+      if (hasTokens && l.context !== Math.round(b.tokens)) { l.context = Math.round(b.tokens); a.context = l.context; dirty = true; }
+      // Where its session runs (forks start there); a project with no directory yet takes its agent's.
+      if (b.cwd !== undefined && a.cwd !== b.cwd) { a.cwd = b.cwd; dirty = true; }
+      if (a.cwd && a.project && !state.projects?.[a.project]?.dir) { state.projects ??= {}; state.projects[a.project] = { ...state.projects[a.project], name: a.project, dir: a.cwd }; dirty = true; }
+      if (dirty) { save(); broadcast(); }
       return json(res, 200, {});
     }
     // The agent's session is showing a prompt in its terminal that waits for the user (`asking: true`, with the

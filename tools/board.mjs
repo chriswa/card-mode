@@ -40,8 +40,9 @@
 //        Renaming yourself: run it again with the new --name (from the same Claude session, or with your current
 //        --agent); your cards, icon and status move to the new name (prints the new key; use it from then on) and
 //        the old name is gone. One Claude session is one agent.
-//   board project <name> --icon <file.svg|file.png> | --clear   → the project's badge icon (any colours; only
-//        when the user asks: badges are icon-only, the name shows on hover)
+//   board project <name> [--icon <file.svg|file.png>] [--dir <path>] | --clear   → the project's badge icon (any
+//        colours; only when the user asks: badges are icon-only, the name shows on hover) and its directory (where
+//        the board's New agent form starts agents for it; an agent's own directory fills it in when unset)
 //        set BOARD_AGENT to it (or pass --agent) for everything else
 //   board serve | restart                             start the board server detached if it isn't running / restart it
 //   board service [install|uninstall]               macOS: run the board at login under launchd (status without an argument)
@@ -258,9 +259,11 @@ switch (cmd) {
   // A project's badge icon (coloured is fine): only when the user asks for one.
   case 'project': {
     const fs = await import('node:fs');
-    if (!rest[0] || !(o.icon || o.clear)) { console.error('board project <name> --icon <file.svg|file.png> | --clear'); process.exit(2); }
+    if (!rest[0] || !(o.icon || o.dir || o.clear)) { console.error('board project <name> [--icon <file.svg|file.png>] [--dir <path>] | --clear'); process.exit(2); }
     const f = o.icon && fs.readFileSync(o.icon);
-    await post('/api/agent/project', { name: rest[0], clear: !!o.clear,
+    const dir = typeof o.dir === 'string' ? pathMod.resolve(o.dir.replace(/^~(?=\/|$)/, os.homedir())) : undefined;
+    if (dir && !fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) { console.error(`board project: no such directory: ${dir}`); process.exit(2); }
+    await post('/api/agent/project', { name: rest[0], clear: !!o.clear, ...(dir ? { dir } : {}),
       ...(f ? (/\.svg$/i.test(o.icon) ? { svg: f.toString('utf8') } : { png: f.toString('base64') }) : {}) });
     break;
   }

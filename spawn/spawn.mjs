@@ -1,0 +1,156 @@
+#!/usr/bin/env node
+// Card Mode's built-in spawner: starts a Claude Code session in a detached tmux session, its first prompt
+// `/card-mode …`, so the new agent registers itself on the board. See README.md beside this file for the
+// contract a replacement (~/.card-mode/spawn) must keep.
+//
+//   spawn.mjs --dir <dir> [--project <name>] [--name <agent>] [--fork <claude-session-id>]
+//   spawn.mjs revive        after a reboot: bring back the sessions it started (claude --resume)
+//
+// Its registry, <board data>/spawned.json (BOARD_DATA, else ~/.card-mode), keeps one entry per session it
+// started: { tmux, attach, dir, project, name, session, boot, created, forkOf }. `session` is the Claude
+// session id (given with --session-id, so known from the start); `boot` is when the computer last booted,
+// so `revive` can tell a session lost to a reboot (bring it back) from one someone closed (forget it).
+// The board reads `attach` (matched by session id) for its "copy the attach command" button.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+
+const DATA_DIR = process.env.BOARD_DATA || path.join(os.homedir(), '.card-mode');
+const REGISTRY = path.join(DATA_DIR, 'spawned.json');
+const TMUX = process.env.SPAWN_TMUX || 'tmux';
+// When this computer booted (seconds); SPAWN_BOOT stands in for it in tests.
+const bootTime = () => Number(process.env.SPAWN_BOOT || Math.round(Date.now() / 1000 - os.uptime()));
+const fail = (msg) => { process.stderr.write(msg.endsWith('\n') ? msg : msg + '\n'); process.exit(1); };
+
+function args(list) {
+  const o = {}, rest = [];
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].startsWith('--')) o[list[i].slice(2)] = list[i + 1] !== undefined && !list[i + 1].startsWith('--') ? list[++i] : true;
+    else rest.push(list[i]);
+  }
+  return [o, rest];
+}
+
+const readRegistry = () => { try { const r = JSON.parse(fs.readFileSync(REGISTRY, 'utf8')); return Array.isArray(r) ? r : []; } catch { return []; } };
+function writeRegistry(list) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const tmp = `${REGISTRY}.${process.pid}`;
+  fs.writeFileSync(tmp, JSON.stringify(list, null, 1) + '\n');
+  fs.renameSync(tmp, REGISTRY);
+}
+
+const tmux = (...a) => execFileSync(TMUX, a, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+const hasSession = (name) => { try { tmux('has-session', '-t', `=${name}`); return true; } catch { return false; } };
+const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`; // one shell word
+
+// Where `claude` is, as the user's own login shell finds it (the board may run under launchd with a bare PATH).
+const SHELL = process.env.SHELL || '/bin/zsh';
+function findClaude() {
+  if (process.env.SPAWN_CLAUDE) return process.env.SPAWN_CLAUDE;
+  try { return execFileSync(SHELL, ['-ilc', 'command -v claude'], { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'ignore'] }).trim().split('\n').pop() || 'claude'; }
+  catch { return 'claude'; }
+}
+
+// A Claude session started from inside another (a board started by an agent) inherits variables that
+// break a nested interactive session (CLAUDE_CODE_CHILD_SESSION above all): the whole family is dropped, both
+// ours and the tmux server's (whoever started it), before the login shell, whose own settings then apply.
+const CLAUDE_VAR = (k) => /^(CLAUDE|ANTHROPIC)/.test(k) || k === 'AI_AGENT';
+function scrub() {
+  let global = [];
+  try { global = tmux('show-environment', '-g').split('\n').map((l) => l.replace(/^-/, '').split('=')[0]); } catch {}
+  return [...new Set([...Object.keys(process.env), ...global].filter(CLAUDE_VAR))];
+}
+
+// The shell line tmux runs: those variables dropped, then the user's login shell (their PATH, as in a
+// terminal), then claude.
+function command(claudeArgs) {
+  const line = ['exec', findClaude(), ...claudeArgs].map(q).join(' ');
+  return ['exec', 'env', ...scrub().flatMap((k) => ['-u', k]), SHELL, '-ilc', line].map(q).join(' ');
+}
+
+// Starts tmux session `name` in `dir` running claude, and checks it is still up a moment later. If claude
+// exited at once, its last words are the error.
+function start(name, dir, claudeArgs) {
+  const env = ['BOARD_PORT', 'BOARD_DATA'].filter((k) => process.env[k]).flatMap((k) => ['-e', `${k}=${process.env[k]}`]);
+  try { tmux('new-session', '-d', '-s', name, '-c', dir, '-x', '200', '-y', '50', ...env, command(claudeArgs)); }
+  catch (e) { fail(`tmux could not start the session: ${String(e.stderr || e.message).trim()}`); }
+  try { tmux('set-option', '-t', `=${name}`, 'remain-on-exit', 'on'); } catch {}
+  execFileSync('sleep', [process.env.SPAWN_SETTLE || '2']);
+  let dead = !hasSession(name), out = '';
+  if (!dead) {
+    try { dead = tmux('display-message', '-p', '-t', `=${name}`, '#{pane_dead}').trim() === '1'; } catch {}
+    if (dead) { try { out = tmux('capture-pane', '-p', '-t', `=${name}`).trim(); } catch {} try { tmux('kill-session', '-t', `=${name}`); } catch {} }
+    else try { tmux('set-option', '-t', `=${name}`, 'remain-on-exit', 'off'); } catch {}
+  }
+  if (dead) fail(`claude exited at once${out ? `:\n${out.split('\n').slice(-12).join('\n')}` : ''}`);
+}
+
+// Does Claude Code have a transcript for this session (so `claude --resume` can open it)?
+function hasTranscript(session) {
+  const projects = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects');
+  try { return fs.readdirSync(projects).some((d) => fs.existsSync(path.join(projects, d, `${session}.jsonl`))); } catch { return false; }
+}
+
+// The new session's first prompt: the skill, told who to be. (A fork carries its parent's conversation, so it is
+// told plainly that it is someone new, and not to rename its parent by registering with the parent's --agent.)
+function firstPrompt({ name, project, fork }) {
+  const who = `${name ? `as ${name}` : 'under a name of your own'}${project ? `, project ${project}` : ''}`;
+  if (fork) {
+    return `/card-mode You are a fork: the conversation above is another board agent's, copied into this new session. ` +
+      `You are a new agent, not that one. Register ${who} (a name no agent on the board has; run board register ` +
+      `without --agent and without BOARD_AGENT, or you would rename the agent you were forked from), leave the other ` +
+      `agent's cards and listener to it, then give the user your link and listen for them on the board.`;
+  }
+  return `/card-mode Register ${who}.`;
+}
+
+const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30);
+function uniqueName(base) {
+  for (let i = 1; ; i++) { const n = i === 1 ? base : `${base}-${i}`; if (!hasSession(n) && !readRegistry().some((e) => e.tmux === n)) return n; }
+}
+
+const [cmd] = process.argv.slice(2);
+if (cmd === 'revive') {
+  // After a reboot: every entry whose tmux session is gone comes back (`claude --resume <session>`, or a fresh
+  // start under the same session id if it never got as far as a transcript). Gone in this same boot means someone
+  // closed it: forgotten.
+  const boot = bootTime();
+  const keep = [];
+  for (const e of readRegistry()) {
+    if (hasSession(e.tmux)) { keep.push(e); continue; }
+    if (Math.abs(boot - (e.boot ?? boot)) < 120) { console.log(`forgot ${e.tmux} (closed)`); continue; }
+    if (!fs.existsSync(e.dir)) { console.log(`forgot ${e.tmux} (${e.dir} is gone)`); continue; }
+    const claudeArgs = hasTranscript(e.session) ? ['--resume', e.session] : ['--session-id', e.session, firstPrompt(e)];
+    try {
+      tmux('new-session', '-d', '-s', e.tmux, '-c', e.dir, '-x', '200', '-y', '50',
+        ...['BOARD_PORT', 'BOARD_DATA'].filter((k) => process.env[k]).flatMap((k) => ['-e', `${k}=${process.env[k]}`]), command(claudeArgs));
+      console.log(`revived ${e.tmux} (${claudeArgs[0] === '--resume' ? `claude --resume ${e.session}` : 'started again: no transcript yet'})`);
+      keep.push({ ...e, boot });
+    } catch (err) {
+      console.log(`could not revive ${e.tmux}: ${String(err.stderr || err.message).trim()}`);
+      keep.push(e); // try again at the next start
+    }
+  }
+  writeRegistry(keep);
+  process.exit(0);
+}
+
+const [o] = args(process.argv.slice(2));
+if (typeof o.dir !== 'string') fail('usage: spawn --dir <dir> [--project <name>] [--name <agent>] [--fork <claude-session-id>]');
+const dir = path.resolve(o.dir.replace(/^~(?=\/|$)/, os.homedir()));
+if (!fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) fail(`no such directory: ${dir}`);
+try { tmux('-V'); } catch { fail('tmux is not installed (brew install tmux), or write your own spawner: see spawn/README.md'); }
+const name = typeof o.name === 'string' && o.name.trim() ? o.name.trim() : undefined;
+const project = typeof o.project === 'string' && o.project.trim() ? o.project.trim() : undefined;
+const fork = typeof o.fork === 'string' && o.fork.trim() ? o.fork.trim() : undefined;
+
+const session = crypto.randomUUID();
+const tmuxName = uniqueName(`cm-${(name && slug(name)) || `agent-${session.slice(0, 4)}`}`);
+const claudeArgs = [...(fork ? ['--resume', fork, '--fork-session'] : []), '--session-id', session, firstPrompt({ name, project, fork })];
+start(tmuxName, dir, claudeArgs);
+const attach = `tmux attach -t ${tmuxName}`;
+writeRegistry([...readRegistry(), { tmux: tmuxName, attach, dir, ...(project ? { project } : {}), ...(name ? { name } : {}), session,
+  boot: bootTime(), created: new Date().toISOString(), ...(fork ? { forkOf: fork } : {}) }]);
+console.log(`started ${tmuxName}: ${attach}`);

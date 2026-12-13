@@ -253,6 +253,73 @@ try {
   ok(sage?.name === 'Sage' && sage.color === 'pink' && sage.project === 'demo' && sage.session === 'sess-gone', 'resume brings a forgotten agent back under its name, colour and project');
   ok((await post('/api/agent/resume', { session: 'x', agent: 'ghost' })).status === 404, '…but not one it knows nothing about');
 
+  // Spawning agents from the board. A fake spawner at <data>/spawn (the private board's stand-in for
+  // ~/.card-mode/spawn) records its arguments; "--name Fail" makes it fail.
+  const spawnLog = path.join(DATA, 'spawn-args.jsonl');
+  fs.writeFileSync(path.join(DATA, 'spawn'), `#!${process.execPath}
+const a = process.argv.slice(2);
+require('fs').appendFileSync(${JSON.stringify(spawnLog)}, JSON.stringify(a) + '\\n');
+if (a.includes('Fail')) { console.error('no luck'); process.exit(3); }
+console.log('started fake');
+`, { mode: 0o755 });
+  const lastSpawn = () => JSON.parse(fs.readFileSync(spawnLog, 'utf8').trim().split('\n').at(-1));
+  const projDir = path.join(fs.realpathSync(DATA), 'projects');
+  for (const d of ['alpha', 'beta', '.hidden']) fs.mkdirSync(path.join(projDir, d), { recursive: true });
+  const dirs = async (p) => (await fetch(`${base}/api/dirs?path=${encodeURIComponent(p)}`, authed())).json();
+  ok((await fetch(`${base}/api/dirs?path=/`)).status === 401, 'directory completion needs the token');
+  ok(JSON.stringify((await dirs(projDir + '/')).dirs) === JSON.stringify([`${projDir}/alpha/`, `${projDir}/beta/`]), 'completion lists the subdirectories, not hidden ones');
+  const al = await dirs(projDir + '/al');
+  ok(JSON.stringify(al.dirs) === JSON.stringify([`${projDir}/alpha/`]) && al.exists === false, '…that continue what is typed, and says a partial name is not a directory');
+  ok((await dirs(projDir + '/alpha')).exists === true, '…and that a whole one is');
+  const home = await dirs('~/');
+  ok(home.exists && home.dirs.every((d) => d.startsWith('~/')), '~ stands for the home directory, and stays ~ in the suggestions');
+  ok((await fetch(base + '/api/user/spawn', { method: 'POST', body: JSON.stringify({ dir: projDir }) })).status === 401, 'spawning needs the token');
+  ok((await post('/api/user/spawn', { dir: path.join(projDir, 'nope') })).status === 400, 'spawning in a missing directory is refused');
+  ok((await post('/api/user/spawn', { dir: projDir, name: '../x' })).status === 400, '…and an odd agent name');
+  const sp = await post('/api/user/spawn', { dir: path.join(projDir, 'alpha'), name: 'Nova' });
+  ok(sp.status === 200 && (await sp.json()).output === 'started fake', 'spawning runs the spawner and passes on what it said');
+  ok(JSON.stringify(lastSpawn()) === JSON.stringify(['--dir', path.join(projDir, 'alpha'), '--project', 'alpha', '--name', 'Nova']), '…with --dir, the project (the directory\'s name by default) and --name');
+  ok((await state()).projects.alpha?.dir === path.join(projDir, 'alpha'), '…and the new project keeps its directory');
+  const failed = await post('/api/user/spawn', { dir: path.join(projDir, 'beta'), project: 'Beta site', name: 'Fail' });
+  ok(failed.status === 500 && (await failed.json()).error === 'no luck', "a spawner that fails: its stderr is the page's error");
+  // An agent's directory, from its hooks module (the context report), fills its project's; forks start there.
+  ok((await (await post('/api/agent/register', { name: 'Cora', color: 'teal', project: 'gamma', session: 'sess-cora' })).json()).key === 'cora', 'register Cora from a session');
+  ok((await post('/api/agent/context', { agent: 'cora', cwd: 'relative/dir' })).status === 400, 'a relative cwd is refused');
+  ok((await post('/api/agent/context', { agent: 'cora', cwd: path.join(projDir, 'beta') })).status === 200, 'a session reports its directory without a context figure');
+  const s2 = await state();
+  ok(s2.agents.cora.cwd === path.join(projDir, 'beta') && s2.projects.gamma?.dir === path.join(projDir, 'beta'), "…kept on the agent, and its project takes it as its directory");
+  ok((await post('/api/user/spawn', { fork: 'cora', name: 'Dax' })).status === 200, 'forking an agent');
+  ok(JSON.stringify(lastSpawn()) === JSON.stringify(['--dir', path.join(projDir, 'beta'), '--project', 'gamma', '--name', 'Dax', '--fork', 'sess-cora']), "…passes its directory, project and Claude session");
+  ok((await post('/api/user/spawn', { fork: 'alice' })).status === 400, "…but not one whose session id isn't known");
+  fs.writeFileSync(path.join(DATA, 'spawned.json'), JSON.stringify([{ tmux: 'cm-cora', attach: 'tmux attach -t cm-cora', session: 'sess-cora' }]));
+  ok((await state()).agents.cora.attach === 'tmux attach -t cm-cora', "the spawner's registry gives the agent its attach command");
+  board(null, 'project', 'demo', '--dir', path.join(projDir, 'beta'));
+  const demo = (await state()).projects.demo;
+  ok(demo.dir === path.join(projDir, 'beta') && demo.icon?.startsWith('data:image/svg'), 'board project --dir sets a directory and keeps the icon');
+  ok(board(null, 'project', 'demo', '--dir', path.join(projDir, 'nope')).failed, '…and refuses a missing one');
+
+  // The built-in spawner's revive, with a fake tmux: after a reboot, sessions it started come back.
+  {
+    const rd = fs.mkdtempSync(path.join(os.tmpdir(), 'card-mode-revive-'));
+    const tlog = path.join(rd, 'tmux.log');
+    fs.writeFileSync(path.join(rd, 'tmux'), `#!/bin/sh\necho "$@" >> ${JSON.stringify(tlog)}\n[ "$1" = has-session ] && exit 1\nexit 0\n`, { mode: 0o755 });
+    fs.mkdirSync(path.join(rd, 'claude', 'projects', '-x'), { recursive: true });
+    fs.writeFileSync(path.join(rd, 'claude', 'projects', '-x', 'sid-a.jsonl'), '{}\n');
+    fs.writeFileSync(path.join(rd, 'spawned.json'), JSON.stringify([
+      { tmux: 'cm-a', dir: rd, session: 'sid-a', boot: 500, name: 'A' },
+      { tmux: 'cm-b', dir: rd, session: 'sid-b', boot: 1000 },
+      { tmux: 'cm-c', dir: rd, session: 'sid-c', boot: 500, name: 'C', project: 'p' },
+    ]));
+    execFileSync(process.execPath, [path.join(ROOT, 'spawn', 'spawn.mjs'), 'revive'], { encoding: 'utf8',
+      env: { ...process.env, BOARD_DATA: rd, SPAWN_TMUX: path.join(rd, 'tmux'), SPAWN_BOOT: '1000', SPAWN_CLAUDE: 'claude', CLAUDE_CONFIG_DIR: path.join(rd, 'claude') } });
+    const calls = fs.readFileSync(tlog, 'utf8').split('\n').filter((l) => l.startsWith('new-session'));
+    const after = JSON.parse(fs.readFileSync(path.join(rd, 'spawned.json'), 'utf8'));
+    ok(calls.length === 2 && calls[0].includes('-s cm-a') && calls[0].includes('--resume') && calls[0].includes('sid-a'), 'revive resumes a session lost to a reboot');
+    ok(calls[1].includes('-s cm-c') && calls[1].includes('--session-id') && calls[1].includes('sid-c') && !calls[1].includes('--resume') && calls[1].includes('Register as C, project p'), '…starts one with no transcript afresh under the same id');
+    ok(after.map((e) => e.tmux).join() === 'cm-a,cm-c' && after.every((e) => e.boot === 1000), '…and forgets one closed since the last boot');
+    fs.rmSync(rd, { recursive: true, force: true });
+  }
+
   // The page
   const page =await (await fetch(base + '/')).text();
   ok(page.includes('<title>Card Mode</title>'), 'the page is called Card Mode');

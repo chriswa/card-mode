@@ -103,17 +103,22 @@ function boardAgent(link: string) {
   }
 }
 
-// Tells the board how full this session's context window is; the page shows it in the agent filter.
+// Tells the board how full this session's context window is (the page shows it in the agent filter) and
+// the directory the session runs in (forks from the board start there; a project without one takes it).
 // Best effort: a board that is down or has forgotten the agent just misses one figure.
 async function reportContext($: EngineInterface) {
   const where = boardAgent(await read($, boardUrl))
   if (where === null) return
   const tokens = (await $.session.usage()).context.tokens
-  if (tokens === undefined) return
+  let cwd: string | undefined
+  try {
+    cwd = await $.session.cwd()
+  } catch {}
+  if (tokens === undefined && !cwd) return
   await $.http.fetch(`${where.origin}/api/agent/context`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-card-mode-token': where.token },
-    body: JSON.stringify({ agent: where.agent, tokens }),
+    body: JSON.stringify({ agent: where.agent, ...(tokens === undefined ? {} : { tokens }), ...(cwd ? { cwd } : {}) }),
   })
 }
 const reportSoon = ($: EngineInterface) => void reportContext($).catch(() => {})

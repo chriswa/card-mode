@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = 48299;
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'card-mode-smoke-'));
-const env = { ...process.env, BOARD_PORT: String(PORT), BOARD_DATA: DATA };
+const env = { ...process.env, BOARD_PORT: String(PORT), BOARD_DATA: DATA, CLAUDE_SESSION_ID: '' }; // several test agents from one session: no renames
 const base = `http://127.0.0.1:${PORT}`;
 let failures = 0;
 const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); if (!cond) failures++; };

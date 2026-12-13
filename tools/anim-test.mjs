@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = 48297;
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'card-mode-anim-'));
-const env = { ...process.env, BOARD_PORT: String(PORT), BOARD_DATA: DATA };
+const env = { ...process.env, BOARD_PORT: String(PORT), BOARD_DATA: DATA, CLAUDE_SESSION_ID: '' }; // several test agents from one session: no renames
 const ms = Number(process.argv[2]) || 2000;
 
 const server = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], { env, stdio: 'ignore' });

@@ -700,7 +700,11 @@ const server = http.createServer(async (req, res) => {
       let project = b.project === undefined ? state.agents[key]?.project : String(b.project || '') || undefined;
       // A rename (`from`: the key this session registered under before): the old agent's cards, icon, context
       // and liveness move to the new name, and the old one is gone at once, not left behind as a ghost.
-      const from = b.from && String(b.from) !== key && Object.hasOwn(state.agents, String(b.from)) ? String(b.from) : null;
+      // Without `from`, the same Claude session (`session`, its CLAUDE_SESSION_ID) registering under another name is
+      // a rename too: agents often re-register without saying who they were. (One session, one agent.)
+      const session = b.session ? String(b.session) : undefined;
+      const fromKey = b.from ? String(b.from) : session ? Object.keys(state.agents).find((k) => k !== key && state.agents[k].session === session) : undefined;
+      const from = fromKey && fromKey !== key && Object.hasOwn(state.agents, fromKey) ? fromKey : null;
       let movedIcon = false;
       if (from) {
         for (const c of state.cards) if (c.agent === from) { c.agent = key; delete c.iconFor; }
@@ -715,7 +719,7 @@ const server = http.createServer(async (req, res) => {
       }
       const prev = state.agents[key];
       state.agents[key] = { key, name: b.name, color: b.color || 'blue', icon: !!b.icon || movedIcon || !!prev?.icon,
-        ...(project ? { project } : {}), ...(prev?.context ? { context: prev.context } : {}) };
+        ...(project ? { project } : {}), ...(prev?.context ? { context: prev.context } : {}), ...(session ? { session } : {}) };
       // Registering is a sign of life: a new agent must not count as quiet since the board started (it would be
       // forgotten within seconds, before it has made a card or started listening).
       { const l = liveOf(key); l.seen = l.acted = Date.now(); delete l.left; }

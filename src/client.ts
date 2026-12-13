@@ -23,7 +23,8 @@ type Card = {
   icon?: string; // the card's stamp: an SVG Claude drew from the title (setting cardIcons)
 };
 type Agent = { key: string; name: string; color: string; icon: boolean; iconV?: number; project?: string;
-  status?: 'connected' | 'disconnected' | 'unresponsive'; lastSeen?: string;
+  status?: 'connected' | 'disconnected' | 'unresponsive' | 'asking'; lastSeen?: string;
+  asking?: { tool: string; summary?: string; since: string }; // its terminal is waiting for you on a prompt (status 'asking')
   context?: number; // tokens in its session's context window, as its hooks module last reported
   compact?: 'queued' | 'compacting'; // a compact the user asked for: waiting for its session to take it, or under way
   compactError?: string }; // the last compact failed (shown for 2 minutes)
@@ -1279,8 +1280,8 @@ class TopicBoard extends LitElement {
           ${this.bugAgent ? html`<button class="fold-all-btn" data-tip="Report a bug: sends the last 3 seconds of what happened on the page to ${this.bugAgent.name} (⌥B)" aria-label="Report a bug"
             @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => void this.reportBug()}><span class="msym bug">bug_report</span></button>` : nothing}
 `}
-        <button class="fold-all-btn agents-btn ${this.agentsOpen && !this.settingsOpen ? 'inverted' : ''} ${this.filtered() && !this.agentsOpen ? 'filtering' : ''}"
-          data-tip=${this.filtered() ? 'Agents (a filter is on)' : 'Agents'} aria-label="Agents" aria-pressed=${this.agentsOpen && !this.settingsOpen}
+        <button class="fold-all-btn agents-btn ${this.agentsOpen && !this.settingsOpen ? 'inverted' : ''} ${this.filtered() && !this.agentsOpen ? 'filtering' : ''} ${this.anyAsking() ? 'asking' : ''}"
+          data-tip=${this.anyAsking() ? 'Agents (one is waiting for you to approve something in its terminal)' : this.filtered() ? 'Agents (a filter is on)' : 'Agents'} aria-label="Agents" aria-pressed=${this.agentsOpen && !this.settingsOpen}
           @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => void this.toggleAgents()}>${robotIcon}</button>
         <button class="fold-all-btn gear ${this.settingsOpen ? 'inverted' : ''}" data-tip="Settings" aria-label="Settings" aria-pressed=${!!this.settingsOpen}
           @click=${() => this.toggleSettings()}><span class="msym">settings</span></button></span>
@@ -2018,7 +2019,7 @@ class TopicBoard extends LitElement {
     const { projects, agents, loose, agentChip, projectChip, allChip } = this.filterModel();
     // Each agent on its own line under its project, joined to it by a drawn tree line (down the indent, then across).
     const agentLines = (list: typeof agents) => (only ? [] : list).map((a, i, all) =>
-      html`<div class="tree-row ${i === all.length - 1 ? 'last' : ''}">${agentChip(a)}${screen ? this.agentWarn(a.key) : nothing}</div>`);
+      html`<div class="tree-row ${i === all.length - 1 ? 'last' : ''}">${agentChip(a)}${screen ? this.agentWarn(a.key) : this.askMark(a)}</div>`);
     return html`<nav class="side-filters">
       ${allChip}
       ${projects.map((p) => html`${projectChip(p)}${agentLines(agents.filter((a) => a.project === p))}`)}
@@ -2066,19 +2067,31 @@ class TopicBoard extends LitElement {
   // each card (the agent's own badge is dropped under an agent filter, but its warning stays).
   filtered() { return !this.dismissedView && !!(this.projectFilter || this.onlyAgent); }
   agentWarn(key?: string) { return this.agentBadge(key, true); }
+  anyAsking() { return Object.values(this.state.agents ?? {}).some((a) => a.status === 'asking'); }
   agentBadge(key?: string, warnOnly = false) {
     const a = this.state.agents?.[key ?? ''];
     const st = this.agentState(key);
     const warn = st === 'gone' ? html`<span class="agent-warn bad" data-tip=${a ? `${a.name}'s listener stopped ${age(a.lastSeen ?? '')} ago` : 'This agent is gone'}><span class="msym">error</span>disconnected</span>`
-      : st === 'unresponsive' ? html`<span class="agent-warn" data-tip=${`${a!.name} hasn't responded to your last message`}><span class="msym">warning</span>no response</span>` : nothing;
+      : st === 'unresponsive' ? html`<span class="agent-warn" data-tip=${`${a!.name} hasn't responded to your last message`}><span class="msym">warning</span>no response</span>`
+      : st === 'asking' ? this.askMark(a) : nothing;
     if (warnOnly) return warn;
     return html`<span class="agent-badge" style=${themeStyle(a)}>${agentIcon(a)}${a?.name ?? key ?? '?'}</span>${warn}`;
   }
-  agentState(key?: string): 'ok' | 'gone' | 'unresponsive' {
+  agentState(key?: string): 'ok' | 'gone' | 'unresponsive' | 'asking' {
     const a = this.state.agents?.[key ?? ''];
     if (!key) return 'ok';
     if (!a || a.status === 'disconnected') return 'gone';
-    return a.status === 'unresponsive' ? 'unresponsive' : 'ok';
+    return a.status === 'unresponsive' ? 'unresponsive' : a.status === 'asking' ? 'asking' : 'ok';
+  }
+  // An agent whose terminal is showing a prompt (a permission dialog, an app-access request, a question): a
+  // magenta hand beside it, saying what it waits for. Its hooks module tells the board (hooks/register.ts).
+  askMark(a?: Agent) {
+    if (!a?.asking) return nothing;
+    const t = a.asking.tool, mcp = /^mcp__(.+?)__(.+)$/.exec(t);
+    const what = t === 'AskUserQuestion' ? 'answer its question' : t === 'ExitPlanMode' ? 'approve its plan'
+      : `approve ${mcp ? `${mcp[2]} (${mcp[1]})` : t.replace(/^mcp__/, '')}`;
+    const tip = `${a.name} is waiting for you to ${what} in its terminal${a.asking.summary ? `: ${a.asking.summary}` : ''} (${age(a.asking.since)})`;
+    return html`<span class="ask-mark" data-tip=${tip} aria-label=${tip}><span class="msym">front_hand</span></span>`;
   }
 
   pickStarter(key: string | null) {
@@ -2419,6 +2432,14 @@ class TopicBoard extends LitElement {
       font-size: 12px; font-weight: 600; vertical-align: -1.5px; border: 1px solid #d99a2b; color: #d99a2b; }
     .agent-warn.bad { border-color: #e05252; color: #e05252; }
     .agent-warn .msym { font-size: 15px; }
+    /* Waiting for you in its terminal (a permission prompt): the one magenta on the page, so it's seen. */
+    .ask-mark { --ask: #d633c4; display: inline-flex; align-items: center; justify-content: center; flex: none; width: 22px; height: 22px; margin-right: 7px;
+      vertical-align: -5px; border-radius: 5px; color: var(--ask); background: color-mix(in srgb, var(--ask) 14%, transparent); }
+    .ask-mark .msym { font-size: 16px; }
+    .side-filters .ask-mark, .agents-screen .ask-mark { margin: 0 0 0 4px; }
+    .agents-btn.asking { --ask: #d633c4; }
+    .agents-btn.asking:not(.inverted) { color: var(--ask); background: color-mix(in srgb, var(--ask) 14%, transparent); }
+    .agents-btn.asking.inverted { background: var(--ask); color: #fff; }
     .corner.danger, .danger-btn { background: #c93c3c; color: #fff; border: 0; }
     .modal-go { background: var(--fg); color: var(--bg); border: 0; height: 32px; padding: 0 14px; border-radius: 6px; font: inherit; font-size: 13px; cursor: pointer; }
     .danger-btn { height: 32px; padding: 0 14px; border-radius: 6px; font: inherit; font-size: 13px; cursor: pointer; }

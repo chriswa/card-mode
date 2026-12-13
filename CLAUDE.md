@@ -84,6 +84,13 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
 - **Context size per agent**: the hooks module reports `$.session.usage().context.tokens`
   after each main turn to `POST /api/agent/context` (board URL, token and agent key read from
   the link the skill gave the mute tool); in memory only; shown as "(125k)" on filter chips.
+- **Waiting on a terminal prompt**: the hooks module posts `/api/agent/permission` `{asking, tool, summary}`
+  when its session shows a prompt the user must answer in the terminal (`classic.PermissionRequest` nobody
+  answered: it fires before the dialog and its `next` doesn't wait for the user, so the ask closes on the tool
+  call returning, PermissionDenied, a new prompt or the turn ending; tools that ask themselves, like
+  `mcp__*__request_access`, for their whole call; MCP elicitations). Repeated every 30s, lapses after 90s
+  unheard. Status `asking` beats disconnected/unresponsive; the page draws a magenta hand by the agent and
+  tints the phone's robot button. Watched only: never answers or delays the prompt.
 - **Compact from the board**: the button at an agent chip's end (modal confirm) posts
   `/api/user/compact/<agent>`; the server queues it in memory (`compact: queued|compacting` on the
   agent, `compactError` for 2 min, gives up after 10). The hooks module polls `GET /api/agent/compact`

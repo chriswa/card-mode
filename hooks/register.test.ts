@@ -210,6 +210,71 @@ test('a permission dialog about to show tells the board, and the tool returning 
   expect(sent.length).toBe(2)
 })
 
+// A yes on the dialog: the call then runs, and the run-in-background pill drawn under it is the first sign.
+const PILL = { type: 'Text', props: {}, children: ['(ctrl+b to run in background)'] }
+const pill = (id: string) => ({ surface: 'terminal', component: 'ToolProgress', requestId: id, props: { tool_use_id: id, kind: 'background_hint', hint: '(ctrl+b to run in background)' } }) as any
+
+test('approving the dialog clears the ask once the running call draws its progress pill, before it returns', async ($, on) => {
+  const sent: any[] = []
+  const seen: any[] = []
+  let drawn: any
+  // Beneath the plugin, the engine's own run of a long Bash call: the check raises PermissionRequest (the
+  // dialog), then the call runs and the pill is drawn under it; `seen` is what the board heard at each step.
+  on('tool.call', { tool: 'Bash' }, async (_: unknown, e: any) => {
+    await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: e.command } } as any)
+    await settle()
+    seen.push(sent.at(-1))
+    drawn = await $.ui.render(pill(e.tool_use_id))
+    await settle()
+    seen.push(sent.at(-1))
+    return { result: 'built' }
+  })
+  on('ui.render', () => PILL)
+  asking(on, sent)
+  await linked($)
+  const r = await $.tool.call({ tool: 'Bash', command: 'make all' } as any)
+  expect((r as any).result).toBe('built')
+  expect(drawn?.children).toEqual(PILL.children) // drawn as the engine draws it
+  expect(seen).toEqual([
+    { agent: 'juniper', asking: true, tool: 'Bash', summary: 'make all' }, // dialog up
+    { agent: 'juniper', asking: false }, // answered yes: the call is running
+  ])
+  await settle()
+  expect(sent.length).toBe(2) // the call's return had nothing left to close
+})
+
+test("another call's pill leaves an ask about a different call open", async ($, on) => {
+  const sent: any[] = []
+  const ids: Record<string, string> = {}
+  let release!: () => void
+  const held = new Promise<void>(r => { release = r })
+  on('tool.call', { tool: 'Bash' }, async (_: unknown, e: any) => {
+    ids[e.command] = e.tool_use_id
+    if (e.command !== 'sleep 60') await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: e.command } } as any)
+    await held // both stay in flight: one running (approved earlier), one at its dialog
+    return { result: 'ran' }
+  })
+  on('ui.render', () => PILL)
+  asking(on, sent)
+  await linked($)
+  const long = $.tool.call({ tool: 'Bash', command: 'sleep 60' } as any)
+  await settle()
+  const asked = $.tool.call({ tool: 'Bash', command: 'rm -rf build' } as any)
+  await settle()
+  const up = { agent: 'juniper', asking: true, tool: 'Bash', summary: 'rm -rf build' }
+  expect(sent.at(-1)).toEqual(up)
+  expect(ids['sleep 60']).not.toBe(ids['rm -rf build'])
+  await $.ui.render(pill(ids['sleep 60']!)) // the running call's pill: not the one being asked about
+  await settle()
+  expect(sent.at(-1)).toEqual(up)
+  await $.ui.render(pill(ids['rm -rf build']!)) // now the asked-about call runs
+  await settle()
+  expect(sent.at(-1)).toEqual({ agent: 'juniper', asking: false })
+  release()
+  await Promise.all([long, asked])
+})
+
+
 test('a permission request a hook answers shows no dialog, so the board hears nothing', async ($, on) => {
   const sent: any[] = []
   asking(on, sent, { answer: { behavior: 'allow' } })

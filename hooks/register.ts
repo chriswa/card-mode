@@ -199,10 +199,28 @@ function pollCompacts($: EngineInterface) {
 // have had their say, not when the user answers. So the ask opens there when nobody answered, and closes
 // at the next sign the dialog is gone: the tool's call returning (it runs only after a yes; a no returns
 // it at once), PermissionDenied, the user's next prompt, or the main turn ending.
+// A yes is followed by the tool running, maybe for minutes, and no event marks the answer itself (the dialog
+// is the engine's alone). The one sign of it is the run-in-background pill (`ToolProgress`), which the
+// terminal draws only under a call that is running, so after its dialog was answered: Bash and the like
+// show it a moment into their run, and its first drawing closes the ask about that call. The pill names the
+// call by tool_use_id, which PermissionRequest lacks, so each ask is tied to the call it is about: the call
+// of that tool in flight in `tool.call` (whose `next` holds the check, the dialog and the run) that has no ask.
 // Tools that ask the user themselves are watched for their whole call, since only they know when the
 // question is up; an MCP form (Elicitation) from its event to its result.
 type Ask = { tool: string; summary?: string }
 const asks = new Map<number, Ask>()
+const askCalls = new Map<number, string>() // ask -> the tool_use_id it is about, where known (not sent to the board)
+type Call = { tool: string; agentId?: string; summary?: string }
+const inFlight = new Map<string, Call>() // tool_use_id -> calls between their tool.call and its return
+
+// The call a permission request is about: the one in flight of that tool and loop with no ask yet, the one
+// whose input reads the same where several are.
+function callFor(tool: string, agentId: string | undefined, summary: string | undefined) {
+  const taken = new Set(askCalls.values())
+  const free = [...inFlight].filter(([id, c]) => c.tool === tool && c.agentId === agentId && !taken.has(id))
+  const same = free.filter(([, c]) => c.summary === summary)
+  return (same.length === 1 ? same[0] : free.length === 1 ? free[0] : undefined)?.[0]
+}
 let askSeq = 0
 let askSent = 'null' // the ask the board last heard of, as JSON
 let askTicks = 0 // polls since the board last heard
@@ -252,17 +270,32 @@ function askHeartbeat($: EngineInterface) {
   void sendAsk($, asks.values().next().value ?? null).catch(() => {})
 }
 
-function openAsk($: EngineInterface, ask: Ask) {
+function openAsk($: EngineInterface, ask: Ask, call?: string) {
   const id = ++askSeq
   asks.set(id, ask)
+  if (call !== undefined) askCalls.set(id, call)
   syncAsks($)
   pollCompacts($) // the heartbeat rides on its timer
   return id
 }
 
 function closeAsks($: EngineInterface, which: (ask: Ask, id: number) => boolean) {
-  for (const [id, ask] of asks) if (which(ask, id)) asks.delete(id)
+  for (const [id, ask] of asks) {
+    if (!which(ask, id)) continue
+    asks.delete(id)
+    askCalls.delete(id)
+  }
   syncAsks($)
+}
+
+// The call is running, so its dialog was answered yes: the asks about it close. An ask tied to no call (the
+// request matched none in flight) closes on its tool's running call alike.
+function callRunning($: EngineInterface, callId: string) {
+  const call = inFlight.get(callId)
+  closeAsks($, (ask, id) => {
+    const about = askCalls.get(id)
+    return about === callId || (about === undefined && call !== undefined && ask.tool === call.tool)
+  })
 }
 
 // Never let watching a prompt get in the prompt's way.
@@ -587,13 +620,19 @@ export const register: Register = on => {
   // return closes the asks about it (its permission dialog was answered, or its server's form was).
   on('tool.call', async ($, e, next) => {
     let own: number | undefined
+    const callId = e.tool_use_id
     try {
+      if (callId) {
+        const { tool: _tool, tool_use_id: _id, agentId: _agent, ...input } = e as Record<string, unknown>
+        inFlight.set(callId, { tool: e.tool, agentId: e.agentId, summary: askSummary(input) })
+      }
       if (ASKS_ITSELF.test(e.tool) && !(e.tool === 'AskUserQuestion' && (await read($, muted)))) own = openAsk($, { tool: e.tool, summary: askSummary(e) })
     } catch {}
     let ran
     try {
       ran = await next(e)
     } finally {
+      if (callId) inFlight.delete(callId)
       quietly(() => closeAsks($, (ask, id) => id === own || ask.tool === e.tool || e.tool.startsWith(`${ask.tool}__`)))
     }
     if (e.agentId === undefined && ran.deny === undefined && e.tool === 'Bash' && LEAVES.test(String((e as { command?: unknown }).command ?? ''))) noteSoon($, { left: true })
@@ -618,9 +657,18 @@ export const register: Register = on => {
   on('classic.PermissionRequest', async ($, e, next) => {
     const r = await next(e)
     quietly(() => {
-      if (r.decision === undefined && r.block === undefined) openAsk($, { tool: e.tool_name, summary: askSummary(e.tool_input) })
+      if (r.decision !== undefined || r.block !== undefined) return
+      const summary = askSummary(e.tool_input)
+      openAsk($, { tool: e.tool_name, summary }, callFor(e.tool_name, e.agent_id, summary))
     })
     return r
+  })
+
+  // A yes on the dialog (see openAsk): the run-in-background pill is drawn only under a running call. Drawn
+  // as the engine draws it; this only looks.
+  on('ui.render', { component: 'ToolProgress' }, ($, e, next) => {
+    quietly(() => callRunning($, e.props.tool_use_id))
+    return next(e)
   })
 
   on('classic.PermissionDenied', async ($, e, next) => {

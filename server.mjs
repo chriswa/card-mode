@@ -697,7 +697,7 @@ const server = http.createServer(async (req, res) => {
       if (!key) return json(res, 400, { error: 'name required' });
       if (b.icon) { fs.mkdirSync(ICONS, { recursive: true }); fs.writeFileSync(path.join(ICONS, `${key}.png`), Buffer.from(b.icon, 'base64')); }
       // project: optional, what the agent is working on (a repo name); shown on its cards before the agent.
-      const project = b.project === undefined ? (state.agents[key] ?? state.agents[String(b.from || '')])?.project : String(b.project || '') || undefined;
+      let project = b.project === undefined ? state.agents[key]?.project : String(b.project || '') || undefined;
       // A rename (`from`: the key this session registered under before): the old agent's cards, icon, context
       // and liveness move to the new name, and the old one is gone at once, not left behind as a ghost.
       const from = b.from && String(b.from) !== key && Object.hasOwn(state.agents, String(b.from)) ? String(b.from) : null;
@@ -709,6 +709,7 @@ const server = http.createServer(async (req, res) => {
         if (!b.icon && state.agents[from].icon && fs.existsSync(oldIcon)) { fs.mkdirSync(ICONS, { recursive: true }); fs.renameSync(oldIcon, path.join(ICONS, `${key}.png`)); movedIcon = true; }
         if (live.has(from)) { live.set(key, live.get(from)); live.delete(from); }
         if (state.agents[from].context && !state.agents[key]) state.agents[key] = { context: state.agents[from].context };
+        if (b.project === undefined && !project) project = state.agents[from].project;
         note(`renamed agent ${from} to ${key}`);
         delete state.agents[from];
       }

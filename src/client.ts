@@ -155,7 +155,8 @@ const cardsIcon = (() => {
 
 // An agent's icon, or its initial on a dot of its colour when it registered none.
 const agentIcon = (a?: Agent) => (a?.icon
-  ? html`<img src=${withToken(`/icons/${a.key}.png${a.iconV ? `?v=${a.iconV}` : ''}`)} alt="">`
+  // On the agent's colour, so a transparent icon drawn for one theme still reads in the other.
+  ? html`<img class="agent-icon" style="background: ${theme(a).line}" src=${withToken(`/icons/${a.key}.png${a.iconV ? `?v=${a.iconV}` : ''}`)} alt="">`
   : html`<span class="initial" style="background: ${theme(a).line}">${(a?.name ?? '?')[0].toUpperCase()}</span>`);
 
 // ?agent=juniper shows one agent's cards; without it, everyone's.
@@ -2467,6 +2468,7 @@ class TopicBoard extends LitElement {
     .head h2 .badges > * { vertical-align: 0; }
     .head h2 .title-text { min-width: 0; }
     .agent-badge img { width: 18px; height: 18px; vertical-align: middle; margin: -2px 4px 0 0; }
+    img.agent-icon { border-radius: 4px; }
     .pick img, .menu img { width: 20px; height: 20px; }
     .initial { display: inline-block; width: 16px; height: 16px; border-radius: 50%; color: #fff; font-size: 10px; font-weight: 700;
       line-height: 16px; text-align: center; vertical-align: middle; margin: -2px 4px 0 0; }

@@ -1354,12 +1354,12 @@ class TopicBoard extends LitElement {
         @pointerleave=${(e: PointerEvent) => { if (touch(e)) return; this.hovered = this.cardNear(e); this.section = null; this.refocus(); }}
         @pointermove=${(e: PointerEvent) => { if (!touch(e)) this.hoverSection(c.id, e); }}
         @pointerdown=${(e: PointerEvent) => this.clickLock(c.id, e)}
-        class="card ${this.selected === c.id ? 'selected' : ''} ${this.selected === c.id && this.sticky ? 'sticky' : ''} ${this.collapsed.has(c.id) ? 'collapsed' : ''} ${gone ? 'dismissed' : ''} ${proposing ? 'proposed' : ''} ${!gone && yourTurn(c) ? 'turn' : ''} ${c.working || c.waiting ? 'busy' : ''} ${c.summarizing ? 'summarizing' : ''}" data-kind=${c.kind} style=${themeStyle(this.state.agents?.[c.agent ?? ''])}>
+        class="card ${this.selected === c.id ? 'selected' : ''} ${this.selected === c.id && this.sticky ? 'sticky' : ''} ${this.collapsed.has(c.id) ? 'collapsed' : ''} ${gone ? 'dismissed' : ''} ${proposing ? 'proposed' : ''} ${!gone && yourTurn(c) ? 'turn' : ''} ${this.askingOn(c, gone) ? 'asking' : `${c.working || c.waiting ? 'busy' : ''} ${c.summarizing ? 'summarizing' : ''}`}" data-kind=${c.kind} style=${themeStyle(this.state.agents?.[c.agent ?? ''])}>
         ${this.stamp(c, gone)}
         ${snoozed(c) ? html`<div class="snooze-bar" data-tip=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</div>` : nothing}
         <div class="head" data-sec="head">
           <h2><span class="title-hit" @click=${(e: MouseEvent) => this.titleClick(c.id, e)}><span class="badges">${this.prioBadge(c)}${this.filtered() ? nothing : this.projectBadge(c)}${this.onlyAgent ? this.agentWarn(c.agent) : this.agentBadge(c.agent)}${(c.working || c.waiting || c.summarizing) && !gone
-            ? html`<span class="working-spin" data-tip=${c.working ? `Working: ${c.working}` : c.summarizing ? 'Summarizing' : 'Waiting for the agent'}>${refreshIcon}</span>` : nothing}</span><span class="title-text ${!c.title || c.title.length <= 18 ? 'short' : ''}">${c.title || html`<span class="untitled">Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></span></h2>
+            ? this.askingOn(c, gone) ? nothing /* the hand on the agent badge says it */ : html`<span class="working-spin" data-tip=${c.working ? `Working: ${c.working}` : c.summarizing ? 'Summarizing' : 'Waiting for the agent'}>${refreshIcon}</span>` : nothing}</span><span class="title-text ${!c.title || c.title.length <= 18 ? 'short' : ''}">${c.title || html`<span class="untitled">Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></span></h2>
           <span class="slot">${corner}</span>
         </div>
         ${this.collapsed.has(c.id) ? nothing : this.cardBody(c, gone, proposing, surface)}
@@ -1379,11 +1379,11 @@ class TopicBoard extends LitElement {
         ${this.history(c)}
         ${this.thread(c.thread)}
         ${c.ask && !c.ask.answered && surface ? html`<div class="ask" data-sec="ask"><a2ui-surface .surface=${surface}></a2ui-surface></div>` : nothing}
-        ${c.waiting || c.working ? html`<p class="waiting" data-sec="waiting"><span class="working-spin small">${refreshIcon}</span>${
+        ${(c.waiting || c.working) && !this.askingOn(c, gone) ? html`<p class="waiting" data-sec="waiting"><span class="working-spin small">${refreshIcon}</span>${
           c.summarizing ? 'Summarizing…' : c.waiting ? 'Waiting for the agent…' : `Working: ${c.working}`}</p>` : nothing}
         ${proposing ? this.readyBanner(c, 'bottom') : nothing}
         ${c.needs && !gone && !proposing ? html`<div class="needs" data-sec="needs"><span class="needs-tag">Needs you</span><span class="needs-ask">${c.needs}</span></div>` : nothing}
-        ${this.composer(c, gone)}`;
+        ${this.askingOn(c, gone) ? this.askNotice(this.askingOn(c, gone)!) : this.composer(c, gone)}`;
   }
 
   // The last few dismissed cards, collapsed at the bottom; replying to one revives it.
@@ -2067,6 +2067,11 @@ class TopicBoard extends LitElement {
   // each card (the agent's own badge is dropped under an agent filter, but its warning stays).
   filtered() { return !this.dismissedView && !!(this.projectFilter || this.onlyAgent); }
   agentWarn(key?: string) { return this.agentBadge(key, true); }
+  // The agent is on this card but stuck on a prompt in its terminal: the card says so instead of looking busy.
+  askingOn(c: Card, gone = false): Agent | undefined {
+    const a = this.state.agents?.[c.agent ?? ''];
+    return !gone && (c.working || c.waiting || c.summarizing) && a?.status === 'asking' && a.asking ? a : undefined;
+  }
   anyAsking() { return Object.values(this.state.agents ?? {}).some((a) => a.status === 'asking'); }
   agentBadge(key?: string, warnOnly = false) {
     const a = this.state.agents?.[key ?? ''];
@@ -2092,6 +2097,17 @@ class TopicBoard extends LitElement {
       : `approve ${mcp ? `${mcp[2]} (${mcp[1]})` : t.replace(/^mcp__/, '')}`;
     const tip = `${a.name} is waiting for you to ${what} in its terminal${a.asking.summary ? `: ${a.asking.summary}` : ''} (${age(a.asking.since)})`;
     return html`<span class="ask-mark" data-tip=${tip} aria-label=${tip}><span class="msym">front_hand</span></span>`;
+  }
+
+  // In place of the reply box while the agent waits on a prompt in its terminal: go there and answer it.
+  askNotice(a: Agent) {
+    const t = a.asking!.tool, mcp = /^mcp__(.+?)__(.+)$/.exec(t);
+    const what = t === 'AskUserQuestion' ? 'answer its question' : t === 'ExitPlanMode' ? 'approve its plan'
+      : `approve ${mcp ? `${mcp[2]} (${mcp[1]})` : t.replace(/^mcp__/, '')}`;
+    const session = (a as Agent & { session?: string }).session;
+    return html`<div class="ask-notice" data-sec="reply"><span class="msym">front_hand</span><div>
+      <b>${a.name} is waiting for you in its terminal.</b> Go there to ${what}${a.asking!.summary ? html`: <span class="ask-what">${a.asking!.summary}</span>` : nothing}.
+      <span class="muted">${age(a.asking!.since)}${session ? html` · session ${session.slice(0, 8)}` : nothing}</span></div></div>`;
   }
 
   pickStarter(key: string | null) {
@@ -2438,6 +2454,11 @@ class TopicBoard extends LitElement {
     .ask-mark .msym { font-size: 16px; }
     .side-filters .ask-mark, .agents-screen .ask-mark { margin: 0 0 0 4px; }
     .agents-btn.asking { --ask: #d633c4; }
+    .ask-notice { display: flex; gap: 10px; align-items: flex-start; margin-top: 10px; padding: 10px 12px; border-radius: 8px; font-size: 14px; line-height: 1.4;
+      border: 1px solid color-mix(in srgb, #d633c4 55%, transparent); background: color-mix(in srgb, #d633c4 10%, transparent); }
+    .ask-notice > .msym { font-size: 30px; color: #d633c4; flex: none; }
+    .ask-notice .ask-what { font-family: ui-monospace, monospace; font-size: 12.5px; word-break: break-word; }
+    .ask-notice .muted { display: block; font-size: 12px; margin-top: 2px; }
     .agents-btn.asking:not(.inverted) { color: var(--ask); background: color-mix(in srgb, var(--ask) 14%, transparent); }
     .agents-btn.asking.inverted { background: var(--ask); color: #fff; }
     .corner.danger, .danger-btn { background: #c93c3c; color: #fff; border: 0; }

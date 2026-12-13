@@ -822,7 +822,7 @@ const server = http.createServer(async (req, res) => {
       }
       const prev = state.agents[key];
       state.agents[key] = { key, name: b.name, color: b.color || 'blue', icon: !!b.icon || movedIcon || !!prev?.icon,
-        ...(project ? { project } : {}), ...(prev?.context ? { context: prev.context } : {}), ...(prev?.cwd ? { cwd: prev.cwd } : {}), ...(session ? { session } : {}) };
+        ...(project ? { project } : {}), ...(prev?.context ? { context: prev.context } : {}), ...(prev?.cwd ? { cwd: prev.cwd } : {}), ...((session ?? prev?.session) ? { session: session ?? prev.session } : {}) }; // a re-register without one keeps the known session (Fork needs it)
       // Registering is a sign of life: a new agent must not count as quiet since the board started (it would be
       // forgotten within seconds, before it has made a card or started listening).
       { const l = liveOf(key); l.seen = l.acted = Date.now(); delete l.left; }

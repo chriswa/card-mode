@@ -204,6 +204,9 @@ const APP = (() => {
 const toApp = (message: { type: string; [k: string]: unknown }) =>
   (window as unknown as { webkit?: { messageHandlers?: { cardModeApp?: { postMessage(m: unknown): void } } } })
     .webkit?.messageHandlers?.cardModeApp?.postMessage(message);
+// The app's compose sheet follows the page's theme choice (light, dark, or the system's): told on load and on change.
+const themeToApp = () => { if (!APP) return; let t = 'system'; try { t = localStorage.getItem('theme') || 'system'; } catch {} toApp({ type: 'theme', theme: t }); };
+themeToApp();
 // A phone that opened the Tailscale QR code in its browser: the code's &tsc= (the tailnet's control server) is
 // for the Card Mode app, not the page. Drop it from the address.
 if (new URLSearchParams(location.search).has('tsc')) {
@@ -1935,6 +1938,7 @@ class TopicBoard extends LitElement {
     const pick = (t: string) => {
       try { localStorage.setItem('theme', t === 'system' ? '' : t); } catch {}
       if (t === 'system') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+      themeToApp();
       this.requestUpdate();
     };
     const preview = (mode: string) => html`<span class="theme-preview ${mode}"><i class="tp-bar"></i><i class="tp-card one"></i><i class="tp-card two"></i></span>`;

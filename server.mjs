@@ -816,6 +816,40 @@ const server = http.createServer(async (req, res) => {
       }
       return json(res, 200, {});
     }
+    // Which agent a Claude session is (`session`, its CLAUDE_SESSION_ID, which `board register` sends), or an agent
+    // by key: { agent: { key, name, color, project?, session?, status } } or { agent: null }. The hooks module asks
+    // when a session it doesn't know as an agent is resumed, in case it registered before the module kept notes.
+    const agentOut = (k) => ({ key: k, name: state.agents[k].name, color: state.agents[k].color,
+      ...(state.agents[k].project ? { project: state.agents[k].project } : {}), ...(state.agents[k].session ? { session: state.agents[k].session } : {}), status: agentStatus(k) });
+    const bySession = (s) => (s ? Object.keys(state.agents).find((k) => state.agents[k].session === s) : undefined);
+    if (url.pathname === '/api/agent/whois' && req.method === 'GET') {
+      const a = url.searchParams.get('agent');
+      const k = bySession(url.searchParams.get('session')) ?? (a && Object.hasOwn(state.agents, a) ? a : undefined);
+      return json(res, 200, { agent: k ? agentOut(k) : null });
+    }
+    // A Claude session that was an agent came back (`claude --resume`): its listener died with the old process, and
+    // the hooks module is about to get the agent listening again. The agent is found by session (it may have renamed
+    // itself since the module's notes), else by key; one the board forgot meanwhile is brought back under the same
+    // key, name and colour (and project) the module kept. A sign of life, so it isn't forgotten before it listens.
+    if (url.pathname === '/api/agent/resume' && req.method === 'POST') {
+      const b = await body(req);
+      const session = b.session ? String(b.session) : undefined;
+      let k = bySession(session) ?? (typeof b.agent === 'string' && Object.hasOwn(state.agents, b.agent) ? b.agent : undefined);
+      let recreated = false;
+      if (!k) {
+        const key = typeof b.agent === 'string' ? b.agent.toLowerCase().replace(/[^a-z0-9-]/g, '') : '';
+        if (!key || !b.name) return json(res, 404, { error: 'unknown agent' });
+        state.agents[key] = { key, name: String(b.name), color: b.color ? String(b.color) : 'blue', icon: fs.existsSync(path.join(ICONS, `${key}.png`)),
+          ...(b.project ? { project: String(b.project) } : {}) };
+        k = key; recreated = true;
+      }
+      if (session) state.agents[k].session = session;
+      const l = liveOf(k);
+      l.seen = l.acted = Date.now(); delete l.left;
+      note(`agent ${k} resumed (its Claude session came back${recreated ? '; brought back after being forgotten' : ''})`);
+      changed();
+      return json(res, 200, { agent: agentOut(k), recreated });
+    }
     // /api/agent/<action>/<card?>
     if (parts[0] === 'api' && parts[1] === 'agent' && req.method === 'POST') {
       const b = await body(req);

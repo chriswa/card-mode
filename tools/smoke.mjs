@@ -238,8 +238,23 @@ try {
   ok((await card(sd.id))?.dismissed, 'Start & dismiss puts the card away at once');
   ok(board('bob', 'inbox').includes('new-topic-and-dismiss'), '…and the agent hears it as new-topic-and-dismiss');
 
+  // A resumed session finds its agent again (the hooks module asks; see hooks/register.ts rejoin)
+  const reg = (name, color, session) => execFileSync(process.execPath, [path.join(ROOT, 'tools/board.mjs'), 'register', '--name', name, '--color', color],
+    { env: { ...env, BOARD_AGENT: '', CLAUDE_SESSION_ID: session }, encoding: 'utf8' }).trim();
+  ok(reg('Rowan', 'orange', 'sess-rowan') === 'rowan', 'register Rowan from a session');
+  const whois = async (q) => (await (await fetch(`${base}/api/agent/whois?${q}`, authed())).json()).agent;
+  ok((await whois('session=sess-rowan'))?.key === 'rowan' && (await whois('session=sess-rowan')).color === 'orange', 'whois finds the agent by its session');
+  ok((await whois('session=nobody')) === null, '…and nobody for a session that never registered');
+  board('rowan', 'leave');
+  const back = await (await post('/api/agent/resume', { session: 'sess-rowan', agent: 'rowan' })).json();
+  ok(back.agent?.key === 'rowan' && !back.recreated && (await state()).agents.rowan.status !== 'disconnected', 'resume finds it by session and counts as a sign of life');
+  await post('/api/agent/resume', { session: 'sess-gone', agent: 'sage', name: 'Sage', color: 'pink', project: 'demo' });
+  const sage = (await state()).agents.sage;
+  ok(sage?.name === 'Sage' && sage.color === 'pink' && sage.project === 'demo' && sage.session === 'sess-gone', 'resume brings a forgotten agent back under its name, colour and project');
+  ok((await post('/api/agent/resume', { session: 'x', agent: 'ghost' })).status === 404, '…but not one it knows nothing about');
+
   // The page
-  const page = await (await fetch(base + '/')).text();
+  const page =await (await fetch(base + '/')).text();
   ok(page.includes('<title>Card Mode</title>'), 'the page is called Card Mode');
   ok((await fetch(base + '/app.js')).status === 200, 'the page script is served');
 } finally {

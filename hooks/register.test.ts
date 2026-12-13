@@ -270,3 +270,150 @@ test('a board that is down changes nothing about the prompt or the tool', async 
   const ran = await $.tool.call({ tool: 'Bash', command: 'ls' } as any)
   expect((ran as any).result).toBe('ran')
 })
+
+// Coming back after a quit (`claude --resume`): the store, the session's id and transcript, the board, and the
+// prompt a plugin submits are all stubbed; the board records every request and answers as the server would.
+const NOTE = {
+  agent: 'juniper', name: 'Juniper', color: 'teal', url: 'http://127.0.0.1:48231/?t=tok&agent=juniper',
+  channel: 'Card Mode at the link', muted: true, at: Date.now(),
+}
+const resuming = (on: any, opts: { store?: Record<string, unknown>; turns?: number; known?: any; forgotten?: boolean; session?: string } = {}) => {
+  const statuses: (string | undefined)[] = []
+  engine(on, statuses)
+  mock.clock(on, { now: Date.now() }) // holds the board's time limit, so the stubbed board always answers first
+  // the plugin's store, in memory, where the test can read it
+  const store = new Map<string, unknown>(Object.entries(opts.store ?? {}))
+  on('store.get', (_: unknown, e: any) => ({ value: store.get(e.key) }))
+  on('store.set', (_: unknown, e: any) => { store.set(e.key, JSON.parse(JSON.stringify(e.value))); return { value: undefined } })
+  on('store.delete', (_: unknown, e: any) => { store.delete(e.key); return { value: undefined } })
+  on('store.keys', () => ({ value: [...store.keys()] }))
+  mock.env(on, { HOME: '/home/u' })
+  const sent: any[] = [], prompts: any[] = [], reads: string[] = []
+  on('session.id', () => ({ value: opts.session ?? 's1' }))
+  on('session.turns', () => ({ value: opts.turns ?? 12 }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 1, window: 200000, percent: 0 }, rateLimits: [] } }))
+  on('fs.read', (_: unknown, e: any) => { reads.push(e.path); return { value: 'tok\n' } })
+  on('prompt.submit', (_: unknown, e: any) => { prompts.push(e); return { text: e.text } })
+  on('http.fetch', (_: unknown, e: any) => {
+    sent.push(e)
+    const u = new URL(e.url)
+    const known = opts.known ?? { key: 'juniper', name: 'Juniper', color: 'teal', status: 'disconnected' }
+    let out: any = {}
+    if (u.pathname === '/api/agent/whois') out = { agent: u.searchParams.get('session') === 's1' || u.searchParams.get('agent') === known.key ? known : null }
+    if (u.pathname === '/api/agent/resume') {
+      const b = JSON.parse(e.init.body)
+      out = { agent: opts.forgotten ? { key: b.agent, name: b.name, color: b.color } : known, recreated: !!opts.forgotten }
+    }
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(out) } }
+  })
+  return { statuses, sent, prompts, reads, store }
+}
+const start = { cwd: '/', surface: 'terminal', isInteractive: true } as any
+const paths = (sent: any[]) => sent.map(r => new URL(r.url).pathname)
+
+test('muting notes, per session, which board agent this session is (with its name and colour)', async ($, on) => {
+  const { sent, store } = resuming(on, { turns: 0 })
+  await $.session.start(start)
+  await $.tool.call({ tool: 'mcp__card-mode__mute_text_output', channel: 'Card Mode at the link', url: NOTE.url } as any)
+  await settle()
+  expect(paths(sent)).toContain('/api/agent/whois')
+  const note: any = store.get('agent:s1')
+  expect(note).toMatchObject({ agent: 'juniper', name: 'Juniper', color: 'teal', url: NOTE.url, channel: 'Card Mode at the link', muted: true, left: false })
+  await $.command.run({ command: 'unmute-tui', args: '' } as any)
+  await settle()
+  expect((store.get('agent:s1') as any).muted).toBe(false)
+})
+
+test('a resumed agent session takes its mute back and starts a turn telling the agent to listen again', async ($, on) => {
+  const { statuses, sent, prompts } = resuming(on, { store: { 'agent:s1': NOTE } })
+  await $.session.start(start)
+  await settle()
+  expect(statuses.at(-1)).toBe(`Claude replies on its cards: ${NOTE.url} · /unmute-tui to see them here`)
+  const resume = sent.find(r => r.url === 'http://127.0.0.1:48231/api/agent/resume')
+  expect(resume?.init.headers['x-card-mode-token']).toBe('tok')
+  expect(JSON.parse(resume?.init.body)).toMatchObject({ session: 's1', agent: 'juniper', name: 'Juniper', color: 'teal' })
+  expect(prompts.length).toBe(1)
+  const text = String(prompts[0].text)
+  expect(text).toContain("You're resuming as Card Mode agent Juniper (juniper)")
+  expect(text).toContain('/tools/board.mjs" next --agent juniper')
+  expect(text).toContain('run_in_background: true')
+  expect(text).toContain('board cards')
+  expect(text).toContain('still muted')
+  // the mute is real again: a no-op command is refused, as only a muted session does
+  const r = await $.tool.call({ tool: 'Bash', command: 'true' } as any)
+  expect((r as any).deny).toBeTruthy()
+})
+
+test('a resumed session that the user had unmuted reconnects but stays unmuted', async ($, on) => {
+  const { statuses, prompts } = resuming(on, { store: { 'agent:s1': { ...NOTE, muted: false } } })
+  await $.session.start(start)
+  await settle()
+  expect(statuses.length).toBe(0)
+  expect(prompts.length).toBe(1)
+  expect(String(prompts[0].text)).not.toContain('muted')
+})
+
+test('a fresh session (no note, no transcript) asks the board nothing and starts no turn', async ($, on) => {
+  const { sent, prompts, reads } = resuming(on, { turns: 0 })
+  await $.session.start(start)
+  await settle()
+  expect(sent.length).toBe(0)
+  expect(reads.length).toBe(0)
+  expect(prompts.length).toBe(0)
+})
+
+test('a resumed session with no note (registered before notes) is found on the board by its session id', async ($, on) => {
+  const { sent, prompts, reads, statuses, store } = resuming(on, {})
+  await $.session.start(start)
+  await settle()
+  expect(reads).toEqual(['/home/u/.card-mode/token'])
+  expect(sent[0]?.url).toBe('http://127.0.0.1:48231/api/agent/whois?session=s1')
+  expect(paths(sent)).toContain('/api/agent/resume')
+  expect(statuses.at(-1)).toContain('http://127.0.0.1:48231/?t=tok&agent=juniper')
+  expect(String(prompts[0]?.text)).toContain('Card Mode agent Juniper (juniper)')
+  expect((store.get('agent:s1') as any).agent).toBe('juniper')
+})
+
+test('a resumed session the board does not know as an agent is left alone', async ($, on) => {
+  const { prompts, statuses } = resuming(on, { session: 's2', known: { key: 'other', name: 'Other', color: 'blue' } })
+  await $.session.start(start)
+  await settle()
+  expect(prompts.length).toBe(0)
+  expect(statuses.length).toBe(0)
+})
+
+test('an agent that ran board leave does not come back on resume', async ($, on) => {
+  const { prompts, store } = resuming(on, { turns: 0 })
+  await $.session.start(start)
+  await $.tool.call({ tool: 'mcp__card-mode__mute_text_output', channel: 'c', url: NOTE.url } as any)
+  await settle()
+  await $.tool.call({ tool: 'Bash', command: 'board() { node "/x/tools/board.mjs" "$@"; }; board leave --agent juniper' } as any)
+  await settle()
+  expect((store.get('agent:s1') as any).left).toBe(true)
+  await $.session.start(start)
+  await settle()
+  expect(prompts.length).toBe(0)
+})
+
+test('an agent renamed since the note: the link follows the key the board knows the session by', async ($, on) => {
+  const { prompts, store } = resuming(on, { store: { 'agent:s1': NOTE }, known: { key: 'basil', name: 'Basil', color: 'teal' } })
+  await $.session.start(start)
+  await settle()
+  expect((store.get('agent:s1') as any).url).toBe('http://127.0.0.1:48231/?t=tok&agent=basil')
+  expect(String(prompts[0]?.text)).toContain('Card Mode agent Basil (basil)')
+})
+
+test('a forgotten agent is brought back under its noted name and colour, and told so', async ($, on) => {
+  const { prompts } = resuming(on, { store: { 'agent:s1': NOTE }, forgotten: true })
+  await $.session.start(start)
+  await settle()
+  expect(String(prompts[0]?.text)).toContain('taken you back under the same name and colour')
+})
+
+test('a headless resume (-p) takes the mute back but starts no turn', async ($, on) => {
+  const { prompts, statuses } = resuming(on, { store: { 'agent:s1': NOTE } })
+  await $.session.start({ ...start, surface: null, isInteractive: false })
+  await settle()
+  expect(statuses.at(-1)).toContain('Claude replies on its cards')
+  expect(prompts.length).toBe(0)
+})

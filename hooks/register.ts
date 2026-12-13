@@ -272,6 +272,147 @@ const quietly = (f: () => void) => {
   } catch {}
 }
 
+// Coming back after a quit (`claude --resume`): the session's `board next` listener died with the old process,
+// and the mute (held by the host for the process, not in the transcript) is gone, so a resumed agent sat
+// disconnected until the user typed in its terminal. So the module keeps a note per session (in `$.store`, which
+// outlives the process) of which board agent it is; when a session with a note starts again, it restores the mute
+// and starts a turn of its own (`$.prompt.submit`) telling the agent to listen again. A session that registered
+// before the module kept notes is found by asking the board which agent has this session id (`board register`
+// sends it). A new session has a new id, so a fresh start or a fork (`--fork-session`) finds no note: only the
+// session that was the agent takes it back.
+type AgentNote = {
+  agent: string // the board key
+  name?: string
+  color?: string
+  project?: string
+  url: string // the board link the mute tool was given (`?t=<token>&agent=<key>`)
+  channel: string // how the agent said it would reach the user
+  muted: boolean
+  left?: boolean // it ran `board leave`: it said goodbye, so it doesn't come back
+  at: number // last written (ms), for pruning
+}
+const NOTE_PREFIX = 'agent:'
+const NOTE_KEEP_MS = 60 * 24 * 3600000 // notes untouched for 60 days are dropped
+
+async function readNote($: EngineInterface, sid?: string): Promise<AgentNote | undefined> {
+  const v = await $.store.get(NOTE_PREFIX + (sid ?? (await $.session.id())))
+  return v !== null && typeof v === 'object' && typeof (v as AgentNote).agent === 'string' ? (v as AgentNote) : undefined
+}
+
+async function writeNote($: EngineInterface, patch: Partial<AgentNote>, sid?: string) {
+  sid ??= await $.session.id()
+  const prev = await readNote($, sid)
+  if (prev === undefined && (patch.agent === undefined || patch.url === undefined)) return
+  const now = Date.now()
+  await $.store.set(NOTE_PREFIX + sid, { channel: '', muted: false, ...prev, ...patch, at: now })
+  for (const key of await $.store.keys()) {
+    if (!key.startsWith(NOTE_PREFIX) || key === NOTE_PREFIX + sid) continue
+    const at = ((await $.store.get(key)) as { at?: unknown } | undefined)?.at
+    if (typeof at !== 'number' || now - at > NOTE_KEEP_MS) await $.store.delete(key)
+  }
+}
+const noteSoon = ($: EngineInterface, patch: Partial<AgentNote>) => void writeNote($, patch).catch(() => {})
+
+type BoardAgent = { key: string; name?: string; color?: string; project?: string }
+
+async function boardJson($: EngineInterface, origin: string, token: string, path: string, body?: object) {
+  const res = await $.http.fetch(`${origin}${path}`, {
+    method: body ? 'POST' : 'GET',
+    headers: { 'content-type': 'application/json', 'x-card-mode-token': token },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  })
+  if (!res.ok) return null
+  return (JSON.parse(res.text || '{}') as { agent?: BoardAgent | null; recreated?: boolean }) ?? null
+}
+
+// A board that hangs must not hold the session's start: give up after a few seconds.
+async function soon<T>($: EngineInterface, p: Promise<T>, ms = 2000): Promise<T | null> {
+  let timer: Promise<null>
+  try {
+    timer = $.clock.sleep(ms).then(() => null, () => new Promise<null>(() => {}))
+  } catch {
+    timer = new Promise<null>(() => {})
+  }
+  return Promise.race([p.catch(() => null), timer])
+}
+
+// After the mute tool named the agent: its name, colour and project, so a board that forgot it can bring it back.
+async function learnAgent($: EngineInterface, link: string) {
+  const where = boardAgent(link)
+  if (where === null) return
+  const found = (await boardJson($, where.origin, where.token, `/api/agent/whois?agent=${encodeURIComponent(where.agent)}`))?.agent
+  if (found && found.key === where.agent) {
+    await writeNote($, { name: found.name, color: found.color, ...(found.project ? { project: found.project } : {}) })
+  }
+}
+
+// The machine's board, read the way `board` reads it, for a session that has no note.
+async function localBoard($: EngineInterface) {
+  const home = await $.env.get('HOME')
+  const data = (await $.env.get('BOARD_DATA')) || (home ? `${home}/.card-mode` : '')
+  if (!data) return null
+  const token = (await $.fs.read(`${data}/token`)).trim()
+  const port = Number((await $.env.get('BOARD_PORT')) || 48231)
+  return token ? { origin: `http://127.0.0.1:${port}`, token } : null
+}
+
+const defaultChannel = (link: string) =>
+  `Card Mode at ${link}: reply on the card with board reply; start a card with board create`
+
+const resumePrompt = (root: string, a: { name: string; key: string; muted: boolean; recreated: boolean; reached: boolean }) =>
+  `You're resuming as Card Mode agent ${a.name} (${a.key}): this session was quit and resumed, and your ` +
+  'background `board next` listener died with the old process, so the board cannot reach you. Get listening again now: ' +
+  `run \`node "${root}/tools/board.mjs" next --agent ${a.key}\` with Bash, run_in_background: true, and re-arm it ` +
+  `each time it exits, as before. Then check \`board cards\` for anything on your cards (agent "${a.key}") still ` +
+  'pending (messages you have not answered, cards waiting on you, working lines that went stale) and carry on.' +
+  (a.reached ? '' : ` The board did not answer just now: if \`board next\` cannot connect, start it with \`node "${root}/tools/board.mjs" serve\` first.`) +
+  (a.recreated ? ' The board had forgotten you while you were away; it has taken you back under the same name and colour.' : '') +
+  (a.muted ? ' Your plain-text replies are still muted: talk to the user only on the board.' : '')
+
+// At `session.start`: was this session a board agent? If so, take the mute back and get the agent listening.
+async function rejoin($: EngineInterface, interactive: boolean) {
+  const sid = await $.session.id()
+  let note = await readNote($, sid)
+  if (note?.left) return
+  let where = note ? boardAgent(note.url) : null
+  if (note === undefined) {
+    // No note: only a session with a transcript (a resumed one) is worth asking the board about.
+    if ((await $.session.turns()) === 0) return
+    const local = await soon($, localBoard($))
+    if (!local) return
+    const found = (await soon($, boardJson($, local.origin, local.token, `/api/agent/whois?session=${encodeURIComponent(sid)}`)))?.agent
+    if (!found) return
+    const url = `${local.origin}/?t=${local.token}&agent=${found.key}`
+    note = { agent: found.key, name: found.name, color: found.color, ...(found.project ? { project: found.project } : {}), url, channel: defaultChannel(url), muted: true, at: Date.now() }
+    where = { origin: local.origin, token: local.token, agent: found.key }
+  }
+  if (where === null) return
+  const back = await soon($, boardJson($, where.origin, where.token, '/api/agent/resume', {
+    session: sid, agent: note.agent, name: note.name, color: note.color, project: note.project,
+  }))
+  const agent = back?.agent
+  if (agent && agent.key !== note.agent) {
+    // It renamed itself since the note (the board knows it by session): the link follows the new key.
+    const u = new URL(note.url)
+    u.searchParams.set('agent', agent.key)
+    note = { ...note, agent: agent.key, url: u.toString() }
+  }
+  if (agent) note = { ...note, name: agent.name ?? note.name, color: agent.color ?? note.color }
+  await writeNote($, note, sid)
+  if (note.muted) await mute($, note.url)
+  if (!interactive) return // a `-p --resume` run ends with its own prompt; a listener would die with it
+  void $.prompt
+    .submit({
+      text: resumePrompt($.plugin.root, {
+        name: note.name ?? note.agent, key: note.agent, muted: note.muted, recreated: back?.recreated === true, reached: !!agent,
+      }),
+    })
+    .catch(() => {})
+}
+
+// `board leave` in a Bash call (the agent said goodbye): the session won't come back as that agent.
+const LEAVES = /\bboard(\.mjs"?)?\s+leave\b/
+
 // Each consumer clears the flag, so one discarded reply yields one denial.
 async function takePending($: EngineInterface) {
   if (!(await read($, pending))) return false
@@ -310,6 +451,9 @@ export const register: Register = on => {
         },
       },
     })
+    try {
+      await rejoin($, e.isInteractive)
+    } catch {}
     if (await read($, muted)) $.ui.status(statusText(await read($, boardUrl)))
     pollCompacts($)
     return next(e)
@@ -317,6 +461,7 @@ export const register: Register = on => {
 
   on('command.run', { command: 'mute-tui' }, async ($, e) => {
     await mute($)
+    noteSoon($, { muted: true })
     return { text: 'Text replies muted.', context: [mutedNotice(e.args.trim())] }
   })
 
@@ -324,6 +469,7 @@ export const register: Register = on => {
     await update($, muted, () => false)
     await update($, pending, () => false)
     $.ui.status(undefined)
+    noteSoon($, { muted: false })
     return {
       text: 'Text replies unmuted.',
       context: ['Your plain-text messages reach the user again.'],
@@ -332,17 +478,25 @@ export const register: Register = on => {
 
   on('tool.call', { tool: `mcp__card-mode__${TOOL}` }, async ($, e) => {
     const url = typeof e.url === 'string' ? e.url.trim() : ''
+    const how = typeof e.channel === 'string' ? e.channel.trim() : ''
+    const agent = boardAgent(url)?.agent
+    if (agent !== undefined) {
+      // This session is that board agent: noted, so a resumed session can take it back (see rejoin).
+      void (async () => {
+        await writeNote($, { agent, url, muted: true, left: false, ...(how ? { channel: how } : { channel: defaultChannel(url) }) })
+        await learnAgent($, url)
+      })().catch(() => {})
+    }
     if (await read($, muted)) {
       if (url) await mute($, url) // a new board link still reaches the status line
       reportSoon($)
       pollCompacts($)
       return { result: alreadyMuted }
     }
-    const how = typeof e.channel === 'string' ? e.channel : ''
     await mute($, url)
     reportSoon($)
     pollCompacts($)
-    return { result: mutedNotice(how.trim()) }
+    return { result: mutedNotice(how) }
   })
 
   // After each of the main loop's turns, the board hears this session's context usage (once the
@@ -442,6 +596,7 @@ export const register: Register = on => {
     } finally {
       quietly(() => closeAsks($, (ask, id) => id === own || ask.tool === e.tool || e.tool.startsWith(`${ask.tool}__`)))
     }
+    if (e.agentId === undefined && ran.deny === undefined && e.tool === 'Bash' && LEAVES.test(String((e as { command?: unknown }).command ?? ''))) noteSoon($, { left: true })
     if (e.agentId !== undefined || ran.deny !== undefined || !(await takePending($))) return ran
     return { ...ran, context: [...(ran.context ?? []), DENIAL] }
   })

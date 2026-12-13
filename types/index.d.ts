@@ -7,7 +7,7 @@ declare module 'claude-code' {
       pending: boolean
       // The board link this session's cards are at, shown in the status line while muted. Its `t` and
       // `agent` also say where to report the session's context usage after each turn, and where to poll for
-      // compacts the user asks for on the board.
+      // compacts the user asks for on the board, and where to say a prompt is waiting in this terminal.
       url: string
     }
   }

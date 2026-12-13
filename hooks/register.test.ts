@@ -180,3 +180,93 @@ test('without a board link the poll asks the board nothing', async ($, on) => {
   await settle()
   expect(sent.length).toBe(0)
 })
+
+// Prompts waiting in the terminal: the board hears when one is up and when it's gone; the prompt itself is untouched.
+const asking = (on: any, sent: any[], opts: { failBoard?: boolean; answer?: any } = {}) => {
+  engine(on, [])
+  // Beneath the plugin, the classic events: no settings hook answers (unless the test says one does).
+  on('classic.PermissionRequest', () => (opts.answer ? { decision: opts.answer } : {}))
+  for (const ev of ['PermissionDenied', 'Elicitation', 'ElicitationResult']) on(`classic.${ev}`, () => ({}))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 1, window: 200000, percent: 0 }, rateLimits: [] } }))
+  on('turn.complete', (_: unknown, e: any) => ({ text: e.answer }))
+  on('http.fetch', (_: unknown, e: any) => {
+    if (String(e.url).endsWith('/api/agent/permission')) sent.push(JSON.parse(e.init.body))
+    if (opts.failBoard) throw new Error('board down')
+    return { value: { status: 200, ok: true, headers: {}, text: '{}' } }
+  })
+}
+
+test('a permission dialog about to show tells the board, and the tool returning clears it', async ($, on) => {
+  const sent: any[] = []
+  asking(on, sent)
+  await linked($)
+  const r = await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'rm -rf build' } } as any)
+  expect((r as any).decision).toBeUndefined() // the dialog is left to the user
+  await settle()
+  expect(sent).toEqual([{ agent: 'juniper', asking: true, tool: 'Bash', summary: 'rm -rf build' }])
+  await $.tool.call({ tool: 'Bash', command: 'rm -rf build' } as any) // answered: the call returns
+  await settle()
+  expect(sent.at(-1)).toEqual({ agent: 'juniper', asking: false })
+  expect(sent.length).toBe(2)
+})
+
+test('a permission request a hook answers shows no dialog, so the board hears nothing', async ($, on) => {
+  const sent: any[] = []
+  asking(on, sent, { answer: { behavior: 'allow' } })
+  await linked($)
+  const r = await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'ls' } } as any)
+  expect((r as any).decision).toEqual({ behavior: 'allow' }) // passed up unchanged
+  await settle()
+  expect(sent.length).toBe(0)
+})
+
+test('PermissionDenied and the end of the main turn close an open ask', async ($, on) => {
+  const sent: any[] = []
+  asking(on, sent)
+  await linked($)
+  await $.classic.PermissionRequest({ tool_name: 'Write', tool_input: { file_path: '/etc/hosts' } } as any)
+  await $.classic.PermissionDenied({ tool_name: 'Write', tool_input: {}, tool_use_id: 'u1', reason: 'no' } as any)
+  await settle()
+  expect(sent).toEqual([{ agent: 'juniper', asking: true, tool: 'Write', summary: '/etc/hosts' }, { agent: 'juniper', asking: false }])
+  await $.classic.PermissionRequest({ tool_name: 'Edit', tool_input: { file_path: 'a.ts' } } as any)
+  await $.turn.complete(turn)
+  await settle()
+  expect(sent.at(-1)).toEqual({ agent: 'juniper', asking: false })
+})
+
+test('a tool that asks for approval itself (request_access) is an ask for as long as its call runs', async ($, on) => {
+  const sent: any[] = []
+  let during: any
+  on('tool.call', { tool: 'mcp__computer-use__request_access' }, async () => { await settle(); during = sent.at(-1); return { result: 'granted' } })
+  asking(on, sent)
+  await linked($)
+  const r = await $.tool.call({ tool: 'mcp__computer-use__request_access', apps: ['System Settings'] } as any)
+  expect((r as any).result).toBe('granted')
+  expect(during).toEqual({ agent: 'juniper', asking: true, tool: 'mcp__computer-use__request_access', summary: 'System Settings' })
+  await settle()
+  expect(sent.at(-1)).toEqual({ agent: 'juniper', asking: false })
+})
+
+test('an open ask is repeated to the board every 30s, so it does not lapse', async ($, on) => {
+  const sent: any[] = []
+  asking(on, sent)
+  const clock = mock.clock(on)
+  await linked($)
+  await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'make' } } as any)
+  await settle()
+  expect(sent.length).toBe(1)
+  await clock.advance(33000)
+  await settle()
+  expect(sent.length).toBe(2)
+  expect(sent[1]).toEqual(sent[0])
+})
+
+test('a board that is down changes nothing about the prompt or the tool', async ($, on) => {
+  const sent: any[] = []
+  asking(on, sent, { failBoard: true })
+  await linked($)
+  const r = await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'ls' } } as any)
+  expect((r as any).decision).toBeUndefined()
+  const ran = await $.tool.call({ tool: 'Bash', command: 'ls' } as any)
+  expect((ran as any).result).toBe('ran')
+})

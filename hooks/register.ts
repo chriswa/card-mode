@@ -179,10 +179,97 @@ const checkCompactSoon = ($: EngineInterface) => void checkCompact($).catch(() =
 function pollCompacts($: EngineInterface) {
   if (compactTimer !== undefined) return
   try {
-    compactTimer = $.clock.every(COMPACT_POLL_MS, () => checkCompactSoon($))
+    compactTimer = $.clock.every(COMPACT_POLL_MS, () => {
+      checkCompactSoon($)
+      askHeartbeat($)
+    })
   } catch {
     // no clock: compacts are still picked up at the end of each turn
   }
+}
+
+// A prompt waiting for the user in this session's terminal: a permission dialog, a tool that asks for
+// approval itself (computer use's request_access), a question, an MCP server's form. The board would
+// otherwise see an agent that stopped listening; told, it shows the agent as waiting for the user instead.
+// Only watched, never answered: every hook here passes the event on unchanged, and the board hears of it
+// unawaited, so a board that is down costs nothing.
+//
+// `classic.PermissionRequest` fires just before the engine draws the permission dialog (a hook may answer
+// in the dialog's place, so it has to come first): its `next(e)` resolves once the settings hooks beneath
+// have had their say, not when the user answers. So the ask opens there when nobody answered, and closes
+// at the next sign the dialog is gone: the tool's call returning (it runs only after a yes; a no returns
+// it at once), PermissionDenied, the user's next prompt, or the main turn ending.
+// Tools that ask the user themselves are watched for their whole call, since only they know when the
+// question is up; an MCP form (Elicitation) from its event to its result.
+type Ask = { tool: string; summary?: string }
+const asks = new Map<number, Ask>()
+let askSeq = 0
+let askSent = 'null' // the ask the board last heard of, as JSON
+let askTicks = 0 // polls since the board last heard
+const ASK_REPEAT_TICKS = 30000 / COMPACT_POLL_MS // every 30s; the board lets an ask lapse after 90s unheard (a session that closed mid-prompt)
+
+// Tools whose call is itself a wait for the user (only while not muted, for AskUserQuestion: muted, it is refused).
+const ASKS_ITSELF = /(^|__)request_access$|^AskUserQuestion$|^ExitPlanMode$/
+
+// One line saying what the call would do, for the board's tooltip.
+function askSummary(input: unknown): string | undefined {
+  if (input === null || typeof input !== 'object') return undefined
+  const o = input as Record<string, unknown>
+  const pick = (v: unknown) => (Array.isArray(v) ? v.filter(x => typeof x === 'string').join(', ') : typeof v === 'string' ? v : '')
+  const text =
+    pick(o.command) || pick(o.file_path) || pick(o.notebook_path) || pick(o.url) || pick(o.apps) || pick(o.message) ||
+    (Array.isArray(o.questions) ? pick(o.questions.map(q => (q as { question?: unknown })?.question)) : '') ||
+    pick(Object.values(o).find(v => typeof v === 'string'))
+  const line = text.replace(/\s+/g, ' ').trim()
+  return line === '' ? undefined : line.length > 160 ? `${line.slice(0, 159)}…` : line
+}
+
+async function sendAsk($: EngineInterface, top: Ask | null) {
+  const where = boardAgent(await read($, boardUrl))
+  if (where === null) return
+  await $.http.fetch(`${where.origin}/api/agent/permission`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-card-mode-token': where.token },
+    body: JSON.stringify({ agent: where.agent, ...(top ? { asking: true, ...top } : { asking: false }) }),
+  })
+}
+
+// Tells the board when the ask it should show changes (the oldest still open, or none).
+function syncAsks($: EngineInterface) {
+  const top = asks.values().next().value ?? null
+  const key = JSON.stringify(top)
+  if (key === askSent) return
+  askSent = key
+  askTicks = 0
+  void sendAsk($, top).catch(() => {})
+}
+
+// While an ask stays open, the board hears it again every 30s (counted in the compact poll's ticks), so it
+// knows the session is still there.
+function askHeartbeat($: EngineInterface) {
+  if (asks.size === 0 || ++askTicks < ASK_REPEAT_TICKS) return
+  askTicks = 0
+  void sendAsk($, asks.values().next().value ?? null).catch(() => {})
+}
+
+function openAsk($: EngineInterface, ask: Ask) {
+  const id = ++askSeq
+  asks.set(id, ask)
+  syncAsks($)
+  pollCompacts($) // the heartbeat rides on its timer
+  return id
+}
+
+function closeAsks($: EngineInterface, which: (ask: Ask, id: number) => boolean) {
+  for (const [id, ask] of asks) if (which(ask, id)) asks.delete(id)
+  syncAsks($)
+}
+
+// Never let watching a prompt get in the prompt's way.
+const quietly = (f: () => void) => {
+  try {
+    f()
+  } catch {}
 }
 
 // Each consumer clears the flag, so one discarded reply yields one denial.
@@ -265,6 +352,7 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
     if (e.agentId === undefined) {
+      quietly(() => closeAsks($, () => true)) // a prompt still open was answered or dismissed
       turnStarted = 0
       reportSoon($)
       pollCompacts($)
@@ -286,7 +374,9 @@ export const register: Register = on => {
 
   // Mutes a spawned session from its first prompt, and tells Claude about a reply
   // it wrote after the last denial, which nothing else reported.
+  // A prompt still open (see openAsk) when the user types was answered or dismissed.
   on('prompt.submit', async ($, e, next) => {
+    quietly(() => closeAsks($, () => true))
     const match = e.command === undefined && e.isMeta === undefined ? SENTINEL.exec(e.text) : null
     if (match !== null) {
       const how = match[1] ?? ''
@@ -338,9 +428,20 @@ export const register: Register = on => {
     return { deny: ASK_ON_A_CARD }
   })
 
-  // A reply discarded alongside tool calls: the denial rides on the next tool result.
+  // Every tool call. A reply discarded alongside tool calls: the denial rides on the next tool result.
+  // Prompts (see openAsk): a call that asks the user itself is an ask for as long as it runs; any call's
+  // return closes the asks about it (its permission dialog was answered, or its server's form was).
   on('tool.call', async ($, e, next) => {
-    const ran = await next(e)
+    let own: number | undefined
+    try {
+      if (ASKS_ITSELF.test(e.tool) && !(e.tool === 'AskUserQuestion' && (await read($, muted)))) own = openAsk($, { tool: e.tool, summary: askSummary(e) })
+    } catch {}
+    let ran
+    try {
+      ran = await next(e)
+    } finally {
+      quietly(() => closeAsks($, (ask, id) => id === own || ask.tool === e.tool || e.tool.startsWith(`${ask.tool}__`)))
+    }
     if (e.agentId !== undefined || ran.deny !== undefined || !(await takePending($))) return ran
     return { ...ran, context: [...(ran.context ?? []), DENIAL] }
   })
@@ -357,4 +458,32 @@ export const register: Register = on => {
     const reply = (await takePending($)) ? DENIAL : silentEnd
     return next({ ...e, message: { ...e.message, content: [{ type: 'text', text: reply }] } })
   })
+
+  // Prompts waiting for the user in this terminal (see openAsk). Each hook passes its event on as it came.
+  on('classic.PermissionRequest', async ($, e, next) => {
+    const r = await next(e)
+    quietly(() => {
+      if (r.decision === undefined && r.block === undefined) openAsk($, { tool: e.tool_name, summary: askSummary(e.tool_input) })
+    })
+    return r
+  })
+
+  on('classic.PermissionDenied', async ($, e, next) => {
+    quietly(() => closeAsks($, ask => ask.tool === e.tool_name))
+    return next(e)
+  })
+
+  on('classic.Elicitation', async ($, e, next) => {
+    const r = await next(e)
+    quietly(() => {
+      if (r.block === undefined) openAsk($, { tool: `mcp__${e.mcp_server_name}`, summary: askSummary({ message: e.message }) })
+    })
+    return r
+  })
+
+  on('classic.ElicitationResult', async ($, e, next) => {
+    quietly(() => closeAsks($, ask => ask.tool === `mcp__${e.mcp_server_name}`))
+    return next(e)
+  })
+
 }

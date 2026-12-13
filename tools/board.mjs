@@ -37,6 +37,8 @@
 //   board inbox [--wait S]                           the user's events since last read (long-polls)
 //   board register --name N [--color blue|green|purple|orange|pink|teal] [--icon file.png] [--project P]   → prints your key;
 //        --project (optional) badges your cards with the project you're working in; --project "" clears it.
+//        Renaming yourself: run it with your current --agent and the new --name; your cards, icon and status
+//        move to the new name (prints the new key; use it from then on) and the old name is gone.
 //   board project <name> --icon <file.svg|file.png> | --clear   → the project's badge icon (any colours; only
 //        when the user asks: badges are icon-only, the name shows on hover)
 //        set BOARD_AGENT to it (or pass --agent) for everything else
@@ -270,7 +272,8 @@ switch (cmd) {
   case 'register': {
     const fs = await import('node:fs');
     const icon = o.icon ? fs.readFileSync(o.icon).toString('base64') : undefined;
-    const r = await post('/api/agent/register', { name: o.name, color: o.color, icon, project: o.project });
+    // With --agent (or BOARD_AGENT) naming who you were, a new --name is a rename: your cards come along.
+    const r = await post('/api/agent/register', { name: o.name, color: o.color, icon, project: o.project, from: me() || undefined });
     console.log(r.key);
     break;
   }

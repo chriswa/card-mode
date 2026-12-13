@@ -1467,8 +1467,8 @@ class TopicBoard extends LitElement {
   }
   // The Dismissed view (the trash button): its own page of dismissed cards. Kept across reloads.
   showDismissed(on: boolean) { void this.goPage(on ? 'dismissed' : 'cards'); }
-  // Phone width, the pages side by side (swipe between them, or the buttons): Agents ← Cards → Dismissed. Each
-  // keeps its own scroll. Settings is no page: it covers whichever page you're on, and going to a page closes it.
+  // Phone width, the pages side by side (swipe between them, or the buttons): Agents ← Cards → Dismissed. Cards
+  // keeps its scroll; the other two open at the top each time. Settings is no page: it covers whichever page you're on, and going to a page closes it.
   // Desktop has Cards and Dismissed only, each opening at the top, as before.
   page(): Page { return this.agentsOpen ? 'agents' : this.dismissedView ? 'dismissed' : 'cards'; }
   pageY: Record<Page, number> = { agents: 0, cards: 0, dismissed: 0 };
@@ -1476,7 +1476,8 @@ class TopicBoard extends LitElement {
     const from = this.page();
     if (from === to && !this.settingsOpen) return;
     rec('page', { from, to, settings: !!this.settingsOpen });
-    this.pageY[from] = this.settingsOpen ? this.boardY : scrollY;
+    // Only Cards keeps its place; Agents and Dismissed always open at the top.
+    this.pageY[from] = from === 'cards' ? (this.settingsOpen ? this.boardY : scrollY) : 0;
     this.settingsOpen = null;
     this.qrShown = false;
     this.quietRender = true;

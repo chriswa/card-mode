@@ -632,7 +632,7 @@ class TopicBoard extends LitElement {
     // The agent picker behaves like a pull-down: anything outside it (a click, focusing a field, Escape) closes it.
     const root = this.shadowRoot!;
     const outside = (e: Event) => { if (this.pickerOpen && !e.composedPath().some((n) => n instanceof HTMLElement && n.classList.contains('picker'))) this.pickerOpen = false; };
-    root.addEventListener('pointerdown', outside);
+    addEventListener('pointerdown', outside); // the window, not the shadow root: a tap on bare page outside the board counts too
     root.addEventListener('focusin', outside);
     addEventListener('keydown', (e) => { if (e.key === 'Escape') { this.pickerOpen = false; this.confirmDelete = null; this.confirmCompact = null; } });
     // The general rule: with nothing locked or being typed in, the hold follows the pointer. Cards and

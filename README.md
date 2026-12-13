@@ -148,7 +148,8 @@ if they said `board leave`).
 The board can also listen on your local network (same Wi-Fi, or Tailscale):
 tick **Settings → Reachable from my phone** (the board restarts), and scan the
 QR code that appears under it with your phone's camera. The code
-holds the token, so treat it like a password; on a network you don't trust,
+holds the token, so treat it like a password (whoever has it can also start
+agents on your computer, below); on a network you don't trust,
 leave this off (the board speaks plain HTTP). A **Tailscale | Wi-Fi** switch above
 the code picks which address it holds.
 
@@ -156,6 +157,54 @@ There's also an iPhone app, [Card Mode Mobile](https://github.com/chriswa/card-m
 the board full screen, reachable from anywhere over its own Tailscale connection
 (scan the Tailscale code and sign in), with a compose sheet and dictation for
 replies.
+
+### Starting agents from the board
+
+**New agent** (under the projects and agents, in the sidebar or on the phone's
+Agents screen) starts a Claude Code session that joins the board by itself:
+pick one of your projects, or type a directory (Tab completes it, and the form
+says whether it exists), optionally name the project and the agent, and press
+Start. Each agent also has a **fork** button (beside Compact): a new agent that
+starts from a copy of that agent's conversation, in the same project and
+directory; it asks only for a name. The board needs the agent's Claude session
+id for that (agents send it when they register) and its directory (the plugin
+reports it after each turn).
+
+Projects remember a directory: the first agent seen in one fills it in, or set
+it yourself with `board project <name> --dir <path>`. Hover a project in the
+list to see it.
+
+How the session starts is up to a **spawner**: `~/.card-mode/spawn` if you've
+put an executable there, otherwise the built-in one, which uses tmux. The
+contract is small, so you can write your own for Spaceterm, Amp or whatever you
+use; [`spawn/README.md`](spawn/README.md) has it:
+
+```
+spawn --dir <dir> [--project <name>] [--name <agent>] [--fork <claude-session-id>]
+```
+
+exit 0 when started (what it prints is shown on the page), anything else is a
+failure with the reason on stderr. The new session's first prompt is
+`/card-mode Register as <name>, project <project>.`, so the agent registers
+itself.
+
+The built-in spawner runs each agent in a detached tmux session named
+`cm-<name>`. Reach its terminal (for a permission prompt, or the "do you trust
+this folder" question the first time Claude Code opens a directory) with
+
+```
+tmux attach -t cm-<name>        # ctrl-b d to leave it running
+```
+
+(the agent's list entry has a button that copies this, on a computer). After a
+reboot, the board brings these sessions back when it starts
+(`claude --resume`), and they reconnect by themselves. Needs tmux
+(`brew install tmux`).
+
+Spawning runs programs on your computer, so it's behind the board's token like
+everything else. With **Reachable from my phone** on, anyone who has the QR
+code (or the link) can start agents on your computer, in any directory you can
+reach.
 
 ### Settings
 
@@ -190,6 +239,7 @@ MIT: use it, change it, remix it. See `LICENSE`.
 | `hooks/register.ts` | Mutes the terminal while Card Mode is on, with the board link in the status line; reports the session's context size to the board and compacts it when you ask from the board |
 | `server.mjs` | The board server (Node, no dependencies) |
 | `tools/board.mjs` | The agent's command-line tool (`board --help`) |
+| `spawn/` | The built-in spawner (tmux) the New agent and fork buttons use, and the contract for writing your own |
 | `public/` | The page; `public/app.js` is built from `src/client.ts` |
 | `samples/` | Example A2UI questions and card bodies |
 | `tools/smoke.mjs` | The end-to-end test (`npm test`) |

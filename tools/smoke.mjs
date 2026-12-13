@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = 48299;
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'card-mode-smoke-'));
-const env = { ...process.env, BOARD_PORT: String(PORT), BOARD_DATA: DATA, CLAUDE_SESSION_ID: '', BOARD_ASKING_LAPSE_MS: '1500' }; // several test agents from one session: no renames
+const env = { ...process.env, BOARD_PORT: String(PORT), BOARD_DATA: DATA, CLAUDE_SESSION_ID: '', CLAUDE_CODE_SESSION_ID: '', BOARD_ASKING_LAPSE_MS: '1500' }; // several test agents from one session: no renames
 const base = `http://127.0.0.1:${PORT}`;
 let failures = 0;
 const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); if (!cond) failures++; };
@@ -240,7 +240,7 @@ try {
 
   // A resumed session finds its agent again (the hooks module asks; see hooks/register.ts rejoin)
   const reg = (name, color, session) => execFileSync(process.execPath, [path.join(ROOT, 'tools/board.mjs'), 'register', '--name', name, '--color', color],
-    { env: { ...env, BOARD_AGENT: '', CLAUDE_SESSION_ID: session }, encoding: 'utf8' }).trim();
+    { env: { ...env, BOARD_AGENT: '', CLAUDE_SESSION_ID: session, CLAUDE_CODE_SESSION_ID: '' }, encoding: 'utf8' }).trim();
   ok(reg('Rowan', 'orange', 'sess-rowan') === 'rowan', 'register Rowan from a session');
   const whois = async (q) => (await (await fetch(`${base}/api/agent/whois?${q}`, authed())).json()).agent;
   ok((await whois('session=sess-rowan'))?.key === 'rowan' && (await whois('session=sess-rowan')).color === 'orange', 'whois finds the agent by its session');

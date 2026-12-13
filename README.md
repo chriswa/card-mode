@@ -149,7 +149,13 @@ The board can also listen on your local network (same Wi-Fi, or Tailscale):
 tick **Settings → Reachable from my phone** (the board restarts), and scan the
 QR code that appears under it with your phone's camera. The code
 holds the token, so treat it like a password; on a network you don't trust,
-leave this off (the board speaks plain HTTP).
+leave this off (the board speaks plain HTTP). A **Tailscale | Wi-Fi** switch above
+the code picks which address it holds.
+
+There's also an iPhone app, [Card Mode Mobile](https://github.com/chriswa/card-mode-mobile):
+the board full screen, reachable from anywhere over its own Tailscale connection
+(scan the Tailscale code and sign in), with a compose sheet and dictation for
+replies.
 
 ### Settings
 

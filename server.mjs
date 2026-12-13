@@ -110,7 +110,8 @@ function publicState() {
   const iconV = (k) => { try { return Math.round(fs.statSync(path.join(ICONS, `${k}.png`)).mtimeMs); } catch { return undefined; } };
   const agentsOut = Object.fromEntries(Object.entries(agents).map(([k, a]) => [k, { ...a, status: agentStatus(k), lastSeen: new Date(liveOf(k).seen).toISOString(),
     ...((liveOf(k).context ?? a.context) !== undefined ? { context: liveOf(k).context ?? a.context } : {}), ...(a.icon ? { iconV: iconV(k) } : {}),
-    ...(liveOf(k).compact ? { compact: liveOf(k).compact.phase } : {}), ...(liveOf(k).compactError ? { compactError: liveOf(k).compactError.text } : {}) }]));
+    ...(liveOf(k).compact ? { compact: liveOf(k).compact.phase } : {}), ...(liveOf(k).compactError ? { compactError: liveOf(k).compactError.text } : {}),
+    ...(asking(k) ? { asking: { tool: liveOf(k).asking.tool, ...(liveOf(k).asking.summary ? { summary: liveOf(k).asking.summary } : {}), since: new Date(liveOf(k).asking.since).toISOString() } } : {}) }]));
   return { cards: state.cards.filter((c) => !c.dismissed), order: state.order, dismissed, agents: agentsOut, projects: state.projects ?? {},
     settings: { cardIcons: config.cardIcons === true, teeth: config.teeth === true, bugAgent: settingValue('bugAgent') }, stamping: [...drawing] };
 }
@@ -149,12 +150,19 @@ setInterval(() => { for (const res of streams) res.write('event: ping\ndata: \n\
 // working on them); otherwise disconnected. A connected agent that has left a message of yours unread for
 // 2 minutes is unresponsive.
 // Disconnected agents with no open cards are forgotten after 10 minutes; `board leave` says goodbye now.
-const live = new Map(); // agent key -> { polls, seen (ms), acted (ms), context (tokens), compact, compactError }
+// An agent whose session is showing a prompt in its terminal (a permission dialog, an app-access request, an MCP
+// form) is `asking`: it isn't gone or ignoring you, it's waiting for you to answer there. The hooks module says
+// so (/api/agent/permission) and repeats it every 30s while the prompt is up; unrepeated for 90s (the session
+// closed with the prompt open, or the board restarted), it lapses.
+const live = new Map(); // agent key -> { polls, seen (ms), acted (ms), context (tokens), compact, compactError, asking }
 const STARTED = Date.now();
+const ASKING_LAPSE_MS = Number(process.env.BOARD_ASKING_LAPSE_MS || 90000);
 const liveOf = (k) => live.get(k) ?? live.set(k, { polls: 0, seen: STARTED, acted: STARTED }).get(k);
+const asking = (k) => { const a = live.get(k)?.asking; return !!a && Date.now() - a.heard < ASKING_LAPSE_MS; };
 function agentStatus(k) {
   const l = liveOf(k), t = Date.now();
   if (l.left) return 'disconnected';
+  if (asking(k)) return 'asking';
   // (after handing it events, give it 5 minutes to work before expecting its listener back)
   if (!l.polls && t - Math.max(l.seen, l.acted) > 60000 && t > (l.busyUntil ?? 0)) return 'disconnected';
   // Something you sent has sat unread in its inbox for 2 minutes: it isn't picking up. (Read but not yet
@@ -205,6 +213,7 @@ setInterval(() => {
       delete l.compact; expired = true;
     }
     if (l.compactError && t - l.compactError.at > 2 * 60000) { delete l.compactError; expired = true; }
+    if (l.asking && t - l.asking.heard >= ASKING_LAPSE_MS) { note(`${k} stopped asking for permission (not heard for ${Math.round((t - l.asking.heard) / 1000)}s)`); delete l.asking; expired = true; }
   }
   staleWorking(t);
   const now = JSON.stringify(Object.keys(state.agents).map((k) => [k, agentStatus(k)]));
@@ -783,6 +792,28 @@ const server = http.createServer(async (req, res) => {
       const l = liveOf(b.agent), tokens = Math.round(b.tokens);
       // Kept with the agent too (saved), so a board restart doesn't blank it until the agent's next turn.
       if (l.context !== tokens) { l.context = tokens; state.agents[b.agent].context = tokens; save(); broadcast(); }
+      return json(res, 200, {});
+    }
+    // The agent's session is showing a prompt in its terminal that waits for the user (`asking: true`, with the
+    // tool and a one-line summary), or no longer is (`asking: false`). From the hooks module, not the agent.
+    if (url.pathname === '/api/agent/permission' && req.method === 'POST') {
+      const b = await body(req);
+      if (typeof b.agent !== 'string' || !Object.hasOwn(state.agents, b.agent)) return json(res, 404, { error: 'unknown agent' });
+      if (typeof b.asking !== 'boolean') return json(res, 400, { error: 'asking must be true or false' });
+      const l = liveOf(b.agent), t = Date.now();
+      if (b.asking) {
+        const tool = String(b.tool || 'a tool').slice(0, 100), summary = b.summary ? String(b.summary).replace(/\s+/g, ' ').slice(0, 200) : undefined;
+        const same = l.asking && l.asking.tool === tool && l.asking.summary === summary;
+        if (!same) note(`${b.agent} is asking for permission: ${tool}${summary ? ` (${summary})` : ''}`);
+        l.asking = { tool, ...(summary ? { summary } : {}), since: same ? l.asking.since : t, heard: t };
+        l.seen = Math.max(l.seen, t); // a sign of life: once the prompt is answered it isn't counted as long gone
+        if (!same) broadcast();
+      } else if (l.asking) {
+        note(`${b.agent} stopped asking for permission (${l.asking.tool}, after ${Math.round((t - l.asking.since) / 1000)}s)`);
+        delete l.asking;
+        l.seen = Math.max(l.seen, t);
+        broadcast();
+      }
       return json(res, 200, {});
     }
     // /api/agent/<action>/<card?>

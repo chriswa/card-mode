@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = 48299;
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'card-mode-smoke-'));
-const env = { ...process.env, BOARD_PORT: String(PORT), BOARD_DATA: DATA, CLAUDE_SESSION_ID: '' }; // several test agents from one session: no renames
+const env = { ...process.env, BOARD_PORT: String(PORT), BOARD_DATA: DATA, CLAUDE_SESSION_ID: '', BOARD_ASKING_LAPSE_MS: '1500' }; // several test agents from one session: no renames
 const base = `http://127.0.0.1:${PORT}`;
 let failures = 0;
 const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); if (!cond) failures++; };
@@ -153,6 +153,20 @@ try {
   ok((await post('/api/agent/context', { agent: 'nobody', tokens: 5 })).status === 404, 'context for an unknown agent is refused');
   ok((await post('/api/agent/context', { agent: 'alice', tokens: 'lots' })).status === 400, '…and a figure that is not a number');
   ok((await fetch(base + '/api/agent/context', { method: 'POST', body: '{"agent":"alice","tokens":1}' })).status === 401, '…and a report without the token');
+
+  // A prompt waiting in the agent's terminal: the session's hooks module says so; the agent shows as asking
+  ok((await state()).agents.alice.status !== 'asking' && !('asking' in (await state()).agents.alice), 'not asking until the session says so');
+  ok((await post('/api/agent/permission', { agent: 'alice', asking: true, tool: 'Bash', summary: 'rm -rf build' })).status === 200, 'a session says a permission prompt is up');
+  { const a = (await state()).agents.alice;
+    ok(a.status === 'asking' && a.asking?.tool === 'Bash' && a.asking?.summary === 'rm -rf build' && typeof a.asking?.since === 'string', '…the agent is asking, with the tool and what it would do'); }
+  ok((await post('/api/agent/permission', { agent: 'nobody', asking: true, tool: 'Bash' })).status === 404, 'a prompt for an unknown agent is refused');
+  ok((await post('/api/agent/permission', { agent: 'alice', asking: 'yes' })).status === 400, '…and one that is not true/false');
+  ok((await fetch(base + '/api/agent/permission', { method: 'POST', body: '{"agent":"alice","asking":false}' })).status === 401, '…and one without the token');
+  ok((await post('/api/agent/permission', { agent: 'alice', asking: false })).status === 200 && (await state()).agents.alice.status !== 'asking' && !('asking' in (await state()).agents.alice), 'answered: no longer asking');
+  await post('/api/agent/permission', { agent: 'alice', asking: true, tool: 'mcp__computer-use__request_access', summary: 'System Settings' });
+  await new Promise((r) => setTimeout(r, 1700));
+  ok((await state()).agents.alice.status !== 'asking', 'a prompt the session stops repeating lapses');
+  ok(/alice is asking for permission: Bash \(rm -rf build\)/.test(fs.readFileSync(path.join(DATA, 'events.log'), 'utf8')) && /alice stopped asking for permission \(Bash/.test(fs.readFileSync(path.join(DATA, 'events.log'), 'utf8')), 'events.log says when it asked and stopped');
 
   // Compacting from the board: the page asks, the session's hooks module polls, starts, reports
   const pollCompact = async (k) => (await (await fetch(`${base}/api/agent/compact?agent=${k}`, authed())).json()).request;

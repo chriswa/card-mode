@@ -1473,7 +1473,7 @@ class TopicBoard extends LitElement {
             </div>`}
       </div></div>`;
   }
-  // Starting an agent from the board (the New agent button under the filter list) or forking one (the fork
+  // Starting an agent from the board (the New agent button above the filter list) or forking one (the fork
   // button on its chip). The server runs the spawner (spawn/README.md) and says how it went; the new session
   // registers itself, so it shows up in the list a little later.
   declare spawnForm: SpawnForm | null;
@@ -2146,10 +2146,10 @@ class TopicBoard extends LitElement {
     const agentLines = (list: typeof agents) => (only ? [] : list).map((a, i, all) =>
       html`<div class="tree-row ${i === all.length - 1 ? 'last' : ''}">${agentChip(a)}${screen ? this.agentWarn(a.key) : this.askMark(a)}</div>`);
     return html`<nav class="side-filters">
+      ${only ? nothing : html`<button class="chip new-agent" data-tip="Start a new Claude Code session that joins the board" @click=${() => this.openSpawn()}><span class="msym">add</span>New agent</button>`}
       ${allChip}
       ${projects.map((p) => html`${projectChip(p)}${agentLines(agents.filter((a) => a.project === p))}`)}
       ${loose.length && !only ? html`<span class="filter-none">No project</span>${agentLines(loose)}` : nothing}
-      ${only ? nothing : html`<button class="chip new-agent" data-tip="Start a new Claude Code session that joins the board" @click=${() => this.openSpawn()}><span class="msym">add</span>New agent</button>`}
     </nav>`;
   }
 
@@ -2621,7 +2621,7 @@ class TopicBoard extends LitElement {
     .spawn-result.bad { color: #e05252; white-space: pre-wrap; }
     .modal-go.off { opacity: .4; cursor: default; }
     @media (width <= 520px) { .spawn-row { grid-template-columns: 1fr; gap: 4px; } .spawn-dirs { margin-left: 0; } }
-    .chip.new-agent { margin-top: 8px; gap: 4px; color: var(--muted); border-style: dashed; }
+    .chip.new-agent { margin-bottom: 8px; gap: 4px; color: var(--muted); border-style: dashed; }
     .chip.new-agent .msym { font-size: 17px; }
     .chip-act.off { cursor: default; }
     .chip-act.off .msym { opacity: .4; }

@@ -1357,10 +1357,10 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
       @click=${()=>this.agentFilter===d.key?r(null,null):r(d.project??null,d.key)}>${Ti(d)}<span class="chip-name">${d.name}</span>${i(d)}</button>${o(d)}${s(d)}${a(d)}</span>`,u=d=>A`<button class="chip ${this.projectFilter===d&&!this.agentFilter?"on":""}"
       data-tip=${this.state.projects?.[d]?.dir?this.tilde(this.state.projects[d].dir):S}
       @click=${()=>this.projectFilter===d&&!this.agentFilter?r(null,null):r(d,null)}>${this.projectMark(d)}<span class="chip-name">${d}</span></button>`,l=A`<button class="chip all ${this.projectFilter||this.agentFilter?"":"on"}" @click=${()=>r(null,null)}>All projects</button>`;return{projects:[...e].sort(),agents:n,loose:n.filter(d=>!d.project),agentChip:c,projectChip:u,allChip:l}}sideFilters(e=!1){let{projects:n,agents:r,loose:i,agentChip:o,projectChip:s,allChip:a}=this.filterModel(),c=u=>(Dc?[]:u).map((l,d,f)=>A`<div class="tree-row ${d===f.length-1?"last":""}">${o(l)}${e?this.agentWarn(l.key):this.askMark(l)}</div>`);return A`<nav class="side-filters">
+      ${Dc?S:A`<button class="chip new-agent" data-tip="Start a new Claude Code session that joins the board" @click=${()=>this.openSpawn()}><span class="msym">add</span>New agent</button>`}
       ${a}
       ${n.map(u=>A`${s(u)}${c(r.filter(l=>l.project===u))}`)}
       ${i.length&&!Dc?A`<span class="filter-none">No project</span>${c(i)}`:S}
-      ${Dc?S:A`<button class="chip new-agent" data-tip="Start a new Claude Code session that joins the board" @click=${()=>this.openSpawn()}><span class="msym">add</span>New agent</button>`}
     </nav>`}setFilter(e,n){this.projectFilter=e,this.agentFilter=n;try{localStorage.setItem("projectFilter",e??""),localStorage.setItem("agentFilter",n??"")}catch{}Te("filter",{project:e,agent:n})}agentsScreen(e=!1){return A`<section class="agents-screen ${e?"":"page"}">
       <h2 class="view-title">Agents</h2>
       <p class="view-note">Tap a project or an agent to show only its cards; tap it again for everything.</p>
@@ -1652,7 +1652,7 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
     .spawn-result.bad { color: #e05252; white-space: pre-wrap; }
     .modal-go.off { opacity: .4; cursor: default; }
     @media (width <= 520px) { .spawn-row { grid-template-columns: 1fr; gap: 4px; } .spawn-dirs { margin-left: 0; } }
-    .chip.new-agent { margin-top: 8px; gap: 4px; color: var(--muted); border-style: dashed; }
+    .chip.new-agent { margin-bottom: 8px; gap: 4px; color: var(--muted); border-style: dashed; }
     .chip.new-agent .msym { font-size: 17px; }
     .chip-act.off { cursor: default; }
     .chip-act.off .msym { opacity: .4; }

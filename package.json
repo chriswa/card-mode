@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "description": "",
   "scripts": {
-    "test": "node tools/smoke.mjs",
+    "test": "node tools/smoke.mjs && node --test decker/test/decker.test.mjs && node decker/test/smoke.mjs",
     "build": "esbuild src/client.ts --bundle --minify --format=esm --outfile=public/app.js",
     "start": "node server.mjs",
     "dev": "esbuild src/client.ts --bundle --format=esm --outfile=public/app.js --watch=forever & node --watch server.mjs"

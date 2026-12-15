@@ -990,7 +990,8 @@ const server = http.createServer(async (req, res) => {
     // static
     const file = path.join(ROOT, 'public', url.pathname === '/' ? 'index.html' : url.pathname);
     if (!file.startsWith(path.join(ROOT, 'public')) || !fs.existsSync(file)) { res.writeHead(404); return res.end('not found'); }
-    res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream' });
+    // no-cache: revalidate every load, so a reload (or the iPhone app's web view) never runs an old build.
+    res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache' });
     fs.createReadStream(file).pipe(res);
   } catch (e) {
     json(res, e?.status || 500, { error: String(e?.message || e) });

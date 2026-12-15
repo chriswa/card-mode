@@ -340,6 +340,78 @@ console.log('started fake');
     fs.rmSync(rd, { recursive: true, force: true });
   }
 
+  // The user's feed (for Decker): what changed, as typed events, and the user's side of the CLI
+  {
+    const feedGet = async (q) => (await fetch(`${base}/api/feed${q}`, authed())).json();
+    const start = await feedGet('');
+    ok(typeof start.boot === 'string' && Number.isInteger(start.seq) && start.events.length === 0 && !start.reset, 'the feed without since says where it is');
+    ok((await feedGet(`?since=${start.seq}&boot=other`)).reset, '…a client from another boot is told to reset');
+    ok((await feedGet(`?since=${start.seq + 99}`)).reset, '…and one ahead of the feed');
+    // A long poll wakes on a change.
+    const waiting = feedGet(`?since=${start.seq}&boot=${start.boot}&wait=10`);
+    const f1 = board('alice', 'create', '--title', 'Feed card', '--body', 'Some **body**', '--needs-you', 'Pick one?');
+    const got = await waiting;
+    const created = got.events.find((e) => e.type === 'card-new' && e.card === f1);
+    ok(created && created.by === 'agent' && created.agentName === 'Alice' && created.status === 'needs-you' && created.needs === 'Pick one?' && created.body === 'Some **body**', 'a new card arrives on the feed: who, where it stands, its body');
+    let seq = got.seq;
+    const next = async () => { const r = await feedGet(`?since=${seq}&boot=${start.boot}`); seq = r.seq; return r.events; };
+    board('alice', 'reply', f1, 'Here is more', '--working', 'checking');
+    let ev = await next();
+    const m1 = ev.find((e) => e.type === 'message');
+    ok(m1 && m1.by === 'agent' && m1.text === 'Here is more' && m1.status === 'working' && /^m\d+$/.test(m1.msg), 'an agent reply arrives as a message, with the card status after it');
+    ok(ev.some((e) => e.type === 'card-changed' && e.changes.needs === null && e.changes.working === 'checking'), '…and what else changed on the card');
+    board(null, 'user', 'reply', f1, 'Go', 'with', 'B');
+    ev = await next();
+    ok(ev.some((e) => e.type === 'message' && e.by === 'user' && e.text === 'Go with B' && e.status === 'waiting-on-agent'), 'board user reply posts as the user, and the feed says so');
+    ok(board('alice', 'inbox').includes('Go with B'), '…and the agent hears it like any reply');
+    board('alice', 'propose', f1, '--title', 'Feed card, B chosen', '--body', 'B it is', '--priority', '6');
+    ev = await next();
+    const prop = ev.find((e) => e.type === 'card-changed');
+    ok(prop && prop.changes.pendingEdit?.title === 'Feed card, B chosen' && prop.changes.proposedPriority === 6, 'a proposed update shows on the feed');
+    const read1 = JSON.parse(board(null, 'user', 'read', f1));
+    ok(read1.title === 'Feed card, B chosen' && read1.body === 'B it is' && read1.update && read1.agentName === 'Alice' && read1.thread.length === 2, 'board user read shows the card with its waiting update applied');
+    ok(JSON.parse(board(null, 'user', 'read', f1, '--since', m1.msg)).thread.map((m) => m.text).join() === 'Go with B', '…and the thread after a message with --since');
+    board(null, 'user', 'accept', f1);
+    ev = await next();
+    const took = Object.assign({}, ...ev.filter((e) => e.type === 'card-changed').map((e) => e.changes));
+    ok(took.title === 'Feed card, B chosen' && took.pendingEdit === null && took.priority === 6, 'board user accept takes the update and the priority');
+    board(null, 'user', 'priority', f1, '3');
+    ev = await next();
+    ok(ev.some((e) => e.type === 'card-changed' && e.changes.priority === 3), 'board user priority sets it');
+    ok(board(null, 'user', 'priority', f1, '12').failed, '…0–9 only');
+    const cards = JSON.parse(board(null, 'user', 'cards'));
+    const mine = cards.find((c) => c.card === f1);
+    ok(mine && mine.agentName === 'Alice' && mine.status === 'waiting-on-agent' && mine.last?.by === 'user' && mine.new, 'board user cards lists open cards, new ones marked');
+    const t1 = board(null, 'user', 'new', 'Bob', 'Look into the feed');
+    ev = await next();
+    ok(/^c\d+$/.test(t1) && ev.some((e) => e.type === 'card-new' && e.card === t1 && e.by === 'user' && e.agent === 'bob' && e.msgs?.[0]?.text === 'Look into the feed'), 'board user new starts a topic (agent by name); the feed says the user did');
+    ok(board(null, 'user', 'new', 'Nobody', 'x').failed, '…and refuses an unknown agent');
+    board(null, 'user', 'dismiss', f1);
+    ev = await next();
+    ok(ev.some((e) => e.type === 'dismissed' && e.card === f1), 'board user dismiss: dismissed on the feed');
+    ok(board(null, 'user', 'reply', 'c999999', 'x').failed, 'a reply to an unknown card fails');
+    await post('/api/agent/permission', { agent: 'alice', asking: true, tool: 'Bash', summary: 'npm publish' });
+    ev = await next();
+    ok(ev.some((e) => e.type === 'agent-status' && e.agent === 'alice' && e.status === 'asking' && e.asking?.summary === 'npm publish'), 'an agent waiting on a terminal prompt shows on the feed');
+    await post('/api/agent/permission', { agent: 'alice', asking: false });
+    ev = await next();
+    ok(ev.some((e) => e.type === 'agent-status' && e.agent === 'alice' && e.was === 'asking' && !e.asking), '…and when it stops');
+    board(null, 'register', '--name', 'Feedy');
+    ev = await next();
+    ok(ev.some((e) => e.type === 'agent-new' && e.agent === 'feedy' && e.name === 'Feedy'), 'a new agent shows on the feed');
+    // The CLI: a sync line, then events as JSON lines.
+    const cli = spawn(process.execPath, [path.join(ROOT, 'tools/board.mjs'), 'feed'], { env });
+    let out = '';
+    cli.stdout.on('data', (d) => { out += d; });
+    for (let i = 0; i < 50 && !out.includes('\n'); i++) await new Promise((r) => setTimeout(r, 100));
+    board('bob', 'create', '--title', 'Via the CLI feed', '--done', 'fyi');
+    for (let i = 0; i < 50 && !out.includes('"status":"done"'); i++) await new Promise((r) => setTimeout(r, 100));
+    cli.kill();
+    const lines = out.trim().split('\n').map((l) => JSON.parse(l));
+    ok(lines[0].type === 'sync' && lines.some((e) => e.type === 'card-new' && e.title === 'Via the CLI feed') && lines.some((e) => e.type === 'card-changed' && e.title === 'Via the CLI feed' && e.status === 'done'), 'board feed prints a sync line, then events as JSON lines');
+    ok(board(null, 'user').includes('agents must never use them'), 'board user prints its help');
+  }
+
   // The page
   const page =await (await fetch(base + '/')).text();
   ok(page.includes('<title>Card Mode</title>'), 'the page is called Card Mode');

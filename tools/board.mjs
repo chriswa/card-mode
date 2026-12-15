@@ -59,6 +59,8 @@
 //        stale-working (a card still says --working but you haven't touched it for 5 minutes: reply, or
 //        refresh the line with board working; repeated every 5 minutes, up to 10 times)
 //   board watch                                      the same, forever (for a Monitor)
+//   board feed / board user …                        the user's side, for Decker (the voice receptionist), never for
+//        agents: see board user --help
 const PORT = Number(process.env.BOARD_PORT || 48231);
 const base = `http://127.0.0.1:${PORT}`;
 // The board's data folder, and the token every API call carries (the server makes it on first start).
@@ -157,8 +159,120 @@ async function serviceUninstall(root) {
   spawn(process.execPath, [pathMod.join(root, 'server.mjs')], { cwd: root, detached: true, stdio: ['ignore', log, log], env: { ...process.env, CARD_MODE_SERVICE: '' } }).unref();
 }
 
+
+// ---------- the user's side ----------
+// For Decker, the voice receptionist: it acts as the user, through the same routes as the page. Not for agents.
+const USER_HELP = `The user's side of Card Mode, for Decker (the voice receptionist). These act as the user, exactly as the
+page does: agents must never use them.
+
+  board feed [--since N --boot B]       the board's changes, one JSON object per line, forever. The first line is
+       {"type":"sync","boot","seq"}: where the feed is (pass both back to resume after a restart without missing
+       anything). Then events, each with seq and at: card-new, message (by agent or user), card-changed
+       (changes: the fields that changed, with their new values), dismissed, revived, deleted, agent-new,
+       agent-renamed, agent-status (connected, disconnected, unresponsive, asking: waiting on a terminal prompt),
+       agent-forgotten. Card events carry status: needs-you, waiting-on-agent, working, done or null.
+       {"type":"reset",…}: events were missed (the board restarted): read the board afresh.
+       {"type":"unreachable"}: the board is down; it keeps trying.
+  board user cards                      the open cards in reading order (new ones last, marked new), as JSON
+  board user read <card> [--since MSG]  one card as JSON: where it stands, its body (with any update waiting
+       behind its Update button applied), and its thread (after MSG with --since)
+  board user reply <card> <text> [--dismiss]   reply on a card (--dismiss: and dismiss it)
+  board user new <agent> <text> [--dismiss]    start a topic with an agent (its key or name); prints the card id
+  board user dismiss <card>
+  board user accept <card>              take the card's waiting update and proposed priority
+  board user priority <card> <0-9>
+  board user summarize <card>           ask the agent to fold the thread into the card`;
+const cardStatus = (c) => c.needs ? 'needs-you' : c.waiting ? 'waiting-on-agent' : c.working ? 'working' : c.dismissProposal ? 'done' : null;
+const fail = (msg) => { console.error(`board: ${msg}`); process.exit(1); };
+const errorOf = (e) => { try { return JSON.parse(e.message).error ?? e.message; } catch { return e.message; } };
+async function userCommand(sub, rest, o) {
+  const st = async () => (await api('/api/state')).json();
+  const agentOf = (s, k) => (k && s.agents[k] ? { agent: k, agentName: s.agents[k].name, agentStatus: s.agents[k].status } : { agent: k ?? null });
+  switch (sub) {
+    case 'cards': {
+      const s = await st();
+      const ids = [...s.order.filter((x) => s.cards.some((c) => c.id === x)), ...s.cards.filter((c) => !s.order.includes(c.id)).map((c) => c.id)];
+      console.log(JSON.stringify(ids.map((x) => {
+        const c = s.cards.find((y) => y.id === x), last = c.thread.at(-1);
+        return { card: c.id, title: c.title, ...agentOf(s, c.agent), project: c.project ?? s.agents[c.agent]?.project ?? null, kind: c.kind, priority: c.priority,
+          status: cardStatus(c), needs: c.needs, working: c.working ?? null, ...(s.order.includes(c.id) ? {} : { new: true }),
+          ...(c.pendingEdit ? { update: true } : {}), ...(c.snooze ? { snoozedUntil: c.snooze.until } : {}),
+          ...(last ? { last: { by: last.role, text: last.text.length > 300 ? last.text.slice(0, 300) + '…' : last.text, at: last.at } } : {}) };
+      }), null, 1));
+      return;
+    }
+    case 'read': {
+      const [s, cards] = await Promise.all([st(), (await api('/api/agent/cards')).json()]);
+      const c = cards.find((x) => x.id === rest[0]);
+      if (!c) fail(`no card ${rest[0]}`);
+      const p = c.pendingEdit;
+      let thread = c.thread;
+      if (o.since) { const i = thread.findIndex((m) => m.id === o.since); thread = i < 0 ? thread : thread.slice(i + 1); }
+      console.log(JSON.stringify({ card: c.id, title: p?.title ?? c.title, ...agentOf(s, c.agent), project: c.project ?? s.agents[c.agent]?.project ?? null,
+        kind: p?.kind ?? c.kind, priority: c.priority, ...(c.proposedPriority !== null ? { proposedPriority: c.proposedPriority } : {}),
+        status: cardStatus(c), needs: c.needs, working: c.working ?? null, ...(c.dismissProposal ? { done: c.dismissProposal.reason || true } : {}),
+        dismissed: !!c.dismissed, ...(c.snooze ? { snoozedUntil: c.snooze.until } : {}),
+        body: p?.body ?? c.body, ...(p ? { update: { ...(p.title !== undefined && { title: p.title }), ...(p.body !== undefined && { body: true }), ...(p.bodyUi && { bodyUi: true }) } } : {}),
+        ...(c.bodyUi || p?.bodyUi ? { bodyUi: 'the body is drawn as a table or form on the page' } : {}),
+        ...(c.ask && !c.ask.answered ? { ask: 'a form to answer on the page' } : {}),
+        earlier: c.history.length, thread: thread.map((m) => ({ msg: m.id, by: m.role, text: m.text, at: m.at })) }, null, 1));
+      return;
+    }
+    case 'reply': {
+      const text = rest.slice(1).join(' ');
+      if (!rest[0] || (!text.trim() && !o.dismiss)) fail('board user reply <card> <text> [--dismiss]');
+      await post(`/api/user/reply/${rest[0]}`, { text, dismiss: !!o.dismiss });
+      return;
+    }
+    case 'new': {
+      const text = rest.slice(1).join(' ');
+      if (!rest[0] || !text.trim()) fail('board user new <agent> <text> [--dismiss]');
+      const s = await st(), want = rest[0].toLowerCase();
+      const k = s.agents[want] ? want : Object.keys(s.agents).find((x) => s.agents[x].name.toLowerCase() === want);
+      if (!k) fail(`no agent "${rest[0]}" on the board`);
+      console.log((await post('/api/user/new', { agent: k, text, dismiss: !!o.dismiss })).id);
+      return;
+    }
+    case 'dismiss': await post(`/api/user/dismiss/${rest[0]}`, {}); return;
+    case 'summarize': await post(`/api/user/summarize/${rest[0]}`, {}); return;
+    case 'accept': await post(`/api/user/takeEdit/${rest[0]}`, {}); await post(`/api/user/takePriority/${rest[0]}`, {}); return;
+    case 'priority': {
+      const n = Number(rest[1]);
+      if (!Number.isInteger(n) || n < 0 || n > 9) fail('board user priority <card> <0-9>');
+      await post(`/api/user/setPriority/${rest[0]}`, { priority: n });
+      return;
+    }
+    default: console.log(USER_HELP); process.exit(sub && sub !== '--help' ? 1 : 0);
+  }
+}
+
 const [o, rest] = opts(args);
 switch (cmd) {
+  case 'user': {
+    try { await userCommand(rest[0], rest.slice(1), o); } catch (e) { fail(errorOf(e)); }
+    break;
+  }
+  // The board's changes as JSON lines, forever (see board user --help).
+  case 'feed': {
+    let boot = o.boot ? String(o.boot) : null, seq = o.since !== undefined ? Number(o.since) : null, down = false;
+    const say = (x) => console.log(JSON.stringify(x));
+    for (;;) {
+      try {
+        const q = seq === null ? '' : `?since=${seq}&wait=50${boot ? `&boot=${boot}` : ''}`;
+        const r = await (await api('/api/feed' + q)).json();
+        if (r.error) throw new Error(r.error);
+        if (down) down = false;
+        if (seq === null) say({ type: 'sync', boot: r.boot, seq: r.seq });
+        else if (r.reset) say({ type: 'reset', boot: r.boot, seq: r.seq });
+        for (const e of r.events) say(e);
+        boot = r.boot; seq = r.seq;
+      } catch (e) {
+        if (!down) say({ type: 'unreachable', error: e.message });
+        down = true;
+        await new Promise((r) => setTimeout(r, 3000));
+      }
+    }
+  }
   case 'create': {
     if (!me()) { console.error('board create: say which agent you are (--agent or $BOARD_AGENT)'); process.exit(2); }
     // Like a reply, a new card says where it stands.

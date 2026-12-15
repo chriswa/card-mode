@@ -140,8 +140,84 @@ function changed() {
   broadcast();
 }
 function broadcast() {
+  feedDiff();
   const data = `data: ${JSON.stringify(publicState())}\n\n`;
   for (const res of streams) res.write(data);
+}
+
+// ---------- the user's feed ----------
+// What changed on the board, as typed events, for a client on the user's side (Decker, the voice
+// receptionist): /api/feed?since=N&boot=B&wait=S, `board feed`. Worked out by comparing the board before and
+// after every broadcast, so every path that changes the board is covered without each having to announce
+// itself. Who did it follows from what changed (only agents write agent messages, set needs or working lines,
+// propose; only the user dismisses, sets priorities, takes updates). In memory: numbered from 1 per server
+// start (`boot`); a client that comes back with another boot, or from before the oldest kept event, is told
+// to `reset` (read the board afresh).
+const FEED_KEEP = 2000;
+const FEED_TEXT_MAX = 4000;
+const feed = { seq: 0, events: [], waiters: [], cards: null, agents: null };
+const clip = (s) => { s = String(s ?? ''); return s.length > FEED_TEXT_MAX ? { text: s.slice(0, FEED_TEXT_MAX), truncated: true } : { text: s }; };
+// Where a card stands, in one word: what the user would want to hear first.
+const cardStatus = (c) => c.needs ? 'needs-you' : c.waiting ? 'waiting-on-agent' : c.working ? 'working' : c.dismissProposal ? 'done' : null;
+const cardView = (c) => ({ dismissed: !!c.dismissed, title: c.title, body: c.body, kind: c.kind, priority: c.priority, proposedPriority: c.proposedPriority,
+  needs: c.needs, working: c.working ?? null, dismissProposal: c.dismissProposal?.reason ?? (c.dismissProposal ? '' : null), pendingEdit: c.pendingEdit,
+  ask: c.ask ? (c.ask.answered ? 'answered' : 'open') : null, summarizing: !!c.summarizing, snooze: c.snooze?.until ?? null, agent: c.agent,
+  msgs: [...(c.history ?? []), ...(c.thread ?? [])].map((m) => m.id) });
+const agentView = (k) => { const a = state.agents[k], l = live.get(k);
+  return { name: a.name, project: a.project ?? null, session: a.session ?? null, status: agentStatus(k),
+    asking: asking(k) ? { tool: l.asking.tool, ...(l.asking.summary ? { summary: l.asking.summary } : {}) } : null }; };
+function feedSnapshot() {
+  return { cards: new Map(state.cards.map((c) => [c.id, cardView(c)])), agents: new Map(Object.keys(state.agents).map((k) => [k, agentView(k)])) };
+}
+function feedDiff() {
+  const now = feedSnapshot();
+  if (!feed.cards) { Object.assign(feed, now); return; }
+  const out = [];
+  const about = (c) => ({ card: c.id, title: c.title, agent: c.agent ?? null, ...(c.agent && state.agents[c.agent] ? { agentName: state.agents[c.agent].name } : {}) });
+  // Agents first: a new agent is introduced before its first card.
+  for (const [k, a] of now.agents) {
+    const was = feed.agents.get(k);
+    if (!was) {
+      const from = a.session && [...feed.agents].find(([ok, oa]) => !now.agents.has(ok) && oa.session === a.session)?.[0];
+      out.push(from ? { type: 'agent-renamed', agent: k, from, name: a.name } : { type: 'agent-new', agent: k, name: a.name, project: a.project, status: a.status });
+      continue;
+    }
+    if (was.status !== a.status || JSON.stringify(was.asking) !== JSON.stringify(a.asking)) out.push({ type: 'agent-status', agent: k, name: a.name, status: a.status, was: was.status, ...(a.asking ? { asking: a.asking } : {}) });
+  }
+  for (const [k, a] of feed.agents) if (!now.agents.has(k) && !out.some((e) => e.type === 'agent-renamed' && e.from === k)) out.push({ type: 'agent-forgotten', agent: k, name: a.name });
+  for (const c of state.cards) {
+    const was = feed.cards.get(c.id), v = now.cards.get(c.id);
+    if (!was) {
+      out.push({ type: 'card-new', ...about(c), by: c.byUser ? 'user' : 'agent', kind: c.kind, priority: c.priority, status: cardStatus(c), needs: c.needs,
+        working: c.working ?? null, dismissed: !!c.dismissed, ...(c.body ? { body: clip(c.body).text } : {}),
+        ...(c.thread.length ? { msgs: c.thread.map((m) => ({ msg: m.id, by: m.role, ...clip(m.text) })) } : {}) });
+      continue;
+    }
+    // New messages, in order (ids survive the thread folding into the history).
+    const seen = new Set(was.msgs);
+    const all = [...(c.history ?? []), ...(c.thread ?? [])];
+    for (const m of all) if (!seen.has(m.id)) out.push({ type: 'message', ...about(c), by: m.role, msg: m.id, ...clip(m.text), ...(m.structured ? { structured: m.structured } : {}), status: cardStatus(c) });
+    if (was.dismissed !== v.dismissed) out.push({ type: v.dismissed ? 'dismissed' : 'revived', ...about(c) });
+    // Everything else that changed, with its new value.
+    const changes = {};
+    for (const f of ['title', 'body', 'kind', 'priority', 'proposedPriority', 'needs', 'working', 'dismissProposal', 'ask', 'summarizing', 'snooze', 'agent']) {
+      if (was[f] !== v[f]) changes[f] = f === 'body' ? clip(v[f]).text : v[f];
+    }
+    if (JSON.stringify(was.pendingEdit) !== JSON.stringify(v.pendingEdit)) {
+      const p = v.pendingEdit;
+      // The proposed update (an A2UI body is only named), or null: taken (its fields are in `changes`) or dropped.
+      changes.pendingEdit = p ? { ...(p.title !== undefined && { title: p.title }), ...(p.body !== undefined && { body: clip(p.body).text }),
+        ...(p.kind !== undefined && { kind: p.kind }), ...(p.bodyUi && { bodyUi: true }) } : null;
+    }
+    if (Object.keys(changes).length) out.push({ type: 'card-changed', ...about(c), changes, status: cardStatus(c) });
+  }
+  for (const [cid, was] of feed.cards) if (!now.cards.has(cid)) out.push({ type: 'deleted', card: cid, title: was.title, agent: was.agent ?? null });
+  Object.assign(feed, now);
+  if (!out.length) return;
+  const at = new Date().toISOString();
+  for (const e of out) feed.events.push({ seq: ++feed.seq, at, ...e });
+  if (feed.events.length > FEED_KEEP) feed.events.splice(0, feed.events.length - FEED_KEEP);
+  while (feed.waiters.length) feed.waiters.shift()();
 }
 // A keepalive on every page's stream. A connection that dies quietly (a laptop or phone asleep, a network
 // change) never errors on the page; hearing nothing for a while is how the page knows to reconnect.
@@ -598,6 +674,26 @@ const server = http.createServer(async (req, res) => {
     // The page itself (no data in it) is open; the board's data and actions need the token.
     if ((parts[0] === 'api' || parts[0] === 'icons') && !authorized(req, url)) return json(res, 401, { error: 'token required' });
     if (url.pathname === '/api/state') return json(res, 200, publicState());
+    // The user's feed (see feedDiff): events after `since`, waiting up to `wait` seconds (55 at most) for some.
+    // Without `since`: no events, just where the feed is now. `reset`: the client missed some (another boot, or
+    // older than the oldest kept), so it should read the board afresh and carry on from `seq`.
+    if (url.pathname === '/api/feed' && req.method === 'GET') {
+      const since = url.searchParams.has('since') ? Number(url.searchParams.get('since')) : null;
+      const boot = url.searchParams.get('boot');
+      const oldest = feed.events[0]?.seq ?? feed.seq + 1;
+      if (since === null || !Number.isInteger(since) || (boot && boot !== BOOT) || since > feed.seq || since < oldest - 1) {
+        return json(res, 200, { boot: BOOT, seq: feed.seq, events: [], ...(since !== null ? { reset: true } : {}) });
+      }
+      const deadline = Date.now() + Math.min(Number(url.searchParams.get('wait') || 0), 55) * 1000;
+      let gone = false, wake = () => {};
+      res.on('close', () => { if (!res.writableEnded) { gone = true; wake(); } });
+      while (!gone && feed.seq === since && Date.now() < deadline) {
+        await new Promise((r) => { const t = setTimeout(r, deadline - Date.now()); wake = () => { clearTimeout(t); r(); }; feed.waiters.push(wake); });
+      }
+      if (gone) return;
+      if (feed.events[0] && since < feed.events[0].seq - 1) return json(res, 200, { boot: BOOT, seq: feed.seq, events: [], reset: true });
+      return json(res, 200, { boot: BOOT, seq: feed.seq, events: feed.events.filter((e) => e.seq > since) });
+    }
     // Dictation from the iPhone app (card-mode-mobile), relayed to Voice Operator on this Mac.
     if (parts[0] === 'api' && parts[1] === 'voice') return voiceRelay(req, res, parts.slice(2));
     // Which server this is: `board serve` restarts one started from other code (an older plugin version).
@@ -1039,6 +1135,7 @@ function sortOrder(byPriority) {
   }
 }
 
+feedDiff(); // the feed starts from the board as it is now
 server.listen(PORT, LAN ? '0.0.0.0' : '127.0.0.1', () => {
   console.log(`card mode on http://127.0.0.1:${PORT}/${LAN ? ` (and on the local network: ${lanAddresses().join(', ')})` : ''}`);
   drawIcons(); // stamps missing or out of date (STAMP_VERSION)

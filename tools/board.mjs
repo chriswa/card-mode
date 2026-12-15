@@ -34,6 +34,10 @@
 //   board summarized <card> <body> [--through MSG] [--title T]   answer to a "summarize" request (its event names `through`):
 //        collapse the thread into the body without losing details; the thread up to MSG folds away.
 //   board cards                                      every card, as JSON
+//   board agents [--json]                            every agent on the board: name, key, colour, status, project,
+//        directory, Claude session, open cards (yours marked "(you)")
+//   board message <agent> <text>                     message another agent (its key or name): its board next prints
+//        BOARD message from <your name> (<your key>): <text>. Refused if it's disconnected (not listening).
 //   board inbox [--wait S]                           the user's events since last read (long-polls)
 //   board register --name N [--color blue|green|purple|orange|pink|teal] [--icon file.png] [--project P]   → prints your key;
 //        --project (optional) badges your cards with the project you're working in; --project "" clears it.
@@ -50,7 +54,8 @@
 //   board config [key [value]]                       list or set settings (lan true: reachable from a phone)
 //   board next                                       wait for the user's next events, print them, exit
 //        one line each: BOARD <type> on <card> "<title>" [<msg id>]: …   Types: new-topic, new-topic-and-dismiss,
-//        reply, reply-and-dismiss, revived, answer, summarize, dismissed, bug-report, and the board's own
+//        reply, reply-and-dismiss, revived, answer, summarize, dismissed, bug-report; another agent's
+//        BOARD message from <Name> (<key>): <text> (from an agent, not the user); and the board's own
 //        stale-working (a card still says --working but you haven't touched it for 5 minutes: reply, or
 //        refresh the line with board working; repeated every 5 minutes, up to 10 times)
 //   board watch                                      the same, forever (for a Monitor)
@@ -255,6 +260,34 @@ switch (cmd) {
   }
   case 'summarized': await post(`/api/agent/summarized/${rest[0]}`, { body: rest.slice(1).join(' '), through: o.through, title: o.title }); break;
   case 'cards': console.log(JSON.stringify(await (await api('/api/agent/cards')).json(), null, 1)); break;
+  // Who else is on the board, and where they work: to find an agent to message.
+  case 'agents': {
+    const { agents } = await (await api('/api/agent/agents')).json();
+    const you = me();
+    const list = agents.map((a) => ({ ...a, ...(a.key === you ? { you: true } : {}) }));
+    if (o.json) { console.log(JSON.stringify(list, null, 1)); break; }
+    if (!list.length) { console.log('no agents on the board'); break; }
+    const home = os.homedir();
+    const tilde = (d) => (d === home || d.startsWith(home + '/') ? '~' + d.slice(home.length) : d);
+    for (const a of list) {
+      console.log(`${a.name} (${a.key})${a.you ? ' (you)' : ''}: ${a.color}, ${a.status}, ${a.openCards} open card${a.openCards === 1 ? '' : 's'}`);
+      console.log(`  project ${a.project ?? '(none)'} · dir ${a.dir ? tilde(a.dir) : '(unknown)'} · session ${a.session ?? '(unknown)'}`);
+    }
+    break;
+  }
+  case 'message': {
+    if (!me()) { console.error('board message: say which agent you are (--agent or $BOARD_AGENT)'); process.exit(2); }
+    const text = rest.slice(1).join(' ');
+    if (!rest[0] || !text.trim()) { console.error('board message <agent key or name> <text>'); process.exit(2); }
+    try {
+      const r = await post('/api/agent/message', { agent: me(), to: rest[0], text });
+      console.log(`sent to ${r.name} (${r.to})`);
+    } catch (e) {
+      let msg = e.message; try { msg = JSON.parse(msg).error ?? msg; } catch {}
+      console.error(`board message: ${msg}`); process.exit(1);
+    }
+    break;
+  }
   case 'inbox': console.log(JSON.stringify(await (await api(`/api/agent/inbox?wait=${o.wait ?? 0}${me() ? `&agent=${me()}` : ''}`)).json(), null, 1)); break;
   // A project's badge icon (coloured is fine): only when the user asks for one.
   case 'project': {
@@ -335,6 +368,8 @@ switch (cmd) {
       try {
         const { events } = await (await api(`/api/agent/inbox?wait=50${me() ? `&agent=${me()}` : ''}`)).json();
         for (const e of events) {
+          // Another agent's message: not the user's, and on no card.
+          if (e.type === 'message') { console.log(`BOARD message from ${e.fromName ?? e.from} (${e.from}): ${e.text}`); continue; }
           const what = e.type === 'answer' ? `${e.action?.name ?? 'action'} ${JSON.stringify(e.action?.context ?? {})}`
             : e.type === 'summarize' ? `through ${e.through}${e.whileWorking ? ` (you're still working on it: until you reply without --working, every reply needs --body with the card rewritten)` : ''}` : e.text ?? '';
           // [mNN]: the message's id, for --through when you fold the thread.

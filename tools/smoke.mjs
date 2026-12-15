@@ -293,6 +293,26 @@ console.log('started fake');
   ok((await post('/api/user/spawn', { fork: 'alice' })).status === 400, "…but not one whose session id isn't known");
   fs.writeFileSync(path.join(DATA, 'spawned.json'), JSON.stringify([{ tmux: 'cm-cora', attach: 'tmux attach -t cm-cora', session: 'sess-cora' }]));
   ok((await state()).agents.cora.attach === 'tmux attach -t cm-cora', "the spawner's registry gives the agent its attach command");
+
+  // Agents finding and messaging each other
+  await post('/api/agent/context', { agent: 'bob', cwd: path.join(os.homedir(), 'card-mode-smoke-bob') });
+  board(null, 'register', '--name', 'Carl');
+  board('carl', 'create', '--kind', 'update', '--title', 'Carl again', '--needs-you', 'Look?'); // an open card: not forgotten on leaving
+  board('carl', 'leave');
+  const listed = String(board('alice', 'agents'));
+  ok(listed.includes('Alice (alice) (you): green') && !listed.includes('Bob (bob) (you)'), 'board agents lists everyone, marking you');
+  ok(listed.includes('dir ~/card-mode-smoke-bob') && listed.includes('session sess-cora') && /Carl \(carl\): \w+, disconnected/.test(listed), '…with directory (~), session and status');
+  const asJson = JSON.parse(board('alice', 'agents', '--json'));
+  const coraJ = asJson.find((a) => a.key === 'cora');
+  ok(coraJ?.dir === path.join(projDir, 'beta') && coraJ.project === 'gamma' && coraJ.openCards === 0 && asJson.find((a) => a.key === 'alice')?.you === true, '…and as JSON with --json');
+  ok(asJson.find((a) => a.key === 'alice').openCards > 0, '…counting open cards');
+  board('bob', 'inbox');
+  ok(board('alice', 'message', 'Bob', 'hello', 'there') === 'sent to Bob (bob)', 'board message reaches an agent by name');
+  ok(board('bob', 'next') === 'BOARD message from Alice (alice): hello there', "…and the target's board next prints who sent it");
+  ok(board('alice', 'message', 'bob', 'by key') === 'sent to Bob (bob)' && board('bob', 'next').endsWith('by key'), '…or by key');
+  ok(String(board('alice', 'message', 'carl', 'hi').err).includes('disconnected'), 'messaging a disconnected agent is refused');
+  ok(String(board('alice', 'message', 'nobody', 'hi').err).includes('no agent'), '…and an unknown one');
+  ok(board(null, 'message', 'bob', 'hi').failed, '…and a message from nobody');
   board(null, 'project', 'demo', '--dir', path.join(projDir, 'beta'));
   const demo = (await state()).projects.demo;
   ok(demo.dir === path.join(projDir, 'beta') && demo.icon?.startsWith('data:image/svg'), 'board project --dir sets a directory and keeps the icon');

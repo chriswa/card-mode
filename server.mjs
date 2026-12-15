@@ -170,8 +170,9 @@ function agentStatus(k) {
   if (!l.polls && t - Math.max(l.seen, l.acted) > 60000 && t > (l.busyUntil ?? 0)) return 'disconnected';
   // Something you sent has sat unread in its inbox for 2 minutes: it isn't picking up. (Read but not yet
   // answered is just an agent at work.)
-  // (The board's own reminders don't count: an agent deep in a long job hasn't stopped listening to you.)
-  const stuck = state.inbox.some((e) => e.agent === k && e.type !== 'stale-working' && t - Date.parse(e.at) > 120000);
+  // (The board's own reminders and other agents' messages don't count: an agent deep in a long job hasn't stopped
+  // listening to you.)
+  const stuck = state.inbox.some((e) => e.agent === k && e.type !== 'stale-working' && e.type !== 'message' && t - Date.parse(e.at) > 120000);
   return stuck ? 'unresponsive' : 'connected';
 }
 let lastStatuses = '';
@@ -932,6 +933,33 @@ const server = http.createServer(async (req, res) => {
       const a = url.searchParams.get('agent');
       const k = bySession(url.searchParams.get('session')) ?? (a && Object.hasOwn(state.agents, a) ? a : undefined);
       return json(res, 200, { agent: k ? agentOut(k) : null });
+    }
+    // Every agent on the board, for agents looking for each other (`board agents`): who, where (its session's
+    // directory, else its project's), its Claude session and how many open cards it has.
+    if (url.pathname === '/api/agent/agents' && req.method === 'GET') {
+      return json(res, 200, { agents: Object.keys(state.agents).map((k) => {
+        const a = state.agents[k], dir = a.cwd ?? (a.project ? state.projects?.[a.project]?.dir : undefined);
+        return { ...agentOut(k), ...(dir ? { dir } : {}), openCards: state.cards.filter((c) => c.agent === k && !c.dismissed).length };
+      }) });
+    }
+    // One agent messaging another (`board message`): a `message` event in the target's inbox, which its `board next`
+    // prints. `to` is a key or a name. Refused when the target isn't listening (disconnected): it would sit unheard.
+    if (url.pathname === '/api/agent/message' && req.method === 'POST') {
+      const b = await body(req);
+      const from = typeof b.agent === 'string' && Object.hasOwn(state.agents, b.agent) ? b.agent : undefined;
+      if (!from) return json(res, 400, { error: 'say which agent you are (--agent): only a registered agent can send messages' });
+      const want = String(b.to ?? '').trim().toLowerCase();
+      const to = Object.hasOwn(state.agents, want) ? want : Object.keys(state.agents).find((k) => state.agents[k].name.toLowerCase() === want);
+      if (!to) return json(res, 404, { error: `no agent "${b.to}" on the board (board agents lists them)` });
+      if (to === from) return json(res, 400, { error: 'that is you' });
+      const text = String(b.text ?? '').trim();
+      if (!text) return json(res, 400, { error: 'the message is empty' });
+      if (agentStatus(to) === 'disconnected') return json(res, 400, { error: `${state.agents[to].name} is disconnected (not listening), so it would not hear the message` });
+      toAgent({ type: 'message', agent: to, from, fromName: state.agents[from].name, text });
+      liveOf(from).acted = Date.now();
+      note(`message from ${from} to ${to}`);
+      save();
+      return json(res, 200, { to, name: state.agents[to].name });
     }
     // A Claude session that was an agent came back (`claude --resume`): its listener died with the old process, and
     // the hooks module is about to get the agent listening again. The agent is found by session (it may have renamed

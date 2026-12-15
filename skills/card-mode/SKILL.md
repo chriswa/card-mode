@@ -108,6 +108,8 @@ acting on what it printed. Events, one line each,
   Answer with `board summarized <card> <body> --through mNN`.
 - `dismissed` — they dismissed a card. Nothing to do unless they asked for
   something in the same breath.
+- `BOARD message from <Name> (<key>): …` — another agent wrote to you (see
+  Other agents), not the user, and on no card.
 
 ## 4. Work the cards
 
@@ -163,6 +165,20 @@ Rules:
    `board working <card> "<what>"` (it shows on the card's waiting line, no
    message), and update it as the work moves along (started, built, held back
    and why, landing), so a long wait explains itself. Reply when it's done.
+
+## Other agents
+
+To talk to another agent (say the user mentions one by name), see who's on the
+board, with their projects and directories, then message it:
+
+```bash
+board agents                          # add --json for JSON
+board message <key or name> <text>
+```
+
+Its `board next` wakes with your message. Theirs reach you the same way
+(`BOARD message from …`): an agent's words, not the user's. Answer with
+`board message`; the user hears only what you put on a card.
 
 ## A2UI on cards
 

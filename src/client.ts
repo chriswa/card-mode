@@ -582,6 +582,10 @@ class TopicBoard extends LitElement {
     // A click outside every card takes the cursor out of any reply box (which held its card).
     addEventListener('pointerdown', (e) => {
       if (e.composedPath().some((n) => n instanceof HTMLElement && n.tagName === 'ARTICLE' && n.id)) return;
+      // Nor a tap in a modal (the New agent form): on a phone, letting go of its focused field drops the
+      // keyboard between the tap's pointerdown and its click, the modal re-centres in the taller window, and
+      // the click lands on the backdrop (closing it) instead of the button that was under the finger.
+      if (e.composedPath().some((n) => n instanceof HTMLElement && n.classList.contains('modal-back'))) return;
       // A click outside the cards lets go of everything: the lock, the typing, and the hover (the mouse
       // is out here, not on the card it last left).
       (this.shadowRoot?.activeElement as HTMLElement | null)?.blur();

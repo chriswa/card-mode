@@ -2125,7 +2125,7 @@ class TopicBoard extends LitElement {
     // chip's click still filters. Shown on hover or focus, or with the agent picked (always on touch screens).
     // New card for this agent: picks it in New Card and puts the cursor there, ready to type.
     const newCardButton = (a: (typeof agents)[number]) => a.status === 'disconnected' ? nothing
-      : html`<button class="chip-act" aria-label=${`New card for ${a.name}`} data-tip=${`New card for ${a.name}`}
+      : html`<button class="chip-act new-card-act" aria-label=${`New card for ${a.name}`} data-tip=${`New card for ${a.name}`}
         @click=${() => void this.newCardFor(a.key)}><span class="msym">add</span></button>`;
     const compactButton = (a: (typeof agents)[number]) => a.status === 'disconnected' ? nothing
       : html`<button class="chip-act" aria-label=${`Compact ${a.name}'s context`}
@@ -2486,6 +2486,7 @@ class TopicBoard extends LitElement {
     .chip-act .msym { font-size: 17px; }
     .agent-item:hover .chip-act, .agent-item.on .chip-act, .chip-act:focus-visible { opacity: 1; }
     .chip-act:hover { background: var(--chip); color: var(--fg); }
+    .chip-act.new-card-act { opacity: 1; } /* always shown, not only on hover */
     .chip .ctx.compacting { display: inline-grid; place-items: center; opacity: 1; }
     .chip .ctx.compact-failed { display: inline-grid; place-items: center; }
     .chip .ctx.compact-failed .msym { font-size: 15px; }

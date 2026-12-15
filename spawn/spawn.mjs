@@ -15,7 +15,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const DATA_DIR = process.env.BOARD_DATA || path.join(os.homedir(), '.card-mode');
 const REGISTRY = path.join(DATA_DIR, 'spawned.json');
@@ -81,7 +82,7 @@ function start(name, dir, claudeArgs) {
   let dead = !hasSession(name), out = '';
   if (!dead) {
     try { dead = tmux('display-message', '-p', '-t', `=${name}`, '#{pane_dead}').trim() === '1'; } catch {}
-    if (dead) { try { out = tmux('capture-pane', '-p', '-t', `=${name}`).trim(); } catch {} try { tmux('kill-session', '-t', `=${name}`); } catch {} }
+    if (dead) { try { out = tmux('capture-pane', '-p', '-t', `=${name}:`).trim(); } catch {} try { tmux('kill-session', '-t', `=${name}`); } catch {} }
     else try { tmux('set-option', '-t', `=${name}`, 'remain-on-exit', 'off'); } catch {}
   }
   if (dead) fail(`claude exited at once${out ? `:\n${out.split('\n').slice(-12).join('\n')}` : ''}`);
@@ -111,7 +112,35 @@ function uniqueName(base) {
   for (let i = 1; ; i++) { const n = i === 1 ? base : `${base}-${i}`; if (!hasSession(n) && !readRegistry().some((e) => e.tmux === n)) return n; }
 }
 
+// Claude Code's first-run questions, answered so a spawned session gets straight to /card-mode: the user chose the
+// directory on the board, which is the trust the folder dialog asks for. Each is matched on its screen text and
+// answered once; anything unrecognised is left for the user (`tmux attach`). Runs detached for a minute and a half.
+const DIALOGS = [
+  { name: 'trust', seen: /Yes, I trust this folder/, keys: ['Down', 'Enter'] }, // 'No, exit' is the default: down to 'Yes, I trust this folder'
+  { name: 'bypass', seen: /Bypass Permissions mode/i, keys: ['2'] }, // 2. Yes, I accept
+  { name: 'auto-mode', seen: /Teach auto mode about your environment/i, keys: ['2'] }, // 2. Not now
+];
+function answerLater(name) {
+  try { spawn(process.execPath, [fileURLToPath(import.meta.url), 'answer', name], { detached: true, stdio: 'ignore', env: process.env }).unref(); } catch {}
+}
+
 const [cmd] = process.argv.slice(2);
+if (cmd === 'answer') {
+  const name = process.argv[3], done = new Set(), until = Date.now() + 90000;
+  let started = false;
+  while (Date.now() < until) {
+    if (!hasSession(name)) { if (started) break; execFileSync('sleep', ['1']); continue; } // not up yet, or gone
+    started = true;
+    let screen = '';
+    try { screen = tmux('capture-pane', '-p', '-t', `=${name}:`); } catch { break; }
+    for (const d of DIALOGS) {
+      if (done.has(d.name) || !d.seen.test(screen)) continue;
+      try { tmux('send-keys', '-t', `=${name}:`, ...d.keys); done.add(d.name); } catch {}
+    }
+    execFileSync('sleep', ['1']);
+  }
+  process.exit(0);
+}
 if (cmd === 'revive') {
   // After a reboot: every entry whose tmux session is gone comes back (`claude --resume <session>`, or a fresh
   // start under the same session id if it never got as far as a transcript). Gone in this same boot means someone
@@ -127,6 +156,7 @@ if (cmd === 'revive') {
     try {
       tmux('new-session', '-d', '-s', e.tmux, '-c', e.dir, '-x', '200', '-y', '50',
         ...['BOARD_PORT', 'BOARD_DATA'].filter((k) => process.env[k]).flatMap((k) => ['-e', `${k}=${process.env[k]}`]), command(claudeArgs));
+      answerLater(e.tmux);
       console.log(`revived ${e.tmux} (${claudeArgs[0] === '--resume' ? `claude --resume ${e.session}` : 'started again: no transcript yet'})`);
       keep.push({ ...e, boot });
     } catch (err) {
@@ -152,6 +182,7 @@ const modeArgs = (m) => (m ? ['--permission-mode', m] : []);
 const session = crypto.randomUUID();
 const tmuxName = uniqueName(`cm-${(name && slug(name)) || `agent-${session.slice(0, 4)}`}`);
 const claudeArgs = [...(fork ? ['--resume', fork, '--fork-session'] : []), ...modeArgs(permissionMode), '--session-id', session, firstPrompt({ name, project, fork })];
+answerLater(tmuxName); // before start's wait: a trust dialog shows within its settle time
 start(tmuxName, dir, claudeArgs);
 const attach = `tmux attach -t ${tmuxName}`;
 writeRegistry([...readRegistry(), { tmux: tmuxName, attach, dir, ...(project ? { project } : {}), ...(name ? { name } : {}), session,

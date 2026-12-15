@@ -40,6 +40,7 @@ const SETTINGS = {
   cardIcons: { label: 'Stamp each card with a small symbol (uses Claude)', restart: false },
   teeth: { label: 'Show scroll-lock teeth (beside what the board is holding still)', restart: false },
   bugAgent: { label: 'Send bug reports to', restart: false, kind: 'agent' },
+  decker: { label: 'Decker, the voice receptionist: tells you what comes in and reads cards aloud (needs Voice Operator)', restart: false },
 };
 const settingValue = (key) => SETTINGS[key].kind === 'agent' ? (typeof config[key] === 'string' ? config[key] : null) : config[key] === true;
 const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude-plugin', 'plugin.json'), 'utf8')).version;
@@ -552,6 +553,37 @@ function safeSvg(text) {
 // ---------- restarting itself ----------
 // After a setting that needs it: under launchd, exiting is enough (it starts us again); otherwise
 // start a fresh copy once this one has let go of the port.
+// ---------- Decker ----------
+// The voice receptionist (decker/decker.mjs), opt in: while the `decker` setting is on, the board runs it as its
+// child and starts it again if it stops (waiting longer each time it fails quickly, up to 30s). Its stdin is a
+// pipe from here, so it leaves when the board does. Output: <data>/decker/decker.log.
+let deckerChild = null, deckerTimer = null, deckerFails = 0;
+function superviseDecker() {
+  if (config.decker !== true) {
+    clearTimeout(deckerTimer); deckerTimer = null;
+    if (deckerChild) { const c = deckerChild; deckerChild = null; c.kill(); note('decker stopped (setting off)'); }
+    return;
+  }
+  if (deckerChild || deckerTimer) return;
+  fs.mkdirSync(path.join(DATA_DIR, 'decker'), { recursive: true });
+  const log = fs.openSync(path.join(DATA_DIR, 'decker', 'decker.log'), 'a');
+  const child = spawn(process.execPath, [path.join(ROOT, 'decker', 'decker.mjs')], { cwd: ROOT, stdio: ['pipe', log, log],
+    env: { ...process.env, CARD_MODE_DECKER_CHILD: '1', BOARD_PORT: String(PORT), BOARD_DATA: DATA_DIR } });
+  fs.closeSync(log);
+  deckerChild = child;
+  const started = Date.now();
+  note(`decker started (pid ${child.pid})`);
+  child.on('exit', (code, signal) => {
+    if (deckerChild !== child) return;
+    deckerChild = null;
+    deckerFails = Date.now() - started > 60000 ? 0 : deckerFails + 1;
+    const wait = Math.min(30000, 1000 * 2 ** Math.max(0, deckerFails - 1));
+    note(`decker exited (${signal ?? code}); starting it again in ${wait / 1000}s`);
+    deckerTimer = setTimeout(() => { deckerTimer = null; superviseDecker(); }, wait);
+  });
+}
+process.on('exit', () => deckerChild?.kill());
+
 function restartSoon() {
   setTimeout(() => {
     if (!AS_SERVICE) {
@@ -713,6 +745,7 @@ const server = http.createServer(async (req, res) => {
       note(`setting ${b.key} = ${JSON.stringify(b.value)} (from the page)`);
       fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 1) + '\n');
       json(res, 200, { restarting: SETTINGS[b.key].restart });
+      if (b.key === 'decker') superviseDecker();
       if (SETTINGS[b.key].restart) restartSoon(); else changed();
       return;
     }
@@ -1139,4 +1172,5 @@ feedDiff(); // the feed starts from the board as it is now
 server.listen(PORT, LAN ? '0.0.0.0' : '127.0.0.1', () => {
   console.log(`card mode on http://127.0.0.1:${PORT}/${LAN ? ` (and on the local network: ${lanAddresses().join(', ')})` : ''}`);
   drawIcons(); // stamps missing or out of date (STAMP_VERSION)
+  superviseDecker();
 });

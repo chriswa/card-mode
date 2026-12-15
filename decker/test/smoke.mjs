@@ -77,10 +77,13 @@ try {
   decker.stdin.write('read it long\n');
   await until(() => out.includes('four'));
   decker.stdin.write('stop\n');
-  ok(await until(() => out.includes('Decker: Okay.')), 'talking over Decker cuts it off and it answers');
-  const cut = prompts().find((p) => p.startsWith('THE USER CUT YOU OFF'));
+  await sleep(300);
+  ok(!out.includes('Decker: Okay.') && out.includes(' —'), '"stop" over Decker cuts it off, with no answer of its own');
+  decker.stdin.write('what was that\n');
+  ok(await until(() => out.includes('Decker: Okay.')), '…and it answers what comes next');
+  const cut = prompts().find((p) => p.includes('THE USER CUT YOU OFF'));
   ok(cut && /They heard: "Here is a long one\. Alice here\. one two three four.*\*INTERRUPTED\*"/.test(cut) && /They did not hear: ".*twenty"/.test(cut), '…and the model is told exactly what was heard, and what was not');
-  ok(cut && cut.includes('THE USER SAYS: stop'), '…in the same message as what the user said');
+  ok(cut && cut.includes('you stopped talking') && cut.includes('THE USER SAYS: what was that'), '…in the same message as what the user said next');
   const conv = fs.readFileSync(path.join(DATA, 'decker', 'conversation.jsonl'), 'utf8');
   ok(conv.includes('*INTERRUPTED*'), 'the conversation record keeps only what was heard');
   ok(JSON.parse(fs.readFileSync(path.join(DATA, 'decker', 'session.json'), 'utf8')).sessionId === 'fake-session', 'the model session is kept for next time');

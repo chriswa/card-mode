@@ -26,7 +26,9 @@ const PROMPT_HASH = crypto.createHash('sha256').update(SYSTEM_PROMPT).digest('he
 const MAX_STEPS = 5;
 const RECAP = 10; // exchanges carried into a new session
 const LOOKUPS = new Set(['list_cards', 'read_card', 'list_agents', 'recall', 'current_time']);
-const ACTIONS = new Set(['reply', 'new_topic', 'dismiss', 'accept', 'set_priority', 'summarize']);
+const ACTIONS = new Set(['reply', 'new_topic', 'dismiss', 'accept', 'set_priority', 'summarize', 'change_voice']);
+// Said to Decker on their own, these only stop it talking: no turn, nothing for the model to answer.
+const HUSH = /^(?:ok(?:ay)?[, ]+)?(?:stop|stop talking|stop it|quiet|be quiet|hush|shush|shut up|enough|that's enough|thats enough|that'll do|never ?mind|cancel|skip it)[.!]*$/i;
 const clip = (s, n) => { s = String(s ?? ''); return s.length > n ? `${s.slice(0, n)}…` : s; };
 const cardStatus = (c) => c.needs ? 'needs you' : c.waiting ? 'waiting on the agent' : c.working ? `working: ${c.working}` : c.dismissProposal ? 'done' : 'open';
 
@@ -82,8 +84,11 @@ export function store(dir) {
 
 // ---------- the receptionist ----------
 export class Decker {
-  constructor({ board, speaker, model, files, settleMs = 2000, quietMs = 15000, digestCount = 3, digestAgeMs = 5 * 60000, onError = () => {} }) {
-    Object.assign(this, { board, speaker, model, files, settleMs, quietMs, digestCount, digestAgeMs, onError });
+  constructor({ board, speaker, model, files, voices, settleMs = 2000, quietMs = 15000, digestCount = 3, digestAgeMs = 5 * 60000, onError = () => {} }) {
+    Object.assign(this, { board, speaker, model, files, voices, settleMs, quietMs, digestCount, digestAgeMs, onError });
+    this.away = null;       // why nobody can hear Decker (Voice Operator gone, its speaker off), or null
+    this.awaySince = 0;
+    this.force = false;     // a turn is due without new words or news (back from away, carry on after a cough)
     this.words = [];        // what the user said, not yet given to the model
     this.news = [];         // classified feed events, not yet given to the model: { level, card?, agent?, line, at, seq }
     this.notes = [];        // things the model must be told at the start of its next message
@@ -94,12 +99,20 @@ export class Decker {
   }
 
   // ---------- inputs ----------
-  hear(text) {
+  hear(text, { at = Date.now() } = {}) {
     text = String(text).trim();
     if (!text) return;
     this.lastTalk = Date.now();
     // Talking over Decker cuts it off; talking while it thinks makes its answer stale (dropped, nothing done).
-    if (this.speech) this.speech.cancel(Date.now());
+    if (this.speech) this.speech.cancel(at);
+    if (HUSH.test(text)) {
+      // Just "stop": it stopped. Whatever it was about to say goes too; the model hears of it next time.
+      if (this.turn) this.turn.superseded = true;
+      this.files.record('user', text);
+      // After the cut-off itself is noted (the speech settles first), so the model reads them in order.
+      Promise.resolve(this.speaking).then(() => this.notes.push(`The user said "${text}" and you stopped talking.`));
+      return;
+    }
     if (this.turn) this.turn.superseded = true;
     this.words.push(text);
     this.files.record('user', text);
@@ -119,6 +132,33 @@ export class Decker {
     this.kick();
   }
 
+  // Voice Operator cut Decker off: the user began talking `at` (ms). Their words follow as a transcript.
+  cutIn(at) { if (this.speech) this.speech.cancel(at); }
+
+  // Cut off, then no words came (a cough, a noise): carry on from where it stopped.
+  resume() {
+    const i = this.notes.findIndex((n) => n.startsWith('THE USER CUT YOU OFF'));
+    if (i < 0) return;
+    this.notes[i] += ' The user then said nothing (it was a noise, not them): carry on from where you stopped, without repeating what they heard.';
+    this.force = true;
+    this.kick();
+  }
+
+  // Nobody can hear Decker (`why`), or they can again (null). News waits meanwhile; coming back, a catch-up.
+  setAway(why) {
+    if (why && !this.away) { this.away = why; this.awaySince = Date.now(); this.files.log({ kind: 'away', why }); if (this.speech) this.speech.cancel(Date.now()); return; }
+    if (!why && this.away) {
+      const mins = Math.round((Date.now() - this.awaySince) / 60000);
+      this.files.log({ kind: 'back', after: this.away });
+      this.away = null;
+      if (this.news.length || this.untold.size) {
+        this.notes.push(`THE USER IS BACK${mins >= 1 ? ` after ${mins} minute${mins === 1 ? '' : 's'}` : ''}: they could not hear you meanwhile. Catch them up in a sentence or two, what needs them first, and ask whether they want to hear more.`);
+        this.force = true;
+      }
+      this.kick();
+    }
+  }
+
   // The first time Decker runs on a board (no place in the feed yet), what is already there is news.
   seed(state) {
     for (const n of fromBoard(state)) this.news.push({ ...n, at: Date.now() - this.settleMs, seq: ++this.seq });
@@ -130,6 +170,8 @@ export class Decker {
     clearTimeout(this.timer);
     if (this.busy) return;
     if (this.words.length) { this.runTurn(); return; }
+    if (this.away) return; // news waits for the user to be back
+    if (this.force) { this.force = false; this.runTurn(); return; }
     if (!this.news.length) return;
     const now = Date.now();
     const settled = this.news.filter((n) => now - n.at >= this.settleMs);
@@ -154,7 +196,7 @@ export class Decker {
       // An agent that stopped listening matters only while it has open cards.
       news = news.filter((n) => !n.gone || state.cards.some((c) => c.agent === n.agent));
       for (const n of news) this.untold.set(n.card ?? `agent:${n.agent}`, n);
-      if (!words.length && !news.length) { this.notes.unshift(...notes); return; }
+      if (!words.length && !news.length && !notes.some((n) => /^THE USER (IS BACK|CUT YOU OFF)/.test(n))) { this.notes.unshift(...notes); return; }
       const ctx = { state, cards, names: Object.fromEntries(Object.entries(state.agents).map(([k, a]) => [k, a.name])) };
       if (words.length && this.compacting && Date.now() - this.compacting < 120000) this.speakNow([{ from: 'decker', text: 'Compacting.' }], ctx, upTo);
       let prompt = renderTurn({ notes, events: news.map((n) => n.line), words, waiting: this.waiting(state), untold: this.untoldLines(news) });
@@ -239,11 +281,19 @@ export class Decker {
   }
 
   async sayParts(parts, upTo) {
+    if (this.voices) parts = parts.map((p) => ({ ...p, voice: this.voices.of(p.who) }));
     const speech = this.speaker.speak(parts);
     this.speech = speech;
     const result = await speech.done;
     if (this.speech === speech) this.speech = null;
     this.lastTalk = Date.now();
+    if (result.muted || result.failed) {
+      // Nobody heard any of it: its news stays unheard, and the model is told.
+      this.files.log({ kind: 'unheard', why: result.muted ? 'speaker off' : result.failed });
+      this.notes.push(`THE USER DID NOT HEAR YOUR LAST REPLY (${result.muted ? 'their speaker is off' : result.failed}). Anything in it that matters must be said again once they can hear you.`);
+      if (result.muted) this.setAway('speaker off');
+      return;
+    }
     const h = heardOf(parts, result.completed ? Infinity : result.offset);
     // A card's news is heard once its agent's part is heard to the end (only news older than this reply).
     for (const i of h.whole) {
@@ -310,6 +360,10 @@ export class Decker {
       case 'accept': await this.board.post(`/api/user/takeEdit/${t.card}`); await this.board.post(`/api/user/takePriority/${t.card}`); return `accepted the update on ${t.card}`;
       case 'set_priority': await this.board.post(`/api/user/setPriority/${t.card}`, { priority: t.priority }); return `set ${t.card} to P${t.priority}`;
       case 'summarize': await this.board.post(`/api/user/summarize/${t.card}`); return `asked ${cardAgent(t.card)} to summarize ${t.card}`;
+      case 'change_voice': {
+        if (!this.voices) throw new Error('voices are only used with Voice Operator');
+        return `${name(t.agent)} now speaks as ${this.voices.change(t.agent, t.voice)}`;
+      }
     }
   }
 }
@@ -340,7 +394,7 @@ export function check({ tools, say }, { state, cards }) {
   for (const t of tools) {
     if (!LOOKUPS.has(t.tool) && !ACTIONS.has(t.tool)) { bad.push(`there is no tool "${t.tool}"`); continue; }
     if (['read_card', 'reply', 'dismiss', 'accept', 'set_priority', 'summarize'].includes(t.tool) && !anyCard(t.card)) bad.push(`no card "${t.card}"${near()}`);
-    if (t.tool === 'new_topic' && !agent(t.agent)) bad.push(`no agent "${t.agent}" (agents: ${Object.keys(state.agents).join(', ')})`);
+    if ((t.tool === 'new_topic' || t.tool === 'change_voice') && !agent(t.agent)) bad.push(`no agent "${t.agent}" (agents: ${Object.keys(state.agents).join(', ')})`);
     if ((t.tool === 'reply' || t.tool === 'new_topic') && !String(t.text ?? '').trim()) bad.push(`${t.tool} needs "text"`);
     if (t.tool === 'set_priority' && !(Number.isInteger(t.priority) && t.priority >= 0 && t.priority <= 9)) bad.push('set_priority needs "priority" 0-9');
   }
@@ -353,21 +407,58 @@ export function check({ tools, say }, { state, cards }) {
 }
 
 // ---------- run it ----------
+//   --text    in this terminal: type to Decker, it prints
+//   (default) with Voice Operator: how the board's `decker` setting runs it (server.mjs keeps it running)
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const args = process.argv.slice(2);
-  if (!args.includes('--text')) { console.error('decker: only text mode so far: node decker/decker.mjs --text'); process.exit(2); }
+  const text = process.argv.includes('--text');
   const dataDir = process.env.BOARD_DATA || path.join(os.homedir(), '.card-mode');
   const files = store(path.join(dataDir, 'decker'));
   const board = boardClient({ dataDir });
   const num = (k, d) => (process.env[k] !== undefined ? Number(process.env[k]) : d);
-  const decker = new Decker({ board, files, model: makeModel({ dir: files.dir }), speaker: textSpeaker(),
+  const say = (msg) => console.log(`${new Date().toISOString()} ${msg}`);
+  let speaker, voiceBook;
+  if (!text) {
+    // One Decker per board: a second one (the board restarted and started another) leaves at once.
+    const pidFile = path.join(files.dir, 'decker.pid');
+    const other = (() => { try { return Number(fs.readFileSync(pidFile, 'utf8').trim()) || 0; } catch { return 0; } })();
+    if (other && other !== process.pid) { try { process.kill(other, 0); say(`another Decker is running (pid ${other})`); process.exit(0); } catch {} }
+    fs.writeFileSync(pidFile, String(process.pid));
+    process.on('exit', () => { try { if (fs.readFileSync(pidFile, 'utf8').trim() === String(process.pid)) fs.rmSync(pidFile); } catch {} });
+    for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => process.exit(0));
+    const { voiceSpeaker } = await import('./voice-operator.mjs');
+    const { voices } = await import('./voices.mjs');
+    speaker = voiceSpeaker();
+    voiceBook = voices(files.dir);
+  }
+  const decker = new Decker({ board, files, voices: voiceBook, model: makeModel({ dir: files.dir }), speaker: speaker ?? textSpeaker(),
     settleMs: num('DECKER_SETTLE_MS', 2000), quietMs: num('DECKER_QUIET_MS', 15000), digestCount: num('DECKER_DIGEST_COUNT', 3), digestAgeMs: num('DECKER_DIGEST_AGE_MS', 5 * 60000),
-    onError: (e) => console.error(`decker: ${e.message}`) });
+    onError: (e) => (text ? console.error(`decker: ${e.message}`) : say(`error: ${e.message}`)) });
   const cursor = files.cursor();
   if (!cursor) board.get('/api/state').then((state) => decker.seed(state), () => {});
   board.follow(cursor, (events, c) => { files.saveCursor(c); decker.feed(events); });
-  const rl = readline.createInterface({ input: process.stdin });
-  rl.on('line', (line) => decker.hear(line));
-  rl.on('close', () => setTimeout(() => process.exit(0), Number(process.env.DECKER_LINGER_MS || 0)));
-  console.error('Decker is listening (type to talk; Ctrl+D to leave).');
+  if (text) {
+    const rl = readline.createInterface({ input: process.stdin });
+    rl.on('line', (line) => decker.hear(line));
+    rl.on('close', () => setTimeout(() => process.exit(0), Number(process.env.DECKER_LINGER_MS || 0)));
+    console.error('Decker is listening (type to talk; Ctrl+D to leave).');
+  } else {
+    // Started by the board: when the board goes, so does Decker (its stdin is the board's pipe).
+    if (process.env.CARD_MODE_DECKER_CHILD) { process.stdin.resume(); process.stdin.on('end', () => process.exit(0)); }
+    const { HandsFree } = await import('./voice-operator.mjs');
+    decker.setAway('Voice Operator is not running');
+    const hf = new HandsFree({ voice: voiceBook.decker(), log: say, onEvent: (m) => {
+      if (m.type === 'connected') { voiceBook.setDecker(m.voice); return; } // `speaker` follows at once and says whether it can be heard
+      if (m.type === 'disconnected') { say('Voice Operator went away'); decker.setAway('Voice Operator is not running'); return; }
+      if (m.type === 'speaker') { say(`speaker ${m.on ? 'on' : 'off'}`); decker.setAway(m.on ? null : 'speaker off'); return; }
+      if (m.type === 'cut-in') { decker.cutIn(Number.isFinite(m.at) ? m.at : Date.now() - (m.msAgo ?? 0)); return; }
+      if (m.type === 'transcript') {
+        if (m.command === 'quiet') { decker.cutIn(Date.now()); return; }
+        const words = String(m.body || m.text || '').trim();
+        if (!words) { if (m.interrupted) decker.resume(); return; }
+        decker.hear(words);
+      }
+    } });
+    hf.start();
+    say('Decker started: say "Operator, call Decker", or "Decker, …"');
+  }
 }

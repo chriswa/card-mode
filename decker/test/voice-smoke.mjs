@@ -1,0 +1,98 @@
+#!/usr/bin/env node
+// Decker with Voice Operator, end to end: the board's `decker` setting starts it (and stops it); it registers
+// with a fake Voice Operator (fake-voice-operator.mjs) under its trigger word, never taking the microphone;
+// speaks in Decker's voice and the agent's; hears transcripts; a cut-in stops its speech at the moment the user
+// began and the model is told what was heard; with the speaker off news waits, and coming back it catches up.
+import { spawn, execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { fakeVoiceOperator } from './fake-voice-operator.mjs';
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const PORT = 48295;
+const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'card-mode-decker-voice-'));
+const LOG = path.join(DATA, 'fake-model.jsonl');
+const vo = await fakeVoiceOperator(DATA, { taken: { docker: 'someone' } });
+const env = { ...process.env, BOARD_PORT: String(PORT), BOARD_DATA: DATA, CLAUDE_SESSION_ID: '', CLAUDE_CODE_SESSION_ID: '', VOICEOP_DISCOVERY: vo.discovery,
+  DECKER_MODEL_CMD: path.join(ROOT, 'decker/test/fake-model.mjs'), FAKE_LOG: LOG, DECKER_SETTLE_MS: '300', DECKER_QUIET_MS: '0' };
+let failures = 0;
+const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); if (!cond) failures++; };
+const board = (agent, ...args) => execFileSync(process.execPath, [path.join(ROOT, 'tools/board.mjs'), ...args], { env: { ...env, BOARD_AGENT: agent ?? '' }, encoding: 'utf8' }).trim();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const prompts = () => { try { return fs.readFileSync(LOG, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l).prompt); } catch { return []; } };
+const until = async (cond, ms = 8000) => { for (let t = 0; t < ms && !cond(); t += 50) await sleep(50); return cond(); };
+const token = () => fs.readFileSync(path.join(DATA, 'token'), 'utf8').trim();
+const setting = (key, value) => fetch(`http://127.0.0.1:${PORT}/api/settings`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-card-mode-token': token() }, body: JSON.stringify({ key, value }) });
+const pidFile = path.join(DATA, 'decker', 'decker.pid');
+const spoken = (b) => b.parts.map((p) => p.text).join(' ');
+
+const server = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], { env, stdio: 'ignore' });
+try {
+  for (let i = 0; i < 50; i++) { try { await fetch(`http://127.0.0.1:${PORT}/`); break; } catch { await sleep(100); } }
+  board(null, 'register', '--name', 'Alice');
+  ok(!vo.hellos.length, 'Decker is off until the setting is on');
+  await setting('decker', true);
+  ok(await until(() => vo.connected()), 'the setting on: the board starts Decker, and it registers with Voice Operator');
+  const hello = vo.hellos.at(-1);
+  ok(hello.client === 'decker' && hello.trigger === 'decker' && hello.aliases.includes('dekker') && hello.description, '…as "decker", with its mishearings and a description');
+  ok(vo.hellos.length >= 2 && vo.hellos[0].aliases.includes('docker') && !hello.aliases.includes('docker'), '…dropping an alias another client already has');
+  ok(fs.existsSync(pidFile), 'it runs as one process (decker.pid)');
+
+  // A card that needs the user: spoken through Voice Operator, Decker's voice then the agent's.
+  const c1 = board('alice', 'create', '--title', 'Pick a colour', '--needs-you', 'Red or blue?');
+  ok(await until(() => vo.speeches.length >= 1), 'a card that needs the user: Decker speaks up');
+  const s1 = vo.speeches[0];
+  ok(s1.client === 'decker' && s1.parts[0].voice === 'am_adam' && /^Alice here\./.test(s1.parts[1].text) && s1.parts[1].voice && s1.parts[1].voice !== 'am_adam', '…tagged as Decker, its own voice (from Voice Operator) and Alice in hers');
+  await until(() => prompts().length >= 1 && vo.speeches.length >= 1, 3000);
+  await sleep(1500); // let it finish playing
+
+  // A transcript: the user's words, without the trigger word.
+  vo.say('Decker, tell alice go with b');
+  ok(await until(() => vo.speeches.some((b) => spoken(b) === 'Told Alice.')), 'a transcript reaches Decker and it answers');
+  ok(JSON.parse(board(null, 'user', 'read', c1)).thread.at(-1)?.text === 'Go with B', '…and the reply lands on the card');
+
+  // Cut off: stopped as of when the user began; the model told what was heard.
+  await sleep(500);
+  const n = vo.speeches.length;
+  vo.say('read it long');
+  await until(() => vo.speeches.length > n);
+  await sleep(1200);
+  vo.cutIn(200);
+  ok(await until(() => vo.deletes.length >= 1), 'a cut-in stops the speech');
+  ok(Math.abs(vo.deletes[0].at - (Date.now() - 200)) < 1500, '…as of when the user began talking (heard_until)');
+  vo.say('stop');
+  await sleep(500);
+  vo.say('what was that');
+  ok(await until(() => prompts().some((p) => p.includes('THE USER CUT YOU OFF'))), 'the next turn says the user cut it off');
+  const cut = prompts().find((p) => p.includes('THE USER CUT YOU OFF'));
+  ok(/They heard: "Here is a long one\. Alice here\. .*\*INTERRUPTED\*"/.test(cut) && /did not hear: ".*twenty"/.test(cut), '…with what they heard and what they did not');
+  ok(cut.includes('The user said "stop" and you stopped talking') && !prompts().some((p) => p.includes('THE USER SAYS: stop')), '"stop" just stops it: no turn of its own');
+
+  // Speaker off: news waits; back on: a catch-up.
+  await sleep(1500);
+  vo.speaker(false);
+  await sleep(300);
+  const before = vo.speeches.length;
+  board('alice', 'create', '--title', 'While away', '--needs-you', 'Ship it?');
+  await sleep(1500);
+  ok(vo.speeches.length === before, 'with the speaker off, news waits');
+  vo.speaker(true);
+  ok(await until(() => prompts().some((p) => p.startsWith('THE USER IS BACK') || p.includes('\n\nTHE USER IS BACK') || /THE USER IS BACK/.test(p))), 'speaker back on: a catch-up turn');
+  ok(await until(() => vo.speeches.length > before), '…which is spoken');
+
+  // Off: the board stops it.
+  const pid = Number(fs.readFileSync(pidFile, 'utf8'));
+  await setting('decker', false);
+  ok(await until(() => { try { process.kill(pid, 0); return false; } catch { return true; } }), 'the setting off: Decker stops');
+  ok(fs.readFileSync(path.join(DATA, 'events.log'), 'utf8').includes('decker stopped (setting off)'), '…and events.log says so');
+} finally {
+  await setting('decker', false).catch(() => {});
+  server.kill();
+  vo.close();
+  await sleep(200);
+  fs.rmSync(DATA, { recursive: true, force: true });
+}
+console.log(failures ? `${failures} failed` : 'all passed');
+process.exit(failures ? 1 : 0);

@@ -11,9 +11,10 @@ export function textSpeaker({ write = (s) => process.stdout.write(s), wordsPerSe
       const starts = [];
       { let at = 0; for (const p of parts) { starts.push(at); at += p.text.length + 1; } }
       const words = [...all.matchAll(/\S+/g)].map((m) => ({ at: m.index, end: m.index + m[0].length, text: m[0] }));
-      let i = 0, offset = 0, timer, settle;
+      let i = 0, offset = 0, timer, settle, cut = false;
       const done = new Promise((resolve) => { settle = resolve; });
       const step = () => {
+        if (cut) return;
         if (i >= words.length) { write('\n'); settle({ completed: true, offset: all.length }); return; }
         const w = words[i++];
         const part = starts.findLastIndex((s) => s <= w.at);
@@ -26,7 +27,7 @@ export function textSpeaker({ write = (s) => process.stdout.write(s), wordsPerSe
       return {
         done,
         // Cut off: what has been printed is what was heard.
-        cancel() { clearTimeout(timer); if (offset < all.length) { write(' —\n'); settle({ completed: false, offset }); } return done; },
+        cancel() { clearTimeout(timer); if (!cut && offset < all.length) { cut = true; write(' —\n'); settle({ completed: false, offset }); } return done; },
       };
     },
   };

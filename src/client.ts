@@ -168,7 +168,7 @@ const only = new URLSearchParams(location.search).get('agent');
 // Wider than a phone: the top bar is a left sidebar, the filter always shown in it (the CSS's twin query).
 // The sidebar layout needs room for the sidebar plus the full-width cards column (260 + 30 + 760 + 30); any
 // narrower and the cards would start to shrink, so the phone layout takes over.
-const WIDE = 1080;
+const WIDE = 1110;
 const desktop = () => matchMedia(`(width > ${WIDE}px)`).matches;
 
 // The board's token: from the link an agent gave (?t=…, or an older #t=…), else remembered in this browser.
@@ -2123,6 +2123,10 @@ class TopicBoard extends LitElement {
         ? html`<span class="ctx compact-failed" data-tip=${`Compact failed: ${a.compactError}`}><span class="msym">error</span></span>` : nothing}`;
     // Each connected agent's chip has a compact button at its end: a button of its own beside the chip, so the
     // chip's click still filters. Shown on hover or focus, or with the agent picked (always on touch screens).
+    // New card for this agent: picks it in New Card and puts the cursor there, ready to type.
+    const newCardButton = (a: (typeof agents)[number]) => a.status === 'disconnected' ? nothing
+      : html`<button class="chip-act" aria-label=${`New card for ${a.name}`} data-tip=${`New card for ${a.name}`}
+        @click=${() => void this.newCardFor(a.key)}><span class="msym">add</span></button>`;
     const compactButton = (a: (typeof agents)[number]) => a.status === 'disconnected' ? nothing
       : html`<button class="chip-act" aria-label=${`Compact ${a.name}'s context`}
         data-tip=${a.compact ? 'Compacting…' : `Compact ${a.name}'s context…`}
@@ -2142,7 +2146,7 @@ class TopicBoard extends LitElement {
     const agentChip = (a: (typeof agents)[number]) => html`<span class="agent-item ${this.agentFilter === a.key ? 'on' : ''}"><button
       class="chip agent-chip ${this.agentFilter === a.key ? 'on' : ''} ${a.status === 'disconnected' ? 'off' : ''}" style=${themeStyle(a)}
       data-tip=${a.status === 'disconnected' ? 'Disconnected: its listener stopped' : nothing}
-      @click=${() => (this.agentFilter === a.key ? set(null, null) : set(a.project ?? null, a.key))}>${agentIcon(a)}<span class="chip-name">${a.name}</span>${ctx(a)}</button>${compactButton(a)}${forkButton(a)}${attachButton(a)}</span>`;
+      @click=${() => (this.agentFilter === a.key ? set(null, null) : set(a.project ?? null, a.key))}>${agentIcon(a)}<span class="chip-name">${a.name}</span>${ctx(a)}</button>${newCardButton(a)}${compactButton(a)}${forkButton(a)}${attachButton(a)}</span>`;
     const projectChip = (p: string) => html`<button class="chip ${this.projectFilter === p && !this.agentFilter ? 'on' : ''}"
       data-tip=${this.state.projects?.[p]?.dir ? this.tilde(this.state.projects[p].dir) : nothing}
       @click=${() => (this.projectFilter === p && !this.agentFilter ? set(null, null) : set(p, null))}>${this.projectMark(p)}<span class="chip-name">${p}</span></button>`;
@@ -2251,6 +2255,16 @@ class TopicBoard extends LitElement {
       <span class="muted">${age(a.asking!.since)}${session ? html` · session ${session.slice(0, 8)}` : nothing}</span></div></div>`;
   }
 
+  async newCardFor(key: string) {
+    this.pickStarter(key);
+    this.pickerOpen = false;
+    if (this.agentsOpen || this.settingsOpen || this.dismissedView) await this.goPage('cards');
+    await this.updateComplete;
+    const ta = this.shadowRoot?.querySelector<HTMLTextAreaElement>('textarea[data-key="new"]');
+    if (!ta) return;
+    ta.focus({ preventScroll: true });
+    ta.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
   pickStarter(key: string | null) {
     this.starterAgent = key;
     try { localStorage.setItem('starterAgent', key ?? ''); } catch {}
@@ -2799,7 +2813,7 @@ class TopicBoard extends LitElement {
     .reply button.quiet, .corner.quiet { background: var(--btn-tonal, var(--chip)); border: 0; color: var(--fg); }
     /* Phone width: the cards take (nearly) the whole width, and the title row and reply boxes rearrange
        rather than squeeze. Desktop is untouched. */
-    @media (width <= 1080px) { /* WIDE */
+    @media (width <= 1110px) { /* WIDE */
       .bar-buttons { display: contents; }
       /* The room below the last card lets it scroll up the screen, but never so far that what's left of it
          is hidden under the top bar: at most nine tenths of the window below the bar (--bar-h, see barHeight), less
@@ -2871,8 +2885,8 @@ class TopicBoard extends LitElement {
        buttons, then the filter list, always shown (so no funnel). The cards column stays centred in the room
        to its right: the sidebar's width is added to the host's left padding, and the auto margins centre the
        lot. Phone width keeps the top bar (above). */
-    @media (width > 1080px) { /* WIDE */
-      :host { --side: 260px; padding-left: calc(var(--side) + 30px); }
+    @media (width > 1110px) { /* WIDE */
+      :host { --side: 290px; padding-left: calc(var(--side) + 30px); }
       .bar { position: fixed; top: 0; bottom: 0; left: 0; width: var(--side); box-sizing: border-box; margin: 0; padding: 16px 14px 24px;
         align-content: flex-start; gap: 4px; overflow-y: auto; overscroll-behavior: contain; border-bottom: 0; border-right: 1px solid var(--line); }
       .bar h1 { flex-basis: 100%; margin: 0 0 10px 2px; }

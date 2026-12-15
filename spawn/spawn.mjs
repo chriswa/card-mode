@@ -3,7 +3,7 @@
 // `/card-mode …`, so the new agent registers itself on the board. See README.md beside this file for the
 // contract a replacement (~/.card-mode/spawn) must keep.
 //
-//   spawn.mjs --dir <dir> [--project <name>] [--name <agent>] [--fork <claude-session-id>]
+//   spawn.mjs --dir <dir> [--project <name>] [--name <agent>] [--fork <claude-session-id>] [--permission-mode <mode>]
 //   spawn.mjs revive        after a reboot: bring back the sessions it started (claude --resume)
 //
 // Its registry, <board data>/spawned.json (BOARD_DATA, else ~/.card-mode), keeps one entry per session it
@@ -122,7 +122,8 @@ if (cmd === 'revive') {
     if (hasSession(e.tmux)) { keep.push(e); continue; }
     if (Math.abs(boot - (e.boot ?? boot)) < 120) { console.log(`forgot ${e.tmux} (closed)`); continue; }
     if (!fs.existsSync(e.dir)) { console.log(`forgot ${e.tmux} (${e.dir} is gone)`); continue; }
-    const claudeArgs = hasTranscript(e.session) ? ['--resume', e.session] : ['--session-id', e.session, firstPrompt(e)];
+    const mode = e.permissionMode ? ['--permission-mode', e.permissionMode] : [];
+    const claudeArgs = hasTranscript(e.session) ? ['--resume', e.session, ...mode] : [...mode, '--session-id', e.session, firstPrompt(e)];
     try {
       tmux('new-session', '-d', '-s', e.tmux, '-c', e.dir, '-x', '200', '-y', '50',
         ...['BOARD_PORT', 'BOARD_DATA'].filter((k) => process.env[k]).flatMap((k) => ['-e', `${k}=${process.env[k]}`]), command(claudeArgs));
@@ -138,19 +139,21 @@ if (cmd === 'revive') {
 }
 
 const [o] = args(process.argv.slice(2));
-if (typeof o.dir !== 'string') fail('usage: spawn --dir <dir> [--project <name>] [--name <agent>] [--fork <claude-session-id>]');
+if (typeof o.dir !== 'string') fail('usage: spawn --dir <dir> [--project <name>] [--name <agent>] [--fork <claude-session-id>] [--permission-mode <mode>]');
 const dir = path.resolve(o.dir.replace(/^~(?=\/|$)/, os.homedir()));
 if (!fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) fail(`no such directory: ${dir}`);
 try { tmux('-V'); } catch { fail('tmux is not installed (brew install tmux), or write your own spawner: see spawn/README.md'); }
 const name = typeof o.name === 'string' && o.name.trim() ? o.name.trim() : undefined;
 const project = typeof o.project === 'string' && o.project.trim() ? o.project.trim() : undefined;
 const fork = typeof o.fork === 'string' && o.fork.trim() ? o.fork.trim() : undefined;
+const permissionMode = typeof o['permission-mode'] === 'string' && o['permission-mode'].trim() ? o['permission-mode'].trim() : undefined; // claude --permission-mode
+const modeArgs = (m) => (m ? ['--permission-mode', m] : []);
 
 const session = crypto.randomUUID();
 const tmuxName = uniqueName(`cm-${(name && slug(name)) || `agent-${session.slice(0, 4)}`}`);
-const claudeArgs = [...(fork ? ['--resume', fork, '--fork-session'] : []), '--session-id', session, firstPrompt({ name, project, fork })];
+const claudeArgs = [...(fork ? ['--resume', fork, '--fork-session'] : []), ...modeArgs(permissionMode), '--session-id', session, firstPrompt({ name, project, fork })];
 start(tmuxName, dir, claudeArgs);
 const attach = `tmux attach -t ${tmuxName}`;
 writeRegistry([...readRegistry(), { tmux: tmuxName, attach, dir, ...(project ? { project } : {}), ...(name ? { name } : {}), session,
-  boot: bootTime(), created: new Date().toISOString(), ...(fork ? { forkOf: fork } : {}) }]);
+  boot: bootTime(), created: new Date().toISOString(), ...(fork ? { forkOf: fork } : {}), ...(permissionMode ? { permissionMode } : {}) }]);
 console.log(`started ${tmuxName}: ${attach}`);

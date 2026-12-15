@@ -670,7 +670,9 @@ const server = http.createServer(async (req, res) => {
           if (!fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return json(res, 400, { error: `no such directory: ${dir}` });
           project ||= path.basename(dir);
         }
-        const args = ['--dir', dir, ...(project ? ['--project', project] : []), ...(name ? ['--name', name] : []), ...(fork ? ['--fork', fork] : [])];
+        const MODES = ['acceptEdits', 'auto', 'bypassPermissions', 'manual', 'dontAsk', 'plan'];
+        const mode = MODES.includes(b.permissionMode) ? b.permissionMode : undefined; // Claude Code's --permission-mode; absent: its default
+        const args = ['--dir', dir, ...(project ? ['--project', project] : []), ...(name ? ['--name', name] : []), ...(fork ? ['--fork', fork] : []), ...(mode ? ['--permission-mode', mode] : [])];
         const r = await runSpawner(args, dir);
         note(`spawn ${r.ok ? 'started' : 'failed'}: ${args.join(' ')}${r.ok ? (r.output ? ` (${r.output.split('\n')[0]})` : '') : `: ${r.error}`}`);
         if (!r.ok) return json(res, 500, { error: r.error });

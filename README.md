@@ -180,7 +180,7 @@ contract is small, so you can write your own for Spaceterm, Amp or whatever you
 use; [`spawn/README.md`](spawn/README.md) has it:
 
 ```
-spawn --dir <dir> [--project <name>] [--name <agent>] [--fork <claude-session-id>]
+spawn --dir <dir> [--project <name>] [--name <agent>] [--fork <claude-session-id>] [--permission-mode <mode>]
 ```
 
 exit 0 when started (what it prints is shown on the page), anything else is a

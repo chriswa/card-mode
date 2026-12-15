@@ -17,7 +17,7 @@ This folder is that piece, kept apart so you can read just it and replace it
 ## The contract
 
 ```
-spawn --dir <dir> [--project <name>] [--name <agent>] [--fork <claude-session-id>]
+spawn --dir <dir> [--project <name>] [--name <agent>] [--fork <claude-session-id>] [--permission-mode <mode>]
 ```
 
 - `--dir`: the directory the session runs in (absolute; the board has checked
@@ -27,6 +27,9 @@ spawn --dir <dir> [--project <name>] [--name <agent>] [--fork <claude-session-id
   its own.
 - `--fork`: start from a copy of this Claude session's conversation
   (`claude --resume <id> --fork-session`) instead of a fresh one.
+- `--permission-mode`: Claude Code's permission mode for the session
+  (`acceptEdits`, `auto`, `bypassPermissions`, …; `claude --permission-mode`). Absent: Claude
+  Code's default. The board's form remembers the last one picked.
 
 Exit 0 once the session has started: anything you print on stdout is shown on
 the page (the built-in prints how to attach). Exit non-zero on failure, with the

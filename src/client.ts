@@ -332,7 +332,7 @@ const drafts = new Map<string, string>();
 // away, however it goes (an automatic reload after a new build, ⌘R, closing the tab), and put back when it comes back.
 // The New agent form (or a fork's: `fork` is the agent's key). `project`: an existing project picked (its
 // directory used), or '' for a directory typed into `dir` (with `projName`, else the directory's name).
-type SpawnForm = { fork?: string; project: string; dir: string; projName: string; name: string;
+type SpawnForm = { fork?: string; project: string; dir: string; projName: string; name: string; mode: string; // mode: Claude Code permission mode ('' = its default)
   busy?: boolean; error?: string; done?: string; dirs?: string[]; exists?: boolean | null };
 type PageMoment = { drafts: Record<string, string>; y: number; focus: { key: string; start: number; end: number } | null;
   locked: { card: string; key: string | null } | null; settings?: { y: number; boardY: number; qr?: boolean } | null;
@@ -1487,7 +1487,8 @@ class TopicBoard extends LitElement {
   spawnProjects() { return Object.values(this.state.projects ?? {}).filter((p) => p.dir).sort((a, b) => a.name.localeCompare(b.name)); }
   openSpawn(fork?: string) {
     const picked = this.state.projects?.[this.projectFilter ?? '']?.dir ? this.projectFilter! : this.spawnProjects()[0]?.name ?? '';
-    this.spawnForm = { ...(fork ? { fork } : {}), project: fork ? '' : picked, dir: '', projName: '', name: '' };
+    let mode = ''; try { mode = localStorage.getItem('spawnMode') || ''; } catch {} // the last one used
+    this.spawnForm = { ...(fork ? { fork } : {}), project: fork ? '' : picked, dir: '', projName: '', name: '', mode };
     rec('spawn-open', { fork: fork ?? null });
     void this.updateComplete.then(() => this.shadowRoot?.querySelector<HTMLInputElement>(fork || picked ? '.spawn-name' : '.spawn-dir')?.focus());
   }
@@ -1515,9 +1516,11 @@ class TopicBoard extends LitElement {
     const f = this.spawnForm;
     if (!f || f.busy) return;
     const project = this.state.projects?.[f.project];
-    const body = f.fork ? { fork: f.fork, name: f.name.trim() || undefined }
-      : project ? { dir: project.dir, project: project.name, name: f.name.trim() || undefined }
-      : { dir: f.dir.trim(), project: f.projName.trim() || undefined, name: f.name.trim() || undefined };
+    const mode = f.mode || undefined;
+    try { localStorage.setItem('spawnMode', f.mode); } catch {}
+    const body = f.fork ? { fork: f.fork, name: f.name.trim() || undefined, permissionMode: mode }
+      : project ? { dir: project.dir, project: project.name, name: f.name.trim() || undefined, permissionMode: mode }
+      : { dir: f.dir.trim(), project: f.projName.trim() || undefined, name: f.name.trim() || undefined, permissionMode: mode };
     this.setSpawn({ busy: true, error: undefined, done: undefined });
     rec('spawn', body);
     try {
@@ -1562,6 +1565,8 @@ class TopicBoard extends LitElement {
             <label class="spawn-row"><span>Project name</span>
               <input class="spawn-proj" .value=${f.projName} placeholder=${base || 'the directory’s name'} autocomplete="off"
                 @input=${(e: Event) => this.setSpawn({ projName: (e.target as HTMLInputElement).value })}></label>` : nothing}`}
+        <div class="spawn-row"><span>Permissions</span>
+          <div class="spawn-projects" role="radiogroup">${([['', 'Ask', 'Claude Code asks before risky steps (its default)'], ['acceptEdits', 'Accept edits', 'File edits without asking; commands still ask'], ['auto', 'Auto', 'A classifier approves or refuses each step'], ['bypassPermissions', 'Bypass', 'Never asks (bypassPermissions)']] as const).map(([v, label, tip]) => html`<button type="button" role="radio" aria-checked=${(f.mode ?? '') === v} class="spawn-pick ${(f.mode ?? '') === v ? 'on' : ''}" data-tip=${tip} @click=${() => this.setSpawn({ mode: v })}>${label}</button>`)}</div></div>
         <label class="spawn-row"><span>Agent name</span>
           <input class="spawn-name" .value=${f.name} placeholder="Let the agent choose" autocomplete="off" maxlength="30"
             @input=${(e: Event) => this.setSpawn({ name: (e.target as HTMLInputElement).value, error: undefined })}></label>

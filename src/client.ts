@@ -1541,11 +1541,14 @@ class TopicBoard extends LitElement {
         <h3>${from ? `Fork ${from.name}` : 'New agent'}</h3>
         ${from ? html`<p>A new agent that starts from a copy of ${from.name}'s conversation, in the same project${from.project ? ` (${from.project})` : ''}
             and directory (${this.tilde(fromDir)}).</p>`
-          : html`<label class="spawn-row"><span>Project</span>
-            <select class="spawn-project" @change=${(e: Event) => { this.setSpawn({ project: (e.target as HTMLSelectElement).value, error: undefined }); }}>
-              ${projects.map((p) => html`<option value=${p.name} ?selected=${f.project === p.name}>${p.name} (${this.tilde(p.dir)})</option>`)}
-              <option value="" ?selected=${!f.project}>Another directory…</option>
-            </select></label>
+          : html`<div class="spawn-row"><span>Project</span>
+            <!-- Buttons, not a <select>: a native select inside the modal wouldn't open on the iPhone. -->
+            <div class="spawn-projects" role="radiogroup">
+              ${projects.map((p) => html`<button type="button" role="radio" aria-checked=${f.project === p.name} class="spawn-pick ${f.project === p.name ? 'on' : ''}"
+                data-tip=${this.tilde(p.dir)} @click=${() => this.setSpawn({ project: p.name, error: undefined })}>${p.name}</button>`)}
+              <button type="button" role="radio" aria-checked=${!f.project} class="spawn-pick ${f.project ? '' : 'on'}"
+                @click=${() => this.setSpawn({ project: '', error: undefined })}>Another directory…</button>
+            </div></div>
           ${typed ? html`<label class="spawn-row"><span>Directory</span>
               <input class="spawn-dir" .value=${f.dir} placeholder="~/code/my-project" autocomplete="off" spellcheck="false" autocapitalize="off"
                 @keydown=${(e: KeyboardEvent) => this.completeDir(e)}
@@ -2613,6 +2616,9 @@ class TopicBoard extends LitElement {
     .spawn-ok, .spawn-bad { display: inline-flex; align-items: center; gap: 3px; }
     .spawn-ok .msym, .spawn-bad .msym, .spawn-result .msym { font-size: 15px; }
     .spawn-bad { color: #e05252; }
+    .spawn-projects { display: flex; flex-wrap: wrap; gap: 6px; }
+    .spawn-pick { border: 1px solid var(--line); background: none; color: var(--fg); border-radius: 999px; padding: 4px 10px; font: inherit; font-size: 13px; cursor: pointer; }
+    .spawn-pick.on { background: var(--fg); color: var(--bg); border-color: var(--fg); }
     .spawn-sugg { border: 1px solid var(--line); background: none; color: var(--fg); border-radius: 999px; padding: 1px 8px; font: inherit; font-size: 12px; cursor: pointer; }
     .spawn-sugg:hover { border-color: var(--muted); }
     .spawn-result { display: flex; align-items: flex-start; gap: 6px; font-size: 13px !important; overflow-wrap: anywhere; }

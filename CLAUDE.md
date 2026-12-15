@@ -18,6 +18,10 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
 - `skills/card-mode/SKILL.md`: the `/card-mode` skill (`disable-model-invocation`).
 - `tools/smoke.mjs` (`npm test`): end-to-end on a private port (48299) and temp
   data dir. Never test against the live board on 48231.
+- `decker/`: Decker, the opt-in voice receptionist (setting `decker`; the server runs and restarts it as a
+  child), fed by the user-side feed (`/api/feed`, `board feed`: typed events diffed from every broadcast, in
+  memory, `reset` after a restart) and acting through `board user …`; speaks via Voice Operator's standard
+  client interface, reached by "Operator, call Decker" (never takes the mic). Tests in `decker/test/`.
 - Data: `~/.card-mode/` (`board.json`, `token`, `config.json`, `server.log`,
   `events.log` (the board's own hard-to-see decisions: bug button shown/hidden and why,
   agents forgotten, settings changed; local time from `date +%z`), `icons`). `BOARD_DATA` / `BOARD_PORT` override.

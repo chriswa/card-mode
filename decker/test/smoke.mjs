@@ -79,6 +79,19 @@ try {
   ok(await until(() => out.includes('Decker: Starting Ghost in alpha.')), 'a name the user gives is used');
   ok(await until(() => prompts().some((p) => p.includes('Ghost, the agent you started in alpha, has not joined the board')), 6000), "…and an agent that never joins: the model is told, after the timeout");
 
+  // Dismissing beside a lookup (what happened on c2174: the dismiss was dropped, then "Dismissed the last one." was
+  // said of a card left open): the dismiss is done, and its confirmation comes with the results.
+  const dm = board('alice', 'create', '--title', 'Dismiss me', '--working', 'x');
+  say(`dismiss ${dm} and move on`);
+  ok(await until(() => out.includes('Decker: Dismissed the last one.')), 'a dismiss beside a lookup: confirmed once the results are in');
+  ok(JSON.parse(board(null, 'user', 'read', dm)).dismissed === true, '…and the card really is dismissed');
+  // A confirmation with no action behind it is never spoken; the model is told and says what is true.
+  const keep = board('alice', 'create', '--title', 'Keep me', '--working', 'x');
+  say(`pretend to dismiss ${keep}`);
+  ok(await until(() => out.includes('Decker: That was not done.')), '"Dismissed it." with no dismiss: not spoken, the model corrects itself');
+  ok(!out.includes('Decker: Dismissed it.') && JSON.parse(board(null, 'user', 'read', keep)).dismissed !== true, '…and the card stays open');
+  ok(prompts().some((p) => p.startsWith('NOTHING YOU SAID WAS SPOKEN') && p.includes('"Dismissed it."')), '…the model was told which confirmation had nothing behind it');
+
   // A card that does not exist: nothing done, nothing said, the model told.
   say('bad card');
   ok(await until(() => out.includes('Decker: Sorry, I could not find that card.')), 'a reply naming a missing card is refused');

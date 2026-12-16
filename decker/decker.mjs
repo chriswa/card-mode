@@ -247,6 +247,16 @@ export class Decker {
       const ctx = { state, cards, names: Object.fromEntries(Object.entries(state.agents).map(([k, a]) => [k, a.name])) };
       if (words.length && this.compacting && Date.now() - this.compacting < 120000) this.speakNow([{ from: 'decker', text: 'Compacting.' }], ctx, upTo);
       let prompt = renderTurn({ notes, events: news.map((n) => n.line), words, waiting: this.waiting(state), untold: this.untoldLines(news) });
+      // What this turn's actions did, over all its steps: a confirmation the user hears must be backed by one.
+      const done = [], ran = [];
+      const doneLine = () => `DONE: ${done.map((d) => d.done ?? d).join('; ')}.`;
+      const runActions = async (tools) => {
+        const failed = [];
+        for (const t of tools) {
+          try { done.push(await this.act(t, ctx)); ran.push(t); } catch (e) { failed.push(`${describe(t)} failed: ${e.message}`); }
+        }
+        return failed;
+      };
       for (let step = 0; step < MAX_STEPS; step++) {
         const answer = await this.ask(prompt);
         this.files.log({ kind: 'step', step, prompt, reply: answer.result, context: answer.context_tokens });
@@ -256,28 +266,35 @@ export class Decker {
         const bad = check(parsed, ctx);
         if (bad.length) { prompt = `NOTHING WAS DONE AND NOTHING YOU SAID WAS SPOKEN: ${bad.join('; ')}.`; continue; }
         const lookups = parsed.tools.filter((t) => LOOKUPS.has(t.tool));
+        const actions = parsed.tools.filter((t) => ACTIONS.has(t.tool));
         if (lookups.length) {
+          // Actions alongside lookups run too (dropping them once let "Dismissed it." be said of a card left open);
+          // only what it said waits, for the reply that has the results.
+          const failed = actions.length ? await runActions(actions) : [];
           const results = await Promise.all(lookups.map((t) => this.lookup(t, ctx).catch((e) => `${t.tool} failed: ${e.message}`)));
-          const ignored = parsed.tools.length > lookups.length || parsed.say.length;
-          prompt = `TOOL RESULTS:\n${results.join('\n\n')}${ignored ? '\n\n(The rest of that reply was not done or said: call lookups on their own, with an empty "say".)' : ''}`;
+          prompt = `${actions.length && done.length ? `${doneLine()}\n` : ''}${failed.length ? `FAILED: ${failed.join('; ')}.\n` : ''}TOOL RESULTS:\n${results.join('\n\n')}` +
+            `${parsed.say.length ? '\n\n(What you said was not spoken: a reply with lookups is not heard. Say it in your next reply.)' : ''}`;
           continue;
         }
         if (turn.superseded) { this.dropped(answer.result); return; }
-        const done = [];
-        const failed = [];
-        for (const t of parsed.tools) {
-          try { done.push(await this.act(t, ctx)); } catch (e) { failed.push(`${describe(t)} failed: ${e.message}`); }
-        }
+        const failed = await runActions(actions);
         if (failed.length) {
-          prompt = `${done.length ? `DONE: ${done.map((d) => d.done ?? d).join('; ')}.\n` : ''}FAILED: ${failed.join('; ')}.\nNothing you said was spoken. Reply again with what the user should hear (do not repeat what was done).`;
+          prompt = `${done.length ? `${doneLine()}\n` : ''}FAILED: ${failed.join('; ')}.\nNothing you said was spoken. Reply again with what the user should hear (do not repeat what was done).`;
           continue;
         }
-        if (done.length) this.notes.push(`DONE: ${done.map((d) => d.done ?? d).join('; ')}.`);
+        // A confirmation of something this turn didn't do is never spoken.
+        const claims = unbacked(parsed.say, ran);
+        if (claims.length) {
+          prompt = `${done.length ? `${doneLine()}\n` : ''}NOTHING YOU SAID WAS SPOKEN: you said ${claims.map((c) => `"${c.said}"`).join(', ')}, but no ${claims.map((c) => c.needs).join(' or ')} was done in this turn. Do it in your reply, or tell the user it was not done.`;
+          continue;
+        }
+        if (done.length) this.notes.push(doneLine());
         // start_agent's confirmation names the agent, which only the board's answer knows: said here, first.
         const spoken = done.filter((d) => d.say).map((d) => ({ from: 'decker', text: d.say }));
         await this.say([...spoken, ...parsed.say], ctx, upTo);
         return;
       }
+      if (done.length) this.notes.push(doneLine());
       this.notes.push('Your last turn ran out of steps: nothing more was said.');
     } catch (e) {
       this.files.log({ kind: 'error', error: String(e.stack || e) });
@@ -441,6 +458,26 @@ export function parseReply(text) {
   if (tools.some((t) => !t || typeof t.tool !== 'string')) return { error: 'every tool needs a "tool" name' };
   if (say.some((p) => !p || typeof p.text !== 'string')) return { error: 'every "say" part needs "text"' };
   return { tools, say };
+}
+
+// Confirmations in Decker's own voice that no action this turn backs: { said, needs }. Only the confirmation form
+// the prompt asks for, a sentence that starts "Dismissed", "Told", "Asked" or "Accepted": recaps of earlier turns
+// ("I told Wren about it", "Juniper's card is dismissed") are left alone.
+const CLAIMS = [
+  { re: /(?:^|[.!?]\s+)dismissed\b/i, needs: 'dismiss', by: (t) => t.tool === 'dismiss' || (t.tool === 'reply' && t.dismiss) },
+  { re: /(?:^|[.!?]\s+)(?:told|asked)\b/i, needs: 'reply or new_topic', by: (t) => t.tool === 'reply' || t.tool === 'new_topic' },
+  { re: /(?:^|[.!?]\s+)accepted\b/i, needs: 'accept', by: (t) => t.tool === 'accept' },
+];
+export function unbacked(say, ran) {
+  const out = [];
+  for (const p of say) {
+    if ((p.from ?? 'decker') !== 'decker') continue;
+    for (const c of CLAIMS) {
+      const m = c.re.exec(p.text);
+      if (m && !ran.some(c.by) && !out.some((o) => o.needs === c.needs)) out.push({ said: p.text.slice(m.index).replace(/^[.!?]\s+/, '').split(/(?<=[.!?])\s/)[0], needs: c.needs });
+    }
+  }
+  return out;
 }
 
 const describe = (t) => `${t.tool}${t.card ? ` ${t.card}` : ''}${t.agent ? ` ${t.agent}` : ''}${t.project ? ` ${t.project}` : ''}${t.name ? ` ${t.name}` : ''}`;

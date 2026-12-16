@@ -10,7 +10,12 @@ if (process.env.FAKE_LOG) fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify
 const says = (m) => p.includes(`THE USER SAYS: ${m}`);
 const card = (name) => p.match(new RegExp(`(c\\d+) ${name} \\(`))?.[1];
 let reply;
-if (p.startsWith('TOOL RESULTS')) reply = { tools: [], say: [{ from: 'decker', text: `Looked: ${p.includes('list_cards (') ? 'cards listed' : 'nothing'}.` }] };
+const asked = p.match(/THE USER SAYS: (dismiss|pretend to dismiss) (c\d+)/);
+if (p.startsWith('DONE: dismissed') && p.includes('TOOL RESULTS')) reply = { tools: [], say: [{ from: 'decker', text: 'Dismissed the last one. Nothing else is open.' }] };
+else if (p.startsWith('NOTHING YOU SAID WAS SPOKEN')) reply = { tools: [], say: [{ from: 'decker', text: 'That was not done.' }] };
+else if (asked?.[1] === 'dismiss') reply = { tools: [{ tool: 'dismiss', card: asked[2] }, { tool: 'list_cards' }], say: [] }; // an action beside a lookup, as Sonnet did on c2174
+else if (asked) reply = { tools: [], say: [{ from: 'decker', text: 'Dismissed it.' }] }; // a confirmation with nothing behind it
+else if (p.startsWith('TOOL RESULTS')) reply = { tools: [], say: [{ from: 'decker', text: `Looked: ${p.includes('list_cards (') ? 'cards listed' : 'nothing'}.` }] };
 else if (p.startsWith('NOTHING WAS DONE')) reply = { tools: [], say: [{ from: 'decker', text: 'Sorry, I could not find that card.' }] };
 else if (says('tell alice go with b')) reply = { tools: [{ tool: 'reply', card: card('Alice'), text: 'Go with B' }], say: [{ from: 'decker', text: 'Told Alice.' }] };
 else if (says('start an agent in alpha')) reply = { tools: [{ tool: 'start_agent', project: 'alpha', text: 'Look at the logs' }], say: [] };

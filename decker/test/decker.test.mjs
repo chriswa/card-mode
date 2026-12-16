@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spoken, speechParts, joined, heardOf } from '../speech.mjs';
-import { parseReply, check } from '../decker.mjs';
+import { parseReply, check, unbacked } from '../decker.mjs';
 import { classify, fromBoard, stances } from '../news.mjs';
 
 test('spoken: markdown becomes plain sentences', () => {
@@ -41,6 +41,15 @@ test('parseReply and check', () => {
   assert.deepEqual(check(r, ctx), ['no card "c2"']);
   assert.equal(check({ tools: [{ tool: 'explode' }], say: [{ from: 'bob', text: 'x' }] }, ctx).length, 2);
   assert.equal(check({ tools: [{ tool: 'set_priority', card: 'c1', priority: 12 }], say: [] }, ctx).length, 1);
+});
+
+test('unbacked: a confirmation needs an action this turn', () => {
+  assert.deepEqual(unbacked([{ from: 'decker', text: 'Dismissed the last one. Next is Marlow.' }], []), [{ said: 'Dismissed the last one.', needs: 'dismiss' }]);
+  assert.deepEqual(unbacked([{ from: 'decker', text: 'Dismissed the last one.' }], [{ tool: 'dismiss', card: 'c1' }]), []);
+  assert.deepEqual(unbacked([{ text: 'Told Juniper. Dismissed it.' }], [{ tool: 'reply', card: 'c1', dismiss: true }]), []);
+  assert.equal(unbacked([{ text: 'Okay. Told Marlow.' }], [])[0].needs, 'reply or new_topic');
+  assert.deepEqual(unbacked([{ text: 'Welcome back. I told Wren about it, and Juniper\'s card is dismissed. I have not dismissed the other.' }], []), [], 'recaps and denials are not confirmations');
+  assert.deepEqual(unbacked([{ from: 'wren', text: 'Dismissed the old plan.' }], []), [], "an agent's own words are its own");
 });
 
 test('check: start_agent', () => {

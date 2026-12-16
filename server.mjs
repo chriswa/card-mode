@@ -179,7 +179,7 @@ function feedPush(e) {
 const clip = (s) => { s = String(s ?? ''); return s.length > FEED_TEXT_MAX ? { text: s.slice(0, FEED_TEXT_MAX), truncated: true } : { text: s }; };
 // Where a card stands, in one word: what the user would want to hear first.
 const cardStatus = (c) => c.needs ? 'needs-you' : c.waiting ? 'waiting-on-agent' : c.working ? 'working' : c.dismissProposal ? 'done' : null;
-const cardView = (c) => ({ dismissed: !!c.dismissed, title: c.title, body: c.body, kind: c.kind, priority: c.priority, proposedPriority: c.proposedPriority,
+const cardView = (c) => ({ dismissed: !!c.dismissed, title: c.title, body: c.body, kind: c.kind, priority: c.priority, priorityLocked: !!c.priorityLocked, proposedPriority: c.proposedPriority,
   needs: c.needs, working: c.working ?? null, dismissProposal: c.dismissProposal?.reason ?? (c.dismissProposal ? '' : null), pendingEdit: c.pendingEdit,
   ask: c.ask ? (c.ask.answered ? 'answered' : 'open') : null, summarizing: !!c.summarizing, snooze: c.snooze?.until ?? null, agent: c.agent,
   msgs: [...(c.history ?? []), ...(c.thread ?? [])].map((m) => m.id) });
@@ -405,12 +405,14 @@ const user = {
   // The user takes the agent's proposed update: the card changes, and the thread it folded in
   // (up to `through`) moves to the card's history. Anything said since stays in the thread.
   // The user sets a card's priority on the page (P0 to P9). Only the user's sorting cares, so the agent
-  // isn't told; a pending agent proposal is dropped.
+  // isn't told; a pending agent proposal is dropped. A priority the user set is locked: agents can't propose
+  // another (no way to unlock it yet).
   setPriority(c, { priority }) {
     const n = Number(priority);
     if (!Number.isInteger(n) || n < 0 || n > 9) return;
     c.priority = n;
     c.proposedPriority = null;
+    c.priorityLocked = true;
   },
   takePriority(c) {
     if (c.proposedPriority === null) return;
@@ -484,6 +486,7 @@ const agent = {
   propose(c, { priority, dismiss, reason, title, body, kind, through, bodyUi }) {
     // A body drawn with A2UI: the agent's messages, on a surface of its own.
     if (bodyUi) { const surfaceId = `${c.id}-body-${state.seq++}`; bodyUi = { surfaceId, messages: bodyUi.map((m) => retarget(m, surfaceId)) }; }
+    if (priority !== undefined && c.priorityLocked) throw new BadRequest(`the user set this card's priority (P${c.priority}); it's locked: propose again without --priority`);
     if (priority !== undefined) c.proposedPriority = Math.round(priority);
     if (dismiss) c.dismissProposal = { reason: reason || '' };
     if (dismiss === false) c.dismissProposal = null;

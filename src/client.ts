@@ -14,7 +14,7 @@ import { setupFlash, flashChange, htmlText } from './flash';
 
 type Msg = { id: string; role: 'user' | 'agent'; text: string; at: string; structured?: unknown };
 type Card = {
-  id: string; agent?: string; project?: string; kind: string; title: string; body: string; priority: number; proposedPriority: number | null; created?: string;
+  id: string; agent?: string; project?: string; kind: string; title: string; body: string; priority: number; priorityLocked?: boolean; proposedPriority: number | null; created?: string;
   thread: Msg[]; history: Msg[]; waiting: boolean; summarizing: boolean; working?: string | null;
   dismissProposal: { reason: string } | null; pendingEdit: Partial<Card> | null; needs?: string | null;
   ask: { surfaceId: string; messages: unknown[]; answered: unknown } | null;
@@ -2418,7 +2418,7 @@ class TopicBoard extends LitElement {
     const editing = this.editingPrio === c.id;
     const close = () => { if (this.editingPrio === c.id) { this.editingPrio = null; this.requestUpdate(); } };
     return html`<span class="prio ${editing ? 'editing' : ''}" tabindex="0" role="button"
-      data-tip=${editing ? 'Type 0–9 (0 is most urgent)' : 'Priority: lower comes first. Click to change'}
+      data-tip=${editing ? 'Type 0–9 (0 is most urgent)' : c.priorityLocked ? 'Priority (you set it, so the agent can\'t change it): lower comes first. Click to change' : 'Priority: lower comes first. Click to change'}
       @click=${(e: Event) => { e.stopPropagation(); if (!editing) { this.editingPrio = c.id; this.requestUpdate(); void this.updateComplete.then(() => (this.shadowRoot!.querySelector(`#card-${c.id} .prio`) as HTMLElement | null)?.focus({ preventScroll: true })); } }}
       @blur=${close}
       @keydown=${(e: KeyboardEvent) => {
@@ -2429,12 +2429,13 @@ class TopicBoard extends LitElement {
           const n = Number(e.key);
           if (this.selected === c.id) this.frozenPriority = n; // re-sort now, even though you're on it
           c.priority = n;
+          c.priorityLocked = true;
           this.editingPrio = null;
           (e.target as HTMLElement).blur();
           this.requestUpdate();
           void post(`/api/user/setPriority/${c.id}`, { priority: n });
         }
-      }}>${editing ? html`P<span class="prio-digit prio-caret">_</span>` : html`P<span class="prio-digit">${c.priority}</span>`}${COARSE ? this.prioPad(c, close) : nothing}</span>`;
+      }}>${editing ? html`P<span class="prio-digit prio-caret">_</span>` : html`P<span class="prio-digit">${c.priority}</span>${c.priorityLocked ? html`<span class="prio-lock">!</span>` : nothing}`}${COARSE ? this.prioPad(c, close) : nothing}</span>`;
   }
   // On a touchscreen the badge has no keyboard of its own: an invisible digits-only field over it brings up the
   // number pad (tapped directly, so iOS allows it). One digit sets the priority and puts the pad away. Once the
@@ -2458,6 +2459,7 @@ class TopicBoard extends LitElement {
         const n = Number(d);
         if (this.selected === c.id) this.frozenPriority = n;
         c.priority = n;
+        c.priorityLocked = true;
         this.editingPrio = null;
         el.blur();
         this.requestUpdate();

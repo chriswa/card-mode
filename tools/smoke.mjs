@@ -189,6 +189,9 @@ try {
   await post(`/api/user/setPriority/${n.id}`, { priority: 12 });
   ok((await card(n.id)).priority === 0, 'priorities above 9 are refused');
   ok(!board('bob', 'inbox').includes(n.id), 'the agent is not told about a priority change');
+  ok((await card(n.id)).priorityLocked === true, 'a priority the user set is locked');
+  ok(board('bob', 'propose', n.id, '--priority', '6').failed && (await card(n.id)).proposedPriority === null, 'the agent cannot propose a priority on a locked card');
+  ok(!board('bob', 'propose', n.id, '--kind', 'decision').failed, '…but can still propose other changes');
 
   // The filter list's drag order: kept on the board for every browser, the agents not told
   ok(JSON.stringify((await state()).filterOrder) === '{"projects":[],"agents":{}}', 'the filter order starts empty');

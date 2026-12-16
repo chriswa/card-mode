@@ -145,6 +145,10 @@ const foldAllIcon = (expand: boolean) => svg`<svg viewBox="0 0 16 16" fill="none
   <path d="M4.5 2.5h8a1 1 0 0 1 1 1v8"/><rect x="2.5" y="4.5" width="9" height="9" rx="1"/>
   <path d="M4.8 9h4.4${expand ? 'M7 6.8v4.4' : ''}"/></svg>`;
 
+// Decker's bullhorn, filled: back cap, flared bell, rim and a slanted handle (our own drawing; it echoes the
+// bullhorn Voice Operator shows in the menu bar, but Apple's symbol itself can't ship here).
+const bullhornIcon = svg`<svg class="bullhorn" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7.5 7.6H5.2A3 3 0 0 0 2.2 10.6v2.4A3 3 0 0 0 5.2 16h2.3ZM8.6 7.6Q12.6 7 16.5 5v13.6q-3.9-2-7.9-2.6ZM19.15 3a1.6 1.6 0 0 1 1.6 1.6v14.8a1.6 1.6 0 0 1-3.2 0V4.6A1.6 1.6 0 0 1 19.15 3ZM5.5 16.9l4.3.2.5 2.6a1.3 1.3 0 0 1-1.28 1.55h-.32a1.5 1.5 0 0 1-1.36-.86Z"/></svg>`;
+
 // A bin with a lid and ribs, for the Dismissed view (drawn like the funnel and fold-all icons).
 const trashIcon = svg`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round">
   <path d="M2.3 4.2h11.4M6.1 4.2V2.5h3.8v1.7M3.7 4.2l.8 9.3a1 1 0 0 0 1 .9h5a1 1 0 0 0 1-.9l.8-9.3M6.6 6.8v5M9.4 6.8v5"/></svg>`;
@@ -1339,7 +1343,7 @@ class TopicBoard extends LitElement {
             @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => this.toggleSetting('follow')}><span class="msym walk">directions_walk</span></button>` : nothing}
           <button class="fold-all-btn ${this.state.settings?.decker ? 'inverted' : ''}" aria-pressed=${!!this.state.settings?.decker} aria-label="Decker"
             data-tip=${this.state.settings?.decker ? 'Decker, the voice receptionist: on (click to turn it off)' : 'Decker, the voice receptionist: off (click to turn it on)'}
-            @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => this.toggleSetting('decker')}><span class="msym decker">campaign</span></button>
+            @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => this.toggleSetting('decker')}>${bullhornIcon}</button>
           ${(() => {
             // One button: "+" (expand all) while every card shown is folded; otherwise "−" (collapse all).
             const allFolded = shown.length > 0 && shown.every((c) => this.collapsed.has(c.id));
@@ -2702,7 +2706,8 @@ class TopicBoard extends LitElement {
       color: var(--muted); display: flex; align-items: center; justify-content: center; }
     .fold-all-btn:hover { color: var(--fg); background: var(--card); }
     .fold-all-btn svg { width: 20px; height: 20px; }
-    .fold-all-btn.gear .msym, .fold-all-btn .msym.bug, .fold-all-btn .msym.walk, .fold-all-btn .msym.decker { font-size: 24px; }
+    .fold-all-btn svg.bullhorn { width: 23px; height: 23px; }
+    .fold-all-btn.gear .msym, .fold-all-btn .msym.bug, .fold-all-btn .msym.walk { font-size: 24px; }
     .fold-all-btn.inverted { background: var(--fg); color: var(--bg); }
     .fold-all-btn.active { color: var(--accent); } /* a project filter is on (row closed) */
     .filter-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }

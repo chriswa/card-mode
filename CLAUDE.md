@@ -207,7 +207,7 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   thread bubbles are `.thread > li` (a bare `.thread li` would hit list items inside messages).
 - **Changed text flashes** (`flashTexts` in client.ts, `src/flash.ts`, `src/textdiff.ts`): a title, body or message
   rewritten in place lights only its new runs (word-wise LCS on the rendered text, narrowed to letters inside one
-  changed word), as a bar in the text's own colour fading to clear over 800ms (`?flashms=` slows it; reduced motion:
+  changed word), as a bar in the text's own colour fading to clear over 1200ms (`?flashms=` slows it; reduced motion:
   a faint tint). CSS Custom Highlight API ranges, so no DOM or layout change. Fires when the new text renders (a
   folded card's on unfold); not on first render/reload, view switches, or newly added messages; deletions show nothing.
 - **Settings is its own view** (cards hidden, button inverted, click again to
@@ -236,7 +236,7 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   errors, so this is the only way out. Down for 3s+ (or a missed ping): a small "Reconnecting…" pill
   at the bottom. Same `boot` on reconnect = no reload; a new one still reloads.
 - Top bar (phone width): one row, always shown (it can't be hidden any more): logo + "Card Mode" (in the app,
-  the board's name; cut short with …), or the filter title; then Follow (walking person, while Decker is on), Decker (bullhorn, `campaign`: toggles the
+  the board's name; cut short with …), or the filter title; then Follow (walking person, while Decker is on), Decker (our own filled bullhorn SVG, `bullhornIcon`: toggles the
   `decker` setting, inverted when on), collapse/expand-all, trash, bug, robot
   (Agents), Settings gear (inverted while open). Hide working was removed. Teeth are off unless Settings → Show
   scroll-lock teeth. Its height is `--bar-h` and `topInset()` (the visible area starts below it).

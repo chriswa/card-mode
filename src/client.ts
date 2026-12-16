@@ -2255,15 +2255,22 @@ class TopicBoard extends LitElement {
       <span class="muted">${age(a.asking!.since)}${session ? html` · session ${session.slice(0, 8)}` : nothing}</span></div></div>`;
   }
 
+  // The + beside an agent: New Card for that agent, all of it in view, with the cursor in it. A draft already in
+  // New Card keeps its agent (it was meant for someone): the card is shown and its box flashes instead.
   async newCardFor(key: string) {
-    this.pickStarter(key);
+    const draft = !!drafts.get('new')?.trim();
+    if (!draft) this.pickStarter(key);
     this.pickerOpen = false;
     if (this.agentsOpen || this.settingsOpen || this.dismissedView) await this.goPage('cards');
     await this.updateComplete;
+    const card = this.shadowRoot?.getElementById('card-starter');
     const ta = this.shadowRoot?.querySelector<HTMLTextAreaElement>('textarea[data-key="new"]');
-    if (!ta) return;
+    if (!card || !ta) return;
+    const r = card.getBoundingClientRect(), barBottom = Math.max(0, this.shadowRoot?.querySelector('header.bar')?.getBoundingClientRect().bottom ?? 0);
+    const dy = r.top < barBottom + 12 ? r.top - barBottom - 12 : r.bottom > innerHeight - 12 ? Math.min(r.bottom - innerHeight + 12, r.top - barBottom - 12) : 0;
+    if (dy) scrollBy({ top: dy, behavior: 'smooth' });
     ta.focus({ preventScroll: true });
-    ta.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    if (draft) setTimeout(() => flash(ta), dy ? 350 : 0); // once the scroll has brought it into view
   }
   pickStarter(key: string | null) {
     this.starterAgent = key;

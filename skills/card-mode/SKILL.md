@@ -105,7 +105,8 @@ acting on what it printed. Events, one line each,
   a dismissed one, bringing it back). The `[mNN]` is that message's id.
 - `answer` — they used an A2UI control: `<event name> {context}`.
 - `summarize` — they want the card's thread folded into it: `through mNN`.
-  Answer with `board summarized <card> <body> --through mNN`.
+  Answer with `board summarized <card> <body> --through mNN` plus where the card
+  stands, as on a reply (`--done` / `--needs-you` / `--working`).
 - `dismissed` — they dismissed a card. Nothing to do unless they asked for
   something in the same breath.
 - `BOARD message from <Name> (<key>): …` — another agent wrote to you (see
@@ -117,7 +118,7 @@ acting on what it printed. Events, one line each,
 board create --kind decision|question|update|concern --title T [--body B] [--priority N] (--done "<reason>" | --needs-you "<ask>" | --working "<what>")
 board reply <card> <text> (--done "<reason>" | --needs-you "<ask>" | --working "<what>")   # text first
 board propose <card> [--title T] [--body B] [--kind K] [--through MSG] [--priority N] [--dismiss --reason R]
-board summarized <card> <body> --through MSG [--title T]
+board summarized <card> <body> --through MSG [--title T] (--done "<reason>" | --needs-you "<ask>" | --working "<what>")
 board ask <card> <a2ui.json>          board body-ui <card> <a2ui.json>
 board snooze <card> --for 15m|2h|3d | --until <local date/time> | --wake
 board revive <card>                   board cards        (everything, as JSON, with message ids)

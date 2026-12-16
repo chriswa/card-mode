@@ -34,7 +34,7 @@
 //        Titles: a new topic the user starts is untitled — your first move is `propose --title` (it lands at
 //        once). On every update or summarize, consider a better title, but change it only when it is clearly
 //        better: a card that changes its name is hard to find again.
-//   board summarized <card> <body> [--through MSG] [--title T]   answer to a "summarize" request (its event names `through`):
+//   board summarized <card> <body> [--through MSG] [--title T] (--done [R] | --needs-you ASK | --working W)   answer to a "summarize" request (its event names `through`):
 //        collapse the thread into the body without losing details; the thread up to MSG folds away.
 //   board cards                                      every card, as JSON
 //   board agents [--json]                            every agent on the board: name, key, colour, status, project,
@@ -392,7 +392,18 @@ switch (cmd) {
     await post(`/api/agent/propose/${rest[0]}`, { bodyUi: JSON.parse(src) });
     break;
   }
-  case 'summarized': await post(`/api/agent/summarized/${rest[0]}`, { body: rest.slice(1).join(' '), through: o.through, title: o.title }); break;
+  case 'summarized': {
+    // Like a reply, a summary says where the card stands, so the user sees what to do with it (the card's foot).
+    const picked = ['done', 'needs-you', 'working'].filter((k) => o[k] !== undefined);
+    if (picked.length !== 1 || o['needs-you'] === true) {
+      console.error('board summarized: say where the card stands — exactly one of --done [reason], --needs-you "<what you need from the user>", --working <what>');
+      process.exit(2);
+    }
+    await post(`/api/agent/summarized/${rest[0]}`, { body: rest.slice(1).join(' '), through: o.through, title: o.title,
+      working: o.working === true ? 'Working' : (o.working ?? null), needs: o['needs-you'] ?? null });
+    if (o.done !== undefined) await post(`/api/agent/propose/${rest[0]}`, { dismiss: true, reason: o.done === true ? 'Done.' : o.done });
+    break;
+  }
   case 'cards': console.log(JSON.stringify(await (await api('/api/agent/cards')).json(), null, 1)); break;
   // Who else is on the board, and where they work: to find an agent to message.
   case 'agents': {

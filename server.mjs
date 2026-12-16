@@ -502,10 +502,13 @@ const agent = {
     c.waiting = false;
   },
   // The agent's answer to "summarize": the card's body becomes the summary; the thread folds away.
-  summarized(c, { body, through, title }) {
+  // Where the card stands comes with it, as with a reply (`working`, `needs`; done is a dismiss proposal), so its
+  // foot says what the user is to do with it.
+  summarized(c, { body, through, title, working, needs }) {
     fold(c, through ?? c.thread.at(-1)?.id);
     c.body = body;
     if (title) c.title = title; // the user asked for this rewrite
+    if (working !== undefined || needs !== undefined) { c.working = working || null; c.needs = needs ? String(needs) : null; }
     c.summarizing = !!c.working; // mid-work, the ask holds: each reply until the work is done rewrites the card too
     // Still the agent's turn if you wrote again after the point the summary covers.
     c.waiting = c.thread.at(-1)?.role === 'user';

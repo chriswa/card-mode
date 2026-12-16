@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spoken, speechParts, joined, heardOf } from '../speech.mjs';
-import { parseReply, check, unbacked, snoozeUntil } from '../decker.mjs';
+import { parseReply, check, unbacked, optionMenu, snoozeUntil } from '../decker.mjs';
 import { renderTurn } from '../prompt.mjs';
 import { classify, fromBoard, stances } from '../news.mjs';
 
@@ -125,4 +125,14 @@ test('snoozeUntil and renderTurn', () => {
   const t = renderTurn({ words: ['hmm'], waiting: true, current: 'c7' });
   assert.match(t, /A NEW CARD IS WAITING \(you are on card c7\)/);
   assert.doesNotMatch(t, /\d+ more/);
+});
+
+test('optionMenu: Decker never reads out the user\'s choices unless asked', () => {
+  const menu = [{ from: 'decker', text: 'That one looks finished. Dismiss, reply, more details, or skip?' }];
+  assert.equal(optionMenu(menu, ['okay']), 'Dismiss, reply, more details, or skip?');
+  assert.equal(optionMenu(menu, ['what can I say here?']), null);
+  assert.equal(optionMenu(menu, ['how do I deal with this card']), null);
+  assert.equal(optionMenu([{ from: 'decker', text: 'Dismiss it?' }], []), null);
+  assert.equal(optionMenu([{ from: 'decker', text: 'You can reply or skip it.' }], []), null); // two is not a menu
+  assert.equal(optionMenu([{ from: 'juniper', text: 'Dismiss, reply, or skip: your call.' }], []), null); // an agent's own words
 });

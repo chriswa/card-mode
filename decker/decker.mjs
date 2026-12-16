@@ -369,6 +369,12 @@ export class Decker {
           prompt = `${done.length ? `${doneLine()}\n` : ''}NOTHING YOU SAID WAS SPOKEN: you said ${claims.map((c) => `"${c.said}"`).join(', ')}, but no ${claims.map((c) => c.needs).join(' or ')} was done in this turn. Do it in your reply, or tell the user it was not done.`;
           continue;
         }
+        // The user's choices are never read out as a menu unless they asked what they can say.
+        const menu = optionMenu(parsed.say, words);
+        if (menu) {
+          prompt = `${done.length ? `${doneLine()}\n` : ''}NOTHING YOU SAID WAS SPOKEN: you listed the user's options ("${menu}"). Never list them unless the user asks what they can say or how to deal with a card. If the card clearly just needs dismissing, ask only "Dismiss it?"; otherwise stop after the card and let them decide. Reply again without the list.`;
+          continue;
+        }
         if (done.length) this.notes.push(doneLine());
         // start_agent's confirmation names the agent, which only the board's answer knows: said here, first.
         const spoken = done.filter((d) => d.say).map((d) => ({ from: 'decker', text: d.say }));
@@ -588,6 +594,19 @@ export function unbacked(say, ran) {
     }
   }
   return out;
+}
+
+// A sentence in Decker's own voice that offers three or more of the user's choices on a card ("Dismiss, reply,
+// more details, or skip?"), unless the user's words asked for them: returns that sentence, else null.
+const CHOICES = [/\bdismiss/i, /\brepl(?:y|ies)\b/i, /\bmore details?\b|\btell you more\b|\bask (?:the agent|it|them) for more\b/i, /\bskip/i, /\bsplit/i, /\bsnooze/i];
+const ASKED_OPTIONS = /\bwhat (?:can|should|do) i (?:say|do)\b|\boptions?\b|\bchoices\b|\bhow (?:do|should|can) i (?:deal|handle|respond)\b|\bwhat are my\b/i;
+export function optionMenu(say, words = []) {
+  if (ASKED_OPTIONS.test(words.join(' '))) return null;
+  for (const p of say) {
+    if ((p.from ?? 'decker') !== 'decker') continue;
+    for (const sentence of p.text.split(/(?<=[.!?])\s+/)) if (CHOICES.filter((re) => re.test(sentence)).length >= 3) return sentence.trim();
+  }
+  return null;
 }
 
 const describe = (t) => `${t.tool}${t.card ? ` ${t.card}` : ''}${t.agent ? ` ${t.agent}` : ''}${t.project ? ` ${t.project}` : ''}${t.name ? ` ${t.name}` : ''}`;

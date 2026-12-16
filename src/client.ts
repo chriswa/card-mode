@@ -31,6 +31,7 @@ type Agent = { key: string; name: string; color: string; icon: boolean; iconV?: 
   compactError?: string; // the last compact failed (shown for 2 minutes)
   session?: string; // its Claude session id (forks start from it)
   cwd?: string; // the directory its session runs in, as its hooks module reports
+  owned?: boolean; // the board started it (its session is in the spawner's registry), so it can be killed from here
   attach?: string }; // the command that reaches its terminal (an agent the board started: tmux attach -t …)
 type Settings = { settings: { key: string; label: string; restart: boolean; kind?: 'agent' | 'choice'; choices?: [string, string, string][]; value: boolean | string | null }[]; service: boolean; serviceInstalled: boolean;
   platform: string; connect: { lan: boolean; urls: string[]; tailscaleControl?: string | null } | null };
@@ -352,6 +353,7 @@ type PageMoment = { drafts: Record<string, string>; y: number; focus: { key: str
   locked: { card: string; key: string | null } | null; settings?: { y: number; boardY: number; qr?: boolean } | null;
   pages?: { agents: boolean; y: Record<string, number> }; // phone width: on the Agents page, and each page's scroll
   compact?: string | null; // the compact confirmation open for this agent
+  kill?: string | null; // the kill confirmation open for this agent
   spawn?: SpawnForm | null }; // the New agent / fork form open, as filled in so far
 function saveMoment() {
   const root = board?.shadowRoot;
@@ -359,12 +361,12 @@ function saveMoment() {
   root.querySelectorAll<HTMLTextAreaElement>('textarea:not(.peek textarea)').forEach((ta) => { if (ta.value) drafts.set(ta.dataset.key!, ta.value); else drafts.delete(ta.dataset.key!); });
   const active = root.activeElement as HTMLTextAreaElement | null;
   const focus = active?.tagName === 'TEXTAREA' && active.dataset.key ? { key: active.dataset.key, start: active.selectionStart, end: active.selectionEnd } : null;
-  const b = board as unknown as { locked_: PageMoment['locked']; settingsOpen: unknown; agentsOpen: boolean; boardY: number; confirmCompact: string | null;
+  const b = board as unknown as { locked_: PageMoment['locked']; settingsOpen: unknown; agentsOpen: boolean; boardY: number; confirmCompact: string | null; confirmKill: string | null;
     pageY: Record<string, number>; page(): string };
   const moment: PageMoment = { drafts: Object.fromEntries([...drafts].filter(([, v]) => v)), y: scrollY, focus, locked: b.locked_ ?? null,
     settings: b.settingsOpen ? { y: scrollY, boardY: b.boardY, qr: !!(b as unknown as { qrShown: boolean }).qrShown } : null, // Settings open (a board restart reloads the page): reopen it
     pages: { agents: b.agentsOpen, y: { ...b.pageY, [b.page()]: b.settingsOpen ? b.boardY : scrollY } },
-    compact: b.confirmCompact, spawn: (b as unknown as { spawnForm: SpawnForm | null }).spawnForm };
+    compact: b.confirmCompact, kill: b.confirmKill, spawn: (b as unknown as { spawnForm: SpawnForm | null }).spawnForm };
   try { sessionStorage.setItem('moment', JSON.stringify(moment)); } catch {}
 }
 // A page woken up (phone unlocked, app switched back to) checks whether the page's code changed while it
@@ -487,6 +489,7 @@ function afterReload(root: ShadowRoot) {
     })();
   } else scrollTo(0, saved.y);
   if (saved.compact && board) (board as unknown as { confirmCompact: string | null }).confirmCompact = saved.compact;
+  if (saved.kill && board) (board as unknown as { confirmKill: string | null }).confirmKill = saved.kill;
   if (saved.spawn && board) (board as unknown as { spawnForm: SpawnForm | null }).spawnForm = { ...saved.spawn, busy: false };
   if (saved.locked && board) { (board as unknown as { locked_: PageMoment['locked'] }).locked_ = saved.locked; board.refocus(); }
   if (saved.focus) {
@@ -532,7 +535,7 @@ function fit(ta: HTMLTextAreaElement) {
 }
 
 class TopicBoard extends LitElement {
-  static properties = { state: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, confirmCompact: { state: true }, spawnForm: { state: true }, quickSpawning: { state: true }, qrShown: { state: true }, qrVia: { state: true }, undim: { state: true }, locked: { state: true }, settingsOpen: { state: true }, agentsOpen: { state: true }, peek: { state: true } };
+  static properties = { state: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, confirmCompact: { state: true }, confirmKill: { state: true }, spawnForm: { state: true }, quickSpawning: { state: true }, qrShown: { state: true }, qrVia: { state: true }, undim: { state: true }, locked: { state: true }, settingsOpen: { state: true }, agentsOpen: { state: true }, peek: { state: true } };
   // `declare`, not initialized fields: a class field would shadow Lit's reactive accessor.
   declare state: State;
   declare shown: Map<string, number>; // how many folded messages each card is showing
@@ -591,6 +594,7 @@ class TopicBoard extends LitElement {
     try { this.undim = !!localStorage.getItem('undim'); } catch { this.undim = false; } // Settings → Outline busy cards: outlined, not dimmed
     this.confirmDelete = null;
     this.confirmCompact = null;
+    this.confirmKill = null;
     this.spawnForm = null;
     this.quickSpawning = [];
     this.qrShown = false;
@@ -671,7 +675,7 @@ class TopicBoard extends LitElement {
     const outside = (e: Event) => { if (this.pickerOpen && !e.composedPath().some((n) => n instanceof HTMLElement && n.classList.contains('picker'))) this.pickerOpen = false; };
     addEventListener('pointerdown', outside); // the window, not the shadow root: a tap on bare page outside the board counts too
     root.addEventListener('focusin', outside);
-    addEventListener('keydown', (e) => { if (e.key === 'Escape') { this.pickerOpen = false; this.confirmDelete = null; this.confirmCompact = null; if (!this.spawnForm?.busy) this.spawnForm = null; } });
+    addEventListener('keydown', (e) => { if (e.key === 'Escape') { this.pickerOpen = false; this.confirmDelete = null; this.confirmCompact = null; this.confirmKill = null; if (!this.spawnForm?.busy) this.spawnForm = null; } });
     // The general rule: with nothing locked or being typed in, the hold follows the pointer. Cards and
     // sections do that through hovering; a closing gap (a dismissed card's ghost) has no hover of its own,
     // so moving over it re-aims the hold at the gap's point under the pointer, and moving off it hands the
@@ -1328,6 +1332,7 @@ class TopicBoard extends LitElement {
       <div class="tip" id="tip" role="tooltip"></div>
       ${this.deleteModal()}
       ${this.compactModal()}
+      ${this.killModal()}
       ${this.spawnModal()}
       <header class="bar ${APP ? 'app' : ''}">
         <h1 class="board-title"><img class="logo" src="/favicon.svg" alt=""><span class="title-name">${APP?.board || 'Card Mode'}</span></h1>
@@ -1655,6 +1660,28 @@ class TopicBoard extends LitElement {
             </div>`}
       </div></div>`;
   }
+  // Killing an agent the board started (the kill button on its filter chip, offered only for those): the spawner
+  // ends its session for good (not revived after a reboot); its open cards are then a gone agent's.
+  declare confirmKill: string | null;
+  killModal() {
+    const a = this.state.agents?.[this.confirmKill ?? ''];
+    const close = () => { this.confirmKill = null; };
+    if (!a || !a.owned) { if (this.confirmKill) queueMicrotask(close); return nothing; }
+    const kill = async () => {
+      close(); rec('kill', { agent: a.key });
+      const r = await post(`/api/user/kill/${a.key}`);
+      if (!r.ok) toast(String((await r.json().catch(() => ({}))).error ?? `Couldn't kill ${a.name}`), 8000);
+    };
+    return html`<div class="modal-back" @click=${close}>
+      <div class="modal" role="dialog" aria-modal="true" @click=${(e: Event) => e.stopPropagation()}>
+        <h3>Kill ${a.name}?</h3>
+        <p>Card Mode started ${a.name}, so it can end its Claude Code session: whatever it's doing stops, and it won't come back after a restart. Its open cards stay, to read or delete.</p>
+        <div class="modal-buttons">
+          <button class="quiet-pill" @click=${close}>Cancel</button>
+          <button class="danger-btn" @click=${() => void kill()}>Kill ${a.name}</button>
+        </div>
+      </div></div>`;
+  }
   // Starting an agent from the board (the New agent button above the filter list) or forking one (the fork
   // button on its chip). The server runs the spawner (spawn/README.md) and says how it went; the new session
   // registers itself, so it shows up in the list a little later.
@@ -1818,7 +1845,7 @@ class TopicBoard extends LitElement {
   }
   private swipeable(e: PointerEvent) {
     if (e.pointerType !== 'touch' || !e.isPrimary || desktop() || this.settingsOpen || this.swipeAnim) return false;
-    if (this.confirmDelete || this.confirmCompact || this.pickerOpen) return false;
+    if (this.confirmDelete || this.confirmCompact || this.confirmKill || this.pickerOpen) return false;
     const sel = getSelection();
     if (sel && !sel.isCollapsed) return false;
     for (const n of e.composedPath()) {
@@ -2353,10 +2380,17 @@ class TopicBoard extends LitElement {
     const attachButton = (a: (typeof agents)[number]) => !a.attach || !desktop() ? nothing
       : html`<button class="chip-act" aria-label=${`Copy ${a.attach}`} data-tip=${`Copy "${a.attach}": paste it in a terminal to reach ${a.name}'s session`}
         @click=${() => void navigator.clipboard.writeText(a.attach!).then(() => toast(`Copied: ${a.attach}`), () => toast(a.attach!))}><span class="msym">terminal</span></button>`;
+    // Kill: only for an agent the board started (owned); its session ends for good.
+    const killButton = (a: (typeof agents)[number]) => !a.owned ? nothing
+      : html`<button class="chip-act" aria-label=${`Kill ${a.name}`} data-tip=${`Kill ${a.name}: end its session…`}
+        @click=${() => { this.confirmKill = a.key; }}><span class="msym">power_settings_new</span></button>`;
+    // Started outside Card Mode (not in the spawner's registry): a quiet mark, as the board can't kill it.
+    const outsideMark = (a: (typeof agents)[number]) => a.owned ? nothing
+      : html`<span class="ctx outside" data-tip="Started outside Card Mode (can't be killed from here)"><span class="msym">login</span></span>`;
     const agentChip = (a: (typeof agents)[number]) => html`<span class="agent-item ${this.agentFilter === a.key ? 'on' : ''}"><button
       class="chip agent-chip ${this.agentFilter === a.key ? 'on' : ''} ${a.status === 'disconnected' ? 'off' : ''}" style=${themeStyle(a)}
       data-tip=${a.status === 'disconnected' ? 'Disconnected: its listener stopped' : nothing}
-      @click=${() => (this.agentFilter === a.key ? set(null, null) : set(a.project ?? null, a.key))}>${agentIcon(a)}<span class="chip-name">${a.name}</span>${ctx(a)}</button>${newCardButton(a)}${compactButton(a)}${forkButton(a)}${attachButton(a)}</span>`;
+      @click=${() => (this.agentFilter === a.key ? set(null, null) : set(a.project ?? null, a.key))}>${agentIcon(a)}<span class="chip-name">${a.name}</span>${ctx(a)}${outsideMark(a)}</button>${newCardButton(a)}${compactButton(a)}${forkButton(a)}${attachButton(a)}${killButton(a)}</span>`;
     const projectChip = (p: string) => html`<button class="chip ${this.projectFilter === p && !this.agentFilter ? 'on' : ''}"
       data-tip=${this.state.projects?.[p]?.dir ? this.tilde(this.state.projects[p].dir) : nothing}
       @click=${() => (this.projectFilter === p && !this.agentFilter ? set(null, null) : set(p, null))}>${this.projectMark(p)}<span class="chip-name">${p}</span></button>`;
@@ -2729,6 +2763,8 @@ class TopicBoard extends LitElement {
     .chip .ctx.compacting { display: inline-grid; place-items: center; opacity: 1; }
     .chip .ctx.compact-failed { display: inline-grid; place-items: center; }
     .chip .ctx.compact-failed .msym { font-size: 15px; }
+    .chip .ctx.outside { display: inline-grid; place-items: center; opacity: .55; }
+    .chip .ctx.outside .msym { font-size: 14px; }
     .chip .ctx.compacting .msym { font-size: 15px; animation: stamp-spin 1.2s linear infinite; }
     @media (hover: none) { .chip-act { opacity: .85; } }
     .filter-bar + .filter-bar { margin-top: 6px; }

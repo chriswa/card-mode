@@ -377,6 +377,26 @@ console.log('started fake');
   ok(!lastSpawn().includes('--permission-mode'), "…and Ask is Claude Code's own default (no flag)");
   fs.writeFileSync(path.join(DATA, 'spawned.json'), JSON.stringify([{ tmux: 'cm-cora', attach: 'tmux attach -t cm-cora', session: 'sess-cora' }]));
   ok((await state()).agents.cora.attach === 'tmux attach -t cm-cora', "the spawner's registry gives the agent its attach command");
+  // Killing an agent the board started (its session in spawned.json): the spawner's `kill --session`, then it's gone
+  // at once. The fake spawner fails for session "Fail".
+  await post('/api/agent/register', { name: 'Kit', color: 'red', project: 'alpha', session: 'sess-kit' });
+  await post('/api/agent/register', { name: 'Flop', color: 'blue', project: 'alpha', session: 'Fail' });
+  fs.writeFileSync(path.join(DATA, 'spawned.json'), JSON.stringify([{ tmux: 'cm-cora', attach: 'tmux attach -t cm-cora', session: 'sess-cora' },
+    { tmux: 'cm-kit', session: 'sess-kit' }, { tmux: 'cm-flop', session: 'Fail' }]));
+  const kitCard = board('kit', 'create', '--title', 'Kit card', '--needs-you', 'x');
+  const ks = await state();
+  ok(ks.agents.cora.owned === true && ks.agents.kit.owned === true && !ks.agents.nova.owned, 'agents in the registry are marked as started by Card Mode (owned), others not');
+  ok((await post('/api/user/kill/nova', {})).status === 403 && lastSpawn()[0] !== 'kill', "killing an agent the board didn't start is refused, the spawner not run");
+  ok((await post('/api/user/kill/nobody', {})).status === 404, '…and an unknown one');
+  const kr = await post('/api/user/kill/kit', {});
+  ok(kr.status === 200 && JSON.stringify(lastSpawn()) === '["kill","--session","sess-kit"]', 'kill runs the spawner with kill --session <its Claude session>');
+  ok((await state()).agents.kit.status === 'disconnected', '…and the agent is gone at once');
+  ok(fs.readFileSync(path.join(DATA, 'events.log'), 'utf8').includes('kill Kit (kit, session sess-kit) done'), '…noted in events.log');
+  ok((await post(`/api/user/deleteCard/${kitCard}`, {})).status === 200, '…and its open cards can be deleted, as any gone agent\'s');
+  const kf = await post('/api/user/kill/flop', {});
+  const kfe = (await kf.json()).error;
+  ok(kf.status === 500 && kfe.includes('no luck') && kfe.includes('spawn kill --session'), "a spawner that can't kill: its error, and how a spawner kills, for the page");
+  ok((await state()).agents.flop.status !== 'disconnected', '…and the agent is left as it was');
 
   // The user's side, for Decker: snoozing a card (it wakes by itself), and a side question to an agent.
   const zc = board('bob', 'create', '--title', 'Snooze me', '--done', 'x');
@@ -434,6 +454,21 @@ console.log('started fake');
     ok(calls.length === 2 && calls[0].includes('-s cm-a') && calls[0].includes('--resume') && calls[0].includes('sid-a'), 'revive resumes a session lost to a reboot');
     ok(calls[1].includes('-s cm-c') && calls[1].includes('--session-id') && calls[1].includes('sid-c') && !calls[1].includes('--resume') && calls[1].includes('Register as C, project p'), '…starts one with no transcript afresh under the same id');
     ok(after.map((e) => e.tmux).join() === 'cm-a,cm-c' && after.every((e) => e.boot === 1000), '…and forgets one closed since the last boot');
+    fs.rmSync(rd, { recursive: true, force: true });
+  }
+  // The built-in spawner's kill, with a fake tmux: ends the tmux session and forgets it (so it isn't revived).
+  {
+    const rd = fs.mkdtempSync(path.join(os.tmpdir(), 'card-mode-kill-'));
+    const tlog = path.join(rd, 'tmux.log');
+    fs.writeFileSync(path.join(rd, 'tmux'), `#!/bin/sh\necho "$@" >> ${JSON.stringify(tlog)}\nexit 0\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(rd, 'spawned.json'), JSON.stringify([{ tmux: 'cm-k', dir: rd, session: 'sid-k' }, { tmux: 'cm-j', dir: rd, session: 'sid-j' }]));
+    const env2 = { ...process.env, BOARD_DATA: rd, SPAWN_TMUX: path.join(rd, 'tmux') };
+    const out = execFileSync(process.execPath, [path.join(ROOT, 'spawn', 'spawn.mjs'), 'kill', '--session', 'sid-k'], { encoding: 'utf8', env: env2 });
+    const left = JSON.parse(fs.readFileSync(path.join(rd, 'spawned.json'), 'utf8'));
+    ok(out.trim() === 'killed cm-k' && fs.readFileSync(tlog, 'utf8').includes('kill-session -t =cm-k') && left.map((e) => e.tmux).join() === 'cm-j', 'the built-in kill ends the tmux session and drops it from the registry');
+    let err = '';
+    try { execFileSync(process.execPath, [path.join(ROOT, 'spawn', 'spawn.mjs'), 'kill', '--session', 'sid-x'], { encoding: 'utf8', env: env2, stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { err = String(e.stderr); }
+    ok(err.includes('no session sid-x'), "…and refuses a session it didn't start");
     fs.rmSync(rd, { recursive: true, force: true });
   }
 

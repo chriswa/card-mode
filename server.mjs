@@ -121,9 +121,10 @@ function publicState() {
     ...((liveOf(k).context ?? a.context) !== undefined ? { context: liveOf(k).context ?? a.context } : {}), ...(a.icon ? { iconV: iconV(k) } : {}),
     ...(liveOf(k).compact ? { compact: liveOf(k).compact.phase } : {}), ...(liveOf(k).compactError ? { compactError: liveOf(k).compactError.text } : {}),
     ...(asking(k) ? { asking: { tool: liveOf(k).asking.tool, ...(liveOf(k).asking.summary ? { summary: liveOf(k).asking.summary } : {}), since: new Date(liveOf(k).asking.since).toISOString() } } : {}) }]));
-  // attach: how to reach the agent's terminal, from the spawner's registry (an agent the board started).
-  const attachBy = spawnedAttach();
-  for (const a of Object.values(agentsOut)) if (a.session && attachBy.has(a.session)) a.attach = attachBy.get(a.session);
+  // owned: the board started it (its session is in the spawner's registry), so the page offers to kill it;
+  // attach: how to reach its terminal, from the same registry.
+  const spawnedBy = spawnedSessions();
+  for (const a of Object.values(agentsOut)) if (a.session && spawnedBy.has(a.session)) { a.owned = true; if (spawnedBy.get(a.session).attach) a.attach = spawnedBy.get(a.session).attach; }
   return { cards: state.cards.filter((c) => !c.dismissed), order: state.order, dismissed, agents: agentsOut, projects: state.projects ?? {}, home: os.homedir(),
     settings: { cardIcons: config.cardIcons === true, teeth: config.teeth === true, bugAgent: settingValue('bugAgent'), decker: config.decker === true, follow: config.follow === true },
     stamping: [...drawing],
@@ -692,7 +693,8 @@ function restartSoon() {
 // The page's New agent form and fork buttons run a spawner: `<data>/spawn` (~/.card-mode/spawn) if it is an
 // executable file, else the built-in tmux one in spawn/. Contract (spawn/README.md): `spawn --dir <dir>
 // [--project <name>] [--name <agent>] [--fork <claude-session-id>]`, exit 0 = started (stdout shown), else
-// stderr is the error. Fire and forget: the new session registers itself through /card-mode.
+// stderr is the error. Fire and forget: the new session registers itself through /card-mode. `spawn kill
+// --session <claude-session-id>` ends one it started (and keeps it from coming back after a reboot).
 const SPAWN_OVERRIDE = path.join(DATA_DIR, 'spawn');
 const SPAWN_BUILTIN = path.join(ROOT, 'spawn', 'spawn.mjs');
 function spawner() {
@@ -701,21 +703,23 @@ function spawner() {
 }
 function runSpawner(args, cwd) {
   const s = spawner();
-  return new Promise((resolve) => execFile(s.cmd, [...s.pre, ...args], { cwd, timeout: 60000, maxBuffer: 1 << 20, env: process.env },
+  return new Promise((resolve) => execFile(s.cmd, [...s.pre, ...args], { cwd: cwd ?? os.homedir(), timeout: 60000, maxBuffer: 1 << 20, env: process.env },
     (err, stdout, stderr) => resolve(err ? { ok: false, error: String(stderr || '').trim() || (err.killed ? 'the spawner timed out' : `the spawner failed (${err.code ?? err.message})`) }
       : { ok: true, output: String(stdout).trim() })));
 }
-// The built-in spawner's registry (spawned.json): which tmux session holds which Claude session, for the page's
-// "copy the attach command" button. A replacement spawner may write the same file. Re-read when it changes.
+// The built-in spawner's registry (spawned.json): which tmux session holds which Claude session. An agent whose
+// session is listed was started by the board, so the board "owns" it: the page offers to kill it, and copies its
+// `attach` command. A replacement spawner may write the same file. Re-read when it changes.
 let spawnedCache = { mtime: -1, map: new Map() };
-function spawnedAttach() {
+function spawnedSessions() { // Claude session id -> { attach? }
   const f = path.join(DATA_DIR, 'spawned.json');
   let mtime = 0;
   try { mtime = fs.statSync(f).mtimeMs; } catch {}
   if (mtime !== spawnedCache.mtime) {
     let list = [];
     try { list = mtime ? JSON.parse(fs.readFileSync(f, 'utf8')) : []; } catch {}
-    spawnedCache = { mtime, map: new Map((Array.isArray(list) ? list : []).filter((e) => e?.session && e.attach).map((e) => [String(e.session), String(e.attach)])) };
+    spawnedCache = { mtime, map: new Map((Array.isArray(list) ? list : []).filter((e) => e?.session)
+      .map((e) => [String(e.session), e.attach ? { attach: String(e.attach) } : {}])) };
   }
   return spawnedCache.map;
 }
@@ -928,6 +932,24 @@ const server = http.createServer(async (req, res) => {
         if (agentStatus(k) === 'disconnected') return json(res, 400, { error: 'that agent is disconnected' });
         if (!l.compact) { l.compact = { id: id('x'), at: Date.now(), phase: 'queued' }; delete l.compactError; note(`compact asked for ${k}`); broadcast(); }
         return json(res, 200, { id: l.compact.id });
+      }
+      // Kill an agent the board started (its session is in the spawner's registry): the spawner ends the session
+      // (`spawn kill --session <id>`) and forgets it, so it isn't revived after a reboot. The agent is then gone at
+      // once, like `board leave`: its open cards get the disconnected treatment. Agents started elsewhere: refused.
+      if (parts[2] === 'kill') {
+        const k = parts[3];
+        if (!k || !Object.hasOwn(state.agents, k)) return json(res, 404, { error: 'unknown agent' });
+        const a = state.agents[k];
+        if (!a.session || !spawnedSessions().has(a.session)) return json(res, 403, { error: `${a.name} wasn't started by Card Mode, so the board won't kill it: close its session yourself` });
+        const r = await runSpawner(['kill', '--session', a.session]);
+        note(`kill ${a.name} (${k}, session ${a.session}) ${r.ok ? `done${r.output ? `: ${r.output.split('\n')[0]}` : ''}` : `failed: ${r.error}`}`);
+        if (!r.ok) return json(res, 500, { error: spawner().own
+          ? `Your spawner (${SPAWN_OVERRIDE}) couldn't kill ${a.name}: ${r.error}. A spawner ends a session it started with \`spawn kill --session <id>\` (see spawn/README.md).`
+          : `Couldn't kill ${a.name}: ${r.error}` });
+        const l = liveOf(k);
+        l.left = true; l.seen = 0; delete l.compact; delete l.asking; // (its open poll, if any, ends as the session dies)
+        changed();
+        return json(res, 200, { ok: true, output: r.output });
       }
       // Decker is talking about this card (it spoke of it or acted on it): see deckerFocus.
       if (parts[2] === 'focus') {

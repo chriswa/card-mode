@@ -116,6 +116,10 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
 - **Starting agents** (`/api/user/spawn`: New agent form, a project's + in the filter list, forks, Decker): on
   success the server lists the agent in `state.starting` (in memory, gone on register or after 3 min,
   `BOARD_STARTING_MS`; not kept over a restart) and the filter list shows it as a dashed, colourless, unclickable placeholder.
+  An agent whose Claude session is in `spawned.json` was started by the board (`owned` on the agent): only those get a kill
+  button (modal confirm; `/api/user/kill/<agent>` runs `spawn kill --session <id>`, which ends the session and drops it from
+  the registry so it isn't revived, then the agent is gone at once as on `board leave`; 403 for others); agents started
+  elsewhere wear a quiet mark in the filter list instead.
 
 ## Page behaviour the owner cares about
 

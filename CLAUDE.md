@@ -22,7 +22,9 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   child), fed by the user-side feed (`/api/feed`, `board feed`: typed events diffed from every broadcast, in
   memory, `reset` after a restart; `decker/news.mjs` passes on a card only when it turns to wait on the user:
   finished, the most important news, or a question) and acting through `board user …`; speaks via Voice Operator's standard
-  client interface, reached by "Operator, call Decker" (never takes the mic), in one voice (`VOICE` in
+  client interface, reached by "Operator, call Decker" (never takes the mic; away, news waiting, while any reason holds:
+  Voice Operator gone, speaker off, or hands-free off everywhere, i.e. `/v1/status` `hands_free.sessions` empty, polled
+  every 3s; on/off in Settings → Voice), in one voice (`VOICE` in
   `decker/voice-operator.mjs`, af_bella; agents' parts open with "<Name> says:"; no per-agent voices). It can start agents (`start_agent`
   → `/api/user/spawn`; every spawn, form, fork or Decker, takes Settings → New agents → Permission mode,
   `spawnMode` in config.json, a `kind: 'choice'` setting, Bypass by default). The board names every agent it starts unnamed (Claude

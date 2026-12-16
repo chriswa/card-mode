@@ -7,7 +7,7 @@ import { insertedRuns } from './textdiff';
 
 const OK = typeof CSS !== 'undefined' && 'highlights' in CSS && typeof Highlight !== 'undefined';
 // How long the fade takes; ?flashms=N in the URL overrides it (slow motion, for testing).
-export const FLASH_MS = Number(new URLSearchParams(location.search).get('flashms')) || 1200;
+export const FLASH_MS = Number(new URLSearchParams(location.search).get('flashms')) || 1400;
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 
 // A handful of highlight names, used in turn, so changes landing close together each fade on their own clock

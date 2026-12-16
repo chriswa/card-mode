@@ -207,7 +207,7 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   thread bubbles are `.thread > li` (a bare `.thread li` would hit list items inside messages).
 - **Changed text flashes** (`flashTexts` in client.ts, `src/flash.ts`, `src/textdiff.ts`): a title, body or message
   rewritten in place lights only its new runs (word-wise LCS on the rendered text, narrowed to letters inside one
-  changed word), as a bar in the text's own colour fading to clear over 1200ms (`?flashms=` slows it; reduced motion:
+  changed word), as a bar in the text's own colour fading to clear over 1400ms (`?flashms=` slows it; reduced motion:
   a faint tint). CSS Custom Highlight API ranges, so no DOM or layout change. Fires when the new text renders (a
   folded card's on unfold); not on first render/reload, view switches, or newly added messages; deletions show nothing.
 - **Settings is its own view** (cards hidden, button inverted, click again to

@@ -32,6 +32,8 @@ const keyOf = (name) => String(name).toLowerCase().replace(/[^a-z0-9-]/g, '');
 // Said to Decker on their own, these only stop it talking: no turn, nothing for the model to answer.
 // "Next", "go on", "what's new": the user asks for the next card, so one held card's news comes with their words.
 const NEXT = /\b(?:next|go on|move on|keep going|carry on|skip(?: it)?|what'?s new|anything (?:else|new))\b/i;
+// What Decker asks, itself, when news is held and the user has gone quiet: their yes is consent to move on.
+export const ASK_READY = 'Ready for the next one?';
 const HUSH = /^(?:ok(?:ay)?[, ]+)?(?:stop|stop talking|stop it|quiet|be quiet|silence|hush|shush|shut up|enough|that's enough|thats enough|that'll do|never ?mind|cancel|skip it)[.!]*$/i;
 const clip = (s, n) => { s = String(s ?? ''); return s.length > n ? `${s.slice(0, n)}…` : s; };
 const cardStatus = (c) => c.needs ? 'needs you' : c.waiting ? 'waiting on the agent' : c.working ? `working: ${c.working}` : c.dismissProposal ? 'done' : 'open';
@@ -89,8 +91,8 @@ export function store(dir) {
 // ---------- the receptionist ----------
 export class Decker {
   // quietMs: the user's silence, after the last thing either of them said, that lets Decker move on to the next card.
-  constructor({ board, speaker, model, files, voice, settleMs = 2000, quietMs = 5000, startTimeoutMs = 180000, onError = () => {} }) {
-    Object.assign(this, { board, speaker, model, files, voice, settleMs, quietMs, startTimeoutMs, onError });
+  constructor({ board, speaker, model, files, voice, settleMs = 2000, quietMs = 5000, reaskMs = 10 * 60000, startTimeoutMs = 180000, onError = () => {} }) {
+    Object.assign(this, { board, speaker, model, files, voice, settleMs, quietMs, reaskMs, startTimeoutMs, onError });
     this.seen = new Map();     // each open card's stance (news.mjs): a card is news only when it turns to wait on the user
     this.starting = new Map(); // agents Decker started that haven't joined yet: key -> { name, project, text?, timer }
     this.joined = new Map();   // agents that joined the board lately (key -> when), in case one beats its start's answer
@@ -103,6 +105,9 @@ export class Decker {
     this.untold = new Map(); // news given to the model that the user hasn't heard: key (card or agent:key) -> { line, seq, level }
     this.seq = 0;           // numbers news, so hearing a card's part marks only news older than that reply
     this.busy = false; this.turn = null; this.speech = null; this.lastTalk = 0; this.timer = null;
+    this.askedSpell = false; // asked ASK_READY in this quiet spell (reset when the user next speaks)
+    this.asked = false;      // the user heard ASK_READY and hasn't answered yet
+    this.askAt = 0;          // when it was last asked
     this.compacting = 0;    // when a compaction for size started (0: none known)
   }
 
@@ -111,6 +116,7 @@ export class Decker {
     text = String(text).trim();
     if (!text) return;
     this.lastTalk = Date.now();
+    this.askedSpell = false;
     // Talking over Decker cuts it off; talking while it thinks makes its answer stale (dropped, nothing done).
     if (this.speech) this.speech.cancel(at);
     if (HUSH.test(text)) {
@@ -197,10 +203,8 @@ export class Decker {
       const mins = Math.round((Date.now() - this.awaySince) / 60000);
       this.files.log({ kind: 'back', after: this.away });
       this.away = null;
-      if (this.news.length || this.untold.size) {
-        this.notes.push(`THE USER IS BACK${mins >= 1 ? ` after ${mins} minute${mins === 1 ? '' : 's'}` : ''}: they could not hear you meanwhile.`);
-        this.force = true;
-      }
+      this.notes.push(`THE USER IS BACK${mins >= 1 ? ` after ${mins} minute${mins === 1 ? '' : 's'}` : ''}: they could not hear you meanwhile.`);
+      this.askedSpell = false; // held news: asked about afresh once they are quiet
       this.kick();
     }
   }
@@ -216,8 +220,9 @@ export class Decker {
   }
 
   // ---------- when to take a turn ----------
-  // One topic at a time: news never comes with the user's words (unless they ask for the next card), only on its
-  // own, once the user has been quiet for quietMs since the last thing either said, and then one card at a time.
+  // One topic at a time: news never comes with the user's words unless they say yes to ASK_READY or ask for the
+  // next card. Once they have been quiet for quietMs since the last thing either said, with news held, Decker asks
+  // ASK_READY itself, once per quiet spell (again only after they next speak, or after reaskMs if news came since).
   kick() {
     clearTimeout(this.timer);
     if (this.busy) return;
@@ -228,8 +233,19 @@ export class Decker {
     const now = Date.now();
     // News settles first (settleMs since the latest came, so cards that finish together are ranked together, and
     // what the user deals with at the screen meanwhile drops out).
-    if (!this.speech && now - Math.max(...this.news.map((n) => n.at)) >= this.settleMs && now - this.lastTalk >= this.quietMs) { this.runTurn(); return; }
+    const latest = Math.max(...this.news.map((n) => n.at));
+    const due = !this.askedSpell || (latest > this.askAt && now - this.askAt >= this.reaskMs);
+    if (!this.speech && due && now - latest >= this.settleMs && now - this.lastTalk >= this.quietMs) { this.askReady(); return; }
     this.timer = setTimeout(() => this.kick(), 250);
+  }
+
+  async askReady() {
+    this.askedSpell = true; this.askAt = Date.now();
+    this.busy = true;
+    try {
+      const h = await this.say([{ from: 'decker', text: ASK_READY }], { names: {} }, this.seq);
+      this.asked = !!h && !h.cut; // not heard through: not asked
+    } finally { this.busy = false; setTimeout(() => this.kick(), 0); }
   }
 
   // The one card's news to tell now: the top settled one in the board's order (an agent waiting on a terminal
@@ -263,8 +279,15 @@ export class Decker {
     try {
       const state = await this.board.get('/api/state');
       const cards = await this.board.get('/api/agent/cards');
-      // One card's news, only on its own or when the user asks for the next one.
-      if (!words.length || NEXT.test(words.join(' '))) news = this.release(state);
+      // One card's news, only when the user asks for the next one, or answers ASK_READY (the model tells it only
+      // on a yes; otherwise it goes back, uncounted).
+      const answering = this.asked && words.length > 0;
+      if (words.length) this.asked = false;
+      if (words.length && (answering || NEXT.test(words.join(' ')))) news = this.release(state);
+      if (answering && news.length && !NEXT.test(words.join(' '))) {
+        notes.push(`You just asked the user "${ASK_READY}" and they answered below. If that is a yes, tell them the card in EVENTS; if not, or they talk about something else, do not mention it: it stays held.`);
+        for (const n of news) n.offered = true;
+      }
       for (const n of news) this.untold.set(n.card ?? `agent:${n.agent}`, n);
       if (!words.length && !news.length && !notes.some((n) => /^THE USER (IS BACK|CUT YOU OFF)/.test(n))) { this.notes.unshift(...notes); return; }
       const ctx = { state, cards, names: Object.fromEntries(Object.entries(state.agents).map(([k, a]) => [k, a.name])) };
@@ -332,7 +355,7 @@ export class Decker {
         const k = n.card ?? `agent:${n.agent}`;
         const unheard = n.card ? this.untold.get(k) === n : !this.heardAny;
         if (this.untold.get(k) === n) this.untold.delete(k);
-        if (unheard && (n.tries ?? 0) < 2) this.news.unshift({ ...n, tries: (n.tries ?? 0) + 1 });
+        if (unheard && (n.offered || (n.tries ?? 0) < 2)) this.news.unshift({ ...n, offered: false, tries: (n.tries ?? 0) + (n.offered ? 0 : 1) });
       }
       this.busy = false; this.turn = null;
       setTimeout(() => this.kick(), 0);
@@ -402,6 +425,7 @@ export class Decker {
     }
     this.files.record('decker', h.heard);
     if (h.cut) this.notes.push(`THE USER CUT YOU OFF. They heard: "${h.heard}". They did not hear: "${h.unheard}".`);
+    return h;
   }
 
   async lookup(t, { state, cards }) {
@@ -554,7 +578,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
     speaker = vo.voiceSpeaker();
   }
   const decker = new Decker({ board, files, voice: VOICE, model: makeModel({ dir: files.dir }), speaker: speaker ?? textSpeaker(),
-    settleMs: num('DECKER_SETTLE_MS', 2000), quietMs: num('DECKER_QUIET_MS', 5000), startTimeoutMs: num('DECKER_START_TIMEOUT_MS', 180000),
+    settleMs: num('DECKER_SETTLE_MS', 2000), quietMs: num('DECKER_QUIET_MS', 5000), reaskMs: num('DECKER_REASK_MS', 10 * 60000), startTimeoutMs: num('DECKER_START_TIMEOUT_MS', 180000),
     onError: (e) => (text ? console.error(`decker: ${e.message}`) : say(`error: ${e.message}`)) });
   const cursor = files.cursor();
   // The cards' stances are kept with the place in the feed, so news missed while Decker was away still counts.

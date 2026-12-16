@@ -45,11 +45,15 @@ try {
   const say = (line) => decker.stdin.write(line + '\n');
   await until(() => err.includes('listening'));
 
-  // A card that needs the user: Decker speaks up on its own, in the agent's voice, markdown gone.
+  // A card that needs the user: Decker asks whether they're ready, and on a yes reads it, the agent's part
+  // introduced by name, markdown gone.
   const c1 = board('alice', 'create', '--title', 'Pick a colour', '--needs-you', 'Red or blue?');
-  ok(await until(() => out.includes('Alice: Alice says: Which one do you want?')), 'a card that needs the user: Decker speaks up, the agent\'s part introduced by name');
+  ok(await until(() => out.includes('Decker: Ready for the next one?')), 'a card that needs the user: Decker asks if they are ready for it');
+  ok(!prompts().length, '…by itself, with no model turn');
+  say('yes');
+  ok(await until(() => out.includes('Alice: Alice says: Which one do you want?')), "…and on a yes reads it, the agent's part introduced by name");
   const first = prompts()[0] ?? '';
-  ok(first.includes('EVENTS:') && first.includes(c1) && first.includes('has been quiet'), '…the model was given the event, unprompted');
+  ok(first.includes('EVENTS:') && first.includes(c1) && first.includes('You just asked the user "Ready for the next one?"'), '…the model was given the card with the yes');
   ok(!prompts().some((p) => p.includes('NOT YET HEARD')) , '…and once heard through, it is not listed as unheard');
 
   // The user answers by voice: a reply on the card, as the user.
@@ -77,7 +81,11 @@ try {
   ok(fc?.thread?.[0]?.text === 'Look at the logs' || fc?.body === 'Look at the logs', "…carrying the user's first message");
   say('start ghost');
   ok(await until(() => out.includes('Decker: Starting Ghost in alpha.')), 'a name the user gives is used');
-  ok(await until(() => prompts().some((p) => p.includes('Ghost, the agent you started in alpha, has not joined the board')), 6000), "…and an agent that never joins: the model is told, after the timeout");
+  const asked = () => (out.match(/Decker: Ready for the next one\?/g) ?? []).length;
+  const asksBefore = asked();
+  ok(await until(() => asked() > asksBefore, 6000), '…an agent that never joins: after the timeout, Decker asks to move on');
+  say('yes');
+  ok(await until(() => prompts().some((p) => p.includes('Ghost, the agent you started in alpha, has not joined the board') && p.includes('THE USER SAYS: yes'))), '…and on a yes the model is told');
 
   // Dismissing beside a lookup (what happened on c2174: the dismiss was dropped, then "Dismissed the last one." was
   // said of a card left open): the dismiss is done, and its confirmation comes with the results.
@@ -147,23 +155,31 @@ try {
   const high = board('alice', 'create', '--title', 'High', '--working', 'x', '--priority', '4');
   board('alice', 'reply', low, 'Low is done', '--done', 'finished');
   board('alice', 'reply', high, 'High is done', '--done', 'finished');
-  ok(await until(() => told(high)), 'two cards done at once: the higher-priority one is told');
-  const firstAt = told(high);
+  const asks = () => stamped.filter(([, l]) => l.includes('Decker: Ready for the next one?')).length;
+  ok(await until(() => asks() === 1), 'two cards done at once: once the user is quiet, Decker asks if they are ready');
+  await sleep(QUIET * 2);
+  ok(!told(high) && !told(low), '…silence is not a yes: no card is told');
+  ok(asks() === 1, '…and it does not ask again while they stay quiet');
+  say('yes');
+  ok(await until(() => told(high)), 'a yes: the higher-priority card is told');
   await sleep(300);
   ok(!told(low), '…alone');
   ok(prompts().some((p) => p.includes(`card ${high}`) && !p.includes(`card ${low}`) && p.includes('HELD: 1 more card')), '…with the other held, as a count');
-  // Talking within the quiet time holds it; news arriving meanwhile is held too.
+  // Talking within the quiet time holds everything, and no ask comes; news arriving meanwhile is held too.
   for (let i = 0; i < 4; i++) { say(`hmm ${i}`); await sleep(QUIET / 2); }
   const third = board('alice', 'create', '--title', 'Third', '--done', 'finished', '--priority', '5');
   say('and another thing'); await sleep(QUIET / 2);
-  ok(!told(low) && !told(third), 'while the user keeps talking, no other card is told');
+  ok(!told(low) && !told(third) && asks() === 1, 'while the user keeps talking, no other card is told and nothing is asked');
   ok(!prompts().some((p) => p.includes('THE USER SAYS: hmm') && p.includes('EVENTS:')) && !prompts().some((p) => p.includes('THE USER SAYS: and another') && p.includes('EVENTS:')), '…and no news goes to the model with their words');
-  const lastOkay = () => Math.max(...stamped.filter(([, l]) => l.includes('Decker: Okay.')).map(([t]) => t));
-  ok(await until(() => told(third)), 'once they are quiet, the next card by priority comes (P5 before P7)');
-  ok(told(third) - lastOkay() >= QUIET - 100 && !told(low), '…only after the quiet time, and on its own');
-  // "next" gives the next one at once.
+  ok(await until(() => asks() === 2), 'quiet again: asked again');
+  say('no');
+  await sleep(QUIET / 2);
+  ok(!told(low) && !told(third), 'a no: nothing is told');
+  // "next" gives the next one at once, by priority (P5 before P7).
   say('next');
-  ok(await until(() => told(low), QUIET - 300), '"next" releases the next card at once');
+  ok(await until(() => told(third), QUIET - 300), '"next" releases the next card at once, by priority');
+  say('next');
+  ok(await until(() => told(low), QUIET - 300) && asks() === 2, '…and again, with no ask in between');
 } finally {
   decker?.kill();
   server.kill();

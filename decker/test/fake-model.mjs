@@ -23,12 +23,12 @@ else if (says('start ghost')) reply = { tools: [{ tool: 'start_agent', project: 
 else if (says("what's new")) reply = { tools: [{ tool: 'list_cards' }], say: [] };
 else if (says('bad card')) reply = { tools: [{ tool: 'dismiss', card: 'c99999' }], say: [{ from: 'decker', text: 'Dismissed.' }] };
 else if (says('read it long')) reply = { tools: [], say: [{ from: 'decker', text: 'Here is a long one.' }, { from: 'alice', card: card('Alice') ?? p.match(/(c\d+)/)?.[1], text: 'one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty' }] };
-else if (says('next') || (p.includes('The user has been quiet: tell them this news.') && !p.includes('needs you'))) {
+else if ((says('next') || says('yes')) && p.includes('EVENTS:')) {
+  // A yes to "Ready for the next one?", or "next": read the card in EVENTS.
   const id = p.match(/EVENTS:\n[^\n]*card (c\d+)/)?.[1];
-  reply = { tools: [], say: id ? [{ from: 'decker', text: `News on ${id}.`, card: id }] : [{ from: 'decker', text: 'Nothing is waiting.' }] };
-} else if (/^THE USER SAYS/m.test(p)) reply = { tools: [], say: [{ from: 'decker', text: 'Okay.' }] };
-else if (p.includes('needs you')) {
-  const id = p.match(/card (c\d+)/)?.[1];
-  reply = { tools: [], say: [{ from: 'decker', text: 'A card needs you.' }, { from: 'alice', card: id, text: 'Which **one** do you want?' }] };
-} else reply = { tools: [], say: [] };
+  reply = { tools: [], say: p.match(/EVENTS:\n[^\n]*needs you/) ? [{ from: 'decker', text: 'A card needs you.' }, { from: 'alice', card: id, text: 'Which **one** do you want?' }]
+    : id ? [{ from: 'decker', text: `News on ${id}.`, card: id }] : [{ from: 'decker', text: 'Heard the news.' }] };
+} else if (says('next')) reply = { tools: [], say: [{ from: 'decker', text: 'Nothing is waiting.' }] };
+else if (/^THE USER SAYS/m.test(p)) reply = { tools: [], say: [{ from: 'decker', text: 'Okay.' }] };
+else reply = { tools: [], say: [] };
 console.log(JSON.stringify({ result: JSON.stringify(reply), session_id: req.sessionId ?? 'fake-session', context_tokens: 1000 }));

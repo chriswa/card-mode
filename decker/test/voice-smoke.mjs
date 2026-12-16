@@ -42,8 +42,11 @@ try {
 
   // A card that needs the user: spoken through Voice Operator, all in Decker's voice.
   const c1 = board('alice', 'create', '--title', 'Pick a colour', '--needs-you', 'Red or blue?');
-  ok(await until(() => vo.speeches.length >= 1), 'a card that needs the user: Decker speaks up');
-  const s1 = vo.speeches[0];
+  ok(await until(() => vo.speeches.length >= 1) && spoken(vo.speeches[0]) === 'Ready for the next one?', 'a card that needs the user: Decker asks if the user is ready');
+  await sleep(1500); // let it finish playing: an ask cut off is not an ask
+  vo.say('yes');
+  ok(await until(() => vo.speeches.length >= 2), '…and on a yes speaks it');
+  const s1 = vo.speeches[1];
   ok(s1.client === 'decker' && hello.voice === 'af_bella' && s1.parts.every((p) => p.voice === 'af_bella') && /^Alice says: /.test(s1.parts[1].text), '…tagged as Decker, every part in its one voice (af_bella), Alice\'s introduced by name');
   await until(() => prompts().length >= 1 && vo.speeches.length >= 1, 3000);
   await sleep(1500); // let it finish playing
@@ -79,8 +82,7 @@ try {
   await sleep(1500);
   ok(vo.speeches.length === before, 'with the speaker off, news waits');
   vo.speaker(true);
-  ok(await until(() => prompts().some((p) => p.startsWith('THE USER IS BACK') || p.includes('\n\nTHE USER IS BACK') || /THE USER IS BACK/.test(p))), 'speaker back on: a catch-up turn');
-  ok(await until(() => vo.speeches.length > before), '…which is spoken');
+  ok(await until(() => vo.speeches.length > before && spoken(vo.speeches.at(-1)) === 'Ready for the next one?'), 'speaker back on: Decker asks if the user is ready for what came in');
 
   // Off: the board stops it.
   const pid = Number(fs.readFileSync(pidFile, 'utf8'));

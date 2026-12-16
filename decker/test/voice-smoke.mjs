@@ -16,7 +16,7 @@ const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'card-mode-decker-voice-'));
 const LOG = path.join(DATA, 'fake-model.jsonl');
 const vo = await fakeVoiceOperator(DATA, { taken: { docker: 'someone' } });
 const env = { ...process.env, BOARD_PORT: String(PORT), BOARD_DATA: DATA, CLAUDE_SESSION_ID: '', CLAUDE_CODE_SESSION_ID: '', VOICEOP_DISCOVERY: vo.discovery,
-  DECKER_MODEL_CMD: path.join(ROOT, 'decker/test/fake-model.mjs'), FAKE_LOG: LOG, DECKER_SETTLE_MS: '300', DECKER_QUIET_MS: '0' };
+  DECKER_MODEL_CMD: path.join(ROOT, 'decker/test/fake-model.mjs'), FAKE_LOG: LOG, DECKER_SETTLE_MS: '300', DECKER_QUIET_MS: '0', DECKER_HANDS_FREE_POLL_MS: '100' };
 let failures = 0;
 const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); if (!cond) failures++; };
 const board = (agent, ...args) => execFileSync(process.execPath, [path.join(ROOT, 'tools/board.mjs'), ...args], { env: { ...env, BOARD_AGENT: agent ?? '' }, encoding: 'utf8' }).trim();
@@ -75,11 +75,33 @@ try {
   vo.speaker(false);
   await sleep(300);
   const before = vo.speeches.length;
-  board('alice', 'create', '--title', 'While away', '--needs-you', 'Ship it?');
+  const wa = board('alice', 'create', '--title', 'While away', '--needs-you', 'Ship it?');
   await sleep(1500);
   ok(vo.speeches.length === before, 'with the speaker off, news waits');
   vo.speaker(true);
   ok(await until(() => vo.speeches.length > before), 'speaker back on: the news is spoken (nothing being talked about after the cut-off)');
+
+  // Hands-free off everywhere (no sessions in /v1/status): nobody listening, so news waits; a session starts: spoken.
+  // Done with that card (by voice), so nothing is being talked about.
+  await sleep(1500);
+  const beforeDismiss = vo.speeches.length;
+  vo.say(`dismiss ${wa}`);
+  await until(() => vo.speeches.length > beforeDismiss);
+  await sleep(1500);
+  vo.handsFree = [];
+  await sleep(400);
+  const beforeHf = vo.speeches.length;
+  const h1 = board('alice', 'create', '--title', 'Nobody listening', '--needs-you', 'Merge it?');
+  const h2 = board('alice', 'create', '--title', 'Nobody listening either', '--needs-you', 'Tag it?');
+  await sleep(1500);
+  ok(vo.speeches.length === beforeHf, 'with hands-free off, news waits');
+  const promptsHf = prompts().length;
+  vo.handsFree = [{ source: 'phone', client: 'operator' }];
+  ok(await until(() => vo.speeches.length > beforeHf), 'a hands-free session starts: the news is spoken');
+  const backTurn = prompts().slice(promptsHf).find((p) => p.includes('THE USER IS BACK'));
+  ok(backTurn && backTurn.includes(h1) !== backTurn.includes(h2), '…one card, not the backlog (the queue rules)');
+  const jl = () => { try { return fs.readFileSync(path.join(DATA, 'decker', 'log.jsonl'), 'utf8'); } catch { return ''; } };
+  ok(jl().includes('"hands-free is off"'), '…and log.jsonl has the away and back');
 
   // Voice Operator restarting: a dropped connection that comes back within the grace is not "went away".
   const deckerLog = () => { try { return fs.readFileSync(path.join(DATA, 'decker', 'decker.log'), 'utf8'); } catch { return ''; } };

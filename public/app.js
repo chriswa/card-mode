@@ -1329,6 +1329,10 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
       ${i("cardIcons")}
       ${i("teeth")}
       ${this.bugAgentPicker(n)}
+      <h3>Voice</h3>
+      ${i("decker",A`<p class="muted">On, it talks only while Voice Operator's hands-free is on somewhere (the Mac or its phone app):
+        with hands-free off nobody is listening, so news waits until it's back on.</p>`)}
+      ${i("follow")}
       <h3>New agents</h3>
       ${o("spawnMode",A`<p class="muted">How much Claude Code asks before acting, for every agent started from the board: the New agent
         and fork buttons, and Decker.</p>`)}

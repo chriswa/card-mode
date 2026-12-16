@@ -1,6 +1,6 @@
 // A stand-in for Voice Operator in Decker's tests: its discovery file, the speech API (jobs "play" at a fixed
 // pace, so a stop reports how far they got) and the hands-free socket (hello, welcome, speaker, transcripts,
-// cut-ins). Records what Decker sent.
+// cut-ins), and /v1/status's hands-free sessions (set `handsFree`). Records what Decker sent.
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
@@ -8,7 +8,8 @@ import path from 'node:path';
 
 export async function fakeVoiceOperator(dir, { charsPerSecond = 40, taken = {} } = {}) {
   const jobs = new Map();
-  const vo = { hellos: [], speeches: [], deletes: [], clients: new Set(), speakerOn: true, muted: false };
+  const vo = { hellos: [], speeches: [], deletes: [], clients: new Set(), speakerOn: true, muted: false,
+    handsFree: [{ source: 'mac', client: 'operator' }] }; // /v1/status hands_free.sessions: [] = hands-free off everywhere
   let seq = 0;
   const offsetOf = (j, at = Date.now()) => Math.min(j.text.length, Math.max(0, Math.floor((at - j.started) / 1000 * charsPerSecond)));
   const view = (j) => {
@@ -20,6 +21,7 @@ export async function fakeVoiceOperator(dir, { charsPerSecond = 40, taken = {} }
     let body = '';
     for await (const c of req) body += c;
     const send = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
+    if (req.method === 'GET' && url.pathname === '/v1/status') return send(200, { version: 2, status: 'idle', hands_free: { sessions: vo.handsFree, idleOff: !vo.handsFree.length, clients: [], focus: null } });
     if (req.method === 'POST' && url.pathname === '/v1/speech') {
       if (vo.muted) return send(503, { error: 'speech_muted' });
       const b = JSON.parse(body);

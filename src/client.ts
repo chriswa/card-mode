@@ -2056,6 +2056,10 @@ class TopicBoard extends LitElement {
       ${toggle('cardIcons')}
       ${toggle('teeth')}
       ${this.bugAgentPicker(set)}
+      <h3>Voice</h3>
+      ${toggle('decker', html`<p class="muted">On, it talks only while Voice Operator's hands-free is on somewhere (the Mac or its phone app):
+        with hands-free off nobody is listening, so news waits until it's back on.</p>`)}
+      ${toggle('follow')}
       <h3>New agents</h3>
       ${choice('spawnMode', html`<p class="muted">How much Claude Code asks before acting, for every agent started from the board: the New agent
         and fork buttons, and Decker.</p>`)}

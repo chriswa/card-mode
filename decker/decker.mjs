@@ -121,7 +121,8 @@ export class Decker {
     this.seen = new Map();     // each open card's stance (news.mjs): a card is news only when it turns to wait on the user
     this.starting = new Map(); // agents Decker started that haven't joined yet: key -> { name, project, text?, timer }
     this.joined = new Map();   // agents that joined the board lately (key -> when), in case one beats its start's answer
-    this.away = null;       // why nobody can hear Decker (Voice Operator gone, its speaker off), or null
+    this.away = null;       // why nobody can hear Decker (Voice Operator gone, its speaker off, hands-free off), or null
+    this.awayWhy = new Map(); // the reasons, by source (setAway)
     this.awaySince = 0;
     this.force = false;     // a turn is due without new words or news (back from away, carry on after a cough)
     this.words = [];        // what the user said, not yet given to the model
@@ -233,15 +234,19 @@ export class Decker {
   }
 
   // Nobody can hear Decker (`why`), or they can again (null). News waits meanwhile; coming back, a catch-up.
-  setAway(why) {
-    if (why && !this.away) { this.away = why; this.awaySince = Date.now(); this.files.log({ kind: 'away', why }); if (this.speech) this.speech.cancel(Date.now()); return; }
-    if (!why && this.away) {
-      const mins = Math.round((Date.now() - this.awaySince) / 60000);
-      this.files.log({ kind: 'back', after: this.away });
-      this.away = null;
-      this.notes.push(`THE USER IS BACK${mins >= 1 ? ` after ${mins} minute${mins === 1 ? '' : 's'}` : ''}: they could not hear you meanwhile.`);
-      this.kick();
-    }
+  // Reasons come from separate sources (`slot`): 'voice' (Voice Operator not running, its speaker off) and
+  // 'handsFree' (hands-free off everywhere: nobody listening). Away while any slot holds one.
+  setAway(why, slot = 'voice') {
+    if (why) this.awayWhy.set(slot, why); else this.awayWhy.delete(slot);
+    const now = [...this.awayWhy.values()].join('; ') || null;
+    if (now === this.away) return;
+    if (now && !this.away) { this.away = now; this.awaySince = Date.now(); this.files.log({ kind: 'away', why: now }); if (this.speech) this.speech.cancel(Date.now()); return; }
+    if (now) { this.away = now; this.files.log({ kind: 'away', why: now }); return; } // still away, for another reason
+    const mins = Math.round((Date.now() - this.awaySince) / 60000);
+    this.files.log({ kind: 'back', after: this.away });
+    this.away = null;
+    this.notes.push(`THE USER IS BACK${mins >= 1 ? ` after ${mins} minute${mins === 1 ? '' : 's'}` : ''}: they could not hear you meanwhile.`);
+    this.kick();
   }
 
   // Where every card stands now (at start, and after the board restarted), so only a change from here is news.
@@ -752,7 +757,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
   } else {
     // Started by the board: when the board goes, so does Decker (its stdin is the board's pipe).
     if (process.env.CARD_MODE_DECKER_CHILD) { process.stdin.resume(); process.stdin.on('end', () => speaker.leave()); }
-    const { HandsFree } = await import('./voice-operator.mjs');
+    const { HandsFree, request } = await import('./voice-operator.mjs');
     decker.setAway('Voice Operator is not running');
     const hf = new HandsFree({ voice: VOICE, log: say, onEvent: (m) => {
       if (m.type === 'connected') { decker.voice = m.voice; return; } // `speaker` follows at once and says whether it can be heard
@@ -767,6 +772,21 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
       }
     } });
     hf.start();
+    // Hands-free off on every source (Voice Operator's /v1/status: no sessions): nobody can talk to Decker or is
+    // listening, so it's away too. Only a status that says so counts: no answer (Voice Operator gone or
+    // restarting) is the hands-free connection's business, and an older Voice Operator without the field is ignored.
+    const pollMs = num('DECKER_HANDS_FREE_POLL_MS', 3000);
+    let handsFreeOff;
+    const poll = async () => {
+      const sessions = (await request('/v1/status', { timeoutMs: 2000 }))?.body?.hands_free?.sessions;
+      if (Array.isArray(sessions) && (sessions.length === 0) !== handsFreeOff) {
+        handsFreeOff = sessions.length === 0;
+        say(`hands-free ${handsFreeOff ? 'off: nobody listening' : 'on'}`);
+        decker.setAway(handsFreeOff ? 'hands-free is off' : null, 'handsFree');
+      }
+      setTimeout(poll, pollMs).unref?.();
+    };
+    poll();
     say('Decker started: say "Operator, call Decker", or "Decker, …"');
   }
 }

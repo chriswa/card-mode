@@ -54,6 +54,7 @@ try {
   ok((await post('/api/settings', { key: 'cardIcons', value: 'yes' })).status === 400, 'settings take true/false only');
   const st = await (await fetch(base + '/api/settings', authed())).json();
   ok(st.settings.some((x) => x.key === 'lan') && st.settings.some((x) => x.key === 'cardIcons'), 'the settings list lan and cardIcons');
+  ok(st.settings.find((x) => x.key === 'decker')?.value === false, 'the settings list decker (Decker on/off), off by default');
   ok((await fetch(base + '/manifest.webmanifest')).headers.get('content-type') === 'application/manifest+json', 'the web app manifest is served');
 
   // Projects
@@ -174,8 +175,12 @@ try {
   await post(`/api/user/summarize/${s1.id}`, {});
   const sumThrough = (await card(s1.id)).thread.at(-1).id;
   await post(`/api/user/reply/${s1.id}`, { text: 'one more thing' });
-  board('bob', 'summarized', s1.id, 'summary', '--through', sumThrough);
+  ok(board('bob', 'summarized', s1.id, 'summary', '--through', sumThrough).failed, 'a summary must say where the card stands');
+  board('bob', 'summarized', s1.id, 'summary', '--through', sumThrough, '--needs-you', 'Which one?');
   ok((await card(s1.id)).waiting, 'a partial summary keeps the card waiting on your later message');
+  ok((await card(s1.id)).needs === 'Which one?', '…and its needs-you ask shows at the card\'s foot');
+  board('bob', 'summarized', s1.id, 'summary again', '--done', 'All settled');
+  ok((await card(s1.id)).dismissProposal?.reason === 'All settled' && !(await card(s1.id)).needs, 'a summary --done proposes dismissal and clears the ask');
 
   // The user sets priorities on the page, 0–9, without telling the agent
   board('bob', 'inbox');

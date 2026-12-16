@@ -12,7 +12,18 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const PORT = 48297;
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'card-mode-decker-'));
 const LOG = path.join(DATA, 'fake-model.jsonl');
-const env = { ...process.env, BOARD_PORT: String(PORT), BOARD_DATA: DATA, CLAUDE_SESSION_ID: '', CLAUDE_CODE_SESSION_ID: '' };
+// Starting agents: the board names them with a stand-in for Claude, and a fake spawner (<data>/spawn) logs its
+// arguments and registers the agent half a second later, as a real session would (not "Ghost": it never joins).
+const SPAWN_LOG = path.join(DATA, 'spawn-args.jsonl');
+fs.writeFileSync(path.join(DATA, 'namer'), `#!${process.execPath}\nconsole.log('Zephyrine');\n`, { mode: 0o755 });
+fs.writeFileSync(path.join(DATA, 'spawn'), `#!${process.execPath}
+const a = process.argv.slice(2), name = a[a.indexOf('--name') + 1];
+require('fs').appendFileSync(${JSON.stringify(SPAWN_LOG)}, JSON.stringify(a) + '\\n');
+if (name !== 'Ghost') require('child_process').spawn('/bin/sh', ['-c', 'sleep 0.5; exec "$0" "$1" register --name "$2" --project alpha', process.execPath, ${JSON.stringify(path.join(ROOT, 'tools/board.mjs'))}, name],
+  { detached: true, stdio: 'ignore', env: { ...process.env, BOARD_AGENT: '' } }).unref();
+console.log('started fake');
+`, { mode: 0o755 });
+const env = { ...process.env, BOARD_PORT: String(PORT), BOARD_DATA: DATA, CLAUDE_SESSION_ID: '', CLAUDE_CODE_SESSION_ID: '', BOARD_NAME_CMD: path.join(DATA, 'namer') };
 let failures = 0;
 const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); if (!cond) failures++; };
 const board = (agent, ...args) => execFileSync(process.execPath, [path.join(ROOT, 'tools/board.mjs'), ...args], { env: { ...env, BOARD_AGENT: agent ?? '' }, encoding: 'utf8' }).trim();
@@ -26,7 +37,7 @@ try {
   for (let i = 0; i < 50; i++) { try { await fetch(`http://127.0.0.1:${PORT}/`); break; } catch { await sleep(100); } }
   board(null, 'register', '--name', 'Alice');
   decker = spawn(process.execPath, [path.join(ROOT, 'decker/decker.mjs'), '--text'], {
-    env: { ...env, DECKER_MODEL_CMD: path.join(ROOT, 'decker/test/fake-model.mjs'), FAKE_LOG: LOG, DECKER_SETTLE_MS: '300', DECKER_QUIET_MS: '0', DECKER_TEXT_WPS: '0' },
+    env: { ...env, DECKER_MODEL_CMD: path.join(ROOT, 'decker/test/fake-model.mjs'), FAKE_LOG: LOG, DECKER_SETTLE_MS: '300', DECKER_QUIET_MS: '0', DECKER_TEXT_WPS: '0', DECKER_START_TIMEOUT_MS: '3000' },
     stdio: ['pipe', 'pipe', 'pipe'] });
   let out = '', err = '';
   decker.stdout.on('data', (d) => { out += d; });
@@ -51,6 +62,22 @@ try {
   // Lookups are silent: the model gets the results and answers.
   say("what's new");
   ok(await until(() => out.includes('Decker: Looked: cards listed.')), 'a lookup runs silently and the answer follows');
+
+  // Starting an agent: in the user's default mode (bypassPermissions: the form was never used), named by the
+  // board, said aloud by name; the user's first message becomes a card with it once it joins.
+  fs.mkdirSync(path.join(DATA, 'alpha'));
+  board(null, 'project', 'alpha', '--dir', path.join(DATA, 'alpha'));
+  say('start an agent in alpha');
+  ok(await until(() => out.includes('Decker: Starting Zephyrine in alpha.')), 'start_agent: Decker says it is starting the agent, by the name the board gave it');
+  const spawned = JSON.parse(fs.readFileSync(SPAWN_LOG, 'utf8').trim().split('\n')[0]);
+  ok(spawned.join(' ') === `--dir ${path.join(DATA, 'alpha')} --project alpha --name Zephyrine --permission-mode bypassPermissions`, "…the spawner got the project's directory, the name and the user's default mode");
+  const firstCard = async () => (JSON.parse(board(null, 'cards')).find((c) => c.agent === 'zephyrine'));
+  ok(await until(() => { try { return execFileSync(process.execPath, [path.join(ROOT, 'tools/board.mjs'), 'cards'], { env, encoding: 'utf8' }).includes('"zephyrine"'); } catch { return false; } }), '…and once it joins, a card with it');
+  const fc = await firstCard();
+  ok(fc?.thread?.[0]?.text === 'Look at the logs' || fc?.body === 'Look at the logs', "…carrying the user's first message");
+  say('start ghost');
+  ok(await until(() => out.includes('Decker: Starting Ghost in alpha.')), 'a name the user gives is used');
+  ok(await until(() => prompts().some((p) => p.includes('Ghost, the agent you started in alpha, has not joined the board')), 6000), "…and an agent that never joins: the model is told, after the timeout");
 
   // A card that does not exist: nothing done, nothing said, the model told.
   say('bad card');

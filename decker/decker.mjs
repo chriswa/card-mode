@@ -26,7 +26,9 @@ const PROMPT_HASH = crypto.createHash('sha256').update(SYSTEM_PROMPT).digest('he
 const MAX_STEPS = 5;
 const RECAP = 10; // exchanges carried into a new session
 const LOOKUPS = new Set(['list_cards', 'read_card', 'list_agents', 'recall', 'current_time']);
-const ACTIONS = new Set(['reply', 'new_topic', 'dismiss', 'accept', 'set_priority', 'summarize', 'change_voice']);
+const ACTIONS = new Set(['reply', 'new_topic', 'dismiss', 'accept', 'set_priority', 'summarize', 'change_voice', 'start_agent']);
+const AGENT_NAME = /^[A-Za-z][A-Za-z0-9 _-]{0,29}$/; // the board's rule (/api/user/spawn)
+const keyOf = (name) => String(name).toLowerCase().replace(/[^a-z0-9-]/g, '');
 // Said to Decker on their own, these only stop it talking: no turn, nothing for the model to answer.
 const HUSH = /^(?:ok(?:ay)?[, ]+)?(?:stop|stop talking|stop it|quiet|be quiet|silence|hush|shush|shut up|enough|that's enough|thats enough|that'll do|never ?mind|cancel|skip it)[.!]*$/i;
 const clip = (s, n) => { s = String(s ?? ''); return s.length > n ? `${s.slice(0, n)}…` : s; };
@@ -84,8 +86,10 @@ export function store(dir) {
 
 // ---------- the receptionist ----------
 export class Decker {
-  constructor({ board, speaker, model, files, voices, settleMs = 2000, quietMs = 15000, digestCount = 3, digestAgeMs = 5 * 60000, onError = () => {} }) {
-    Object.assign(this, { board, speaker, model, files, voices, settleMs, quietMs, digestCount, digestAgeMs, onError });
+  constructor({ board, speaker, model, files, voices, settleMs = 2000, quietMs = 15000, digestCount = 3, digestAgeMs = 5 * 60000, startTimeoutMs = 180000, onError = () => {} }) {
+    Object.assign(this, { board, speaker, model, files, voices, settleMs, quietMs, digestCount, digestAgeMs, startTimeoutMs, onError });
+    this.starting = new Map(); // agents Decker started that haven't joined yet: key -> { name, project, text?, timer }
+    this.joined = new Map();   // agents that joined the board lately (key -> when), in case one beats its start's answer
     this.away = null;       // why nobody can hear Decker (Voice Operator gone, its speaker off), or null
     this.awaySince = 0;
     this.force = false;     // a turn is due without new words or news (back from away, carry on after a cough)
@@ -123,6 +127,7 @@ export class Decker {
     for (const e of events) {
       if (e.type === 'reset') { this.notes.push('THE BOARD RESTARTED: events may have been missed. Look with list_cards before relying on what you knew.'); continue; }
       if (e.type === 'unreachable') { this.files.log({ kind: 'board-unreachable', error: e.error }); continue; }
+      if (e.type === 'agent-new') this.agentJoined(e.agent);
       const c = classify(e);
       // The user dealt with it at the screen: news about it they haven't heard is dropped.
       if (c.handled) { this.news = this.news.filter((n) => n.card !== c.handled); this.untold.delete(c.handled); }
@@ -130,6 +135,39 @@ export class Decker {
       if (c.level) this.news.push({ ...c, at: Date.now(), seq: ++this.seq });
     }
     this.kick();
+  }
+
+  // ---------- agents Decker started ----------
+  // start_agent's agent has its name before it joins (the board names it), so its first message, if any, waits for
+  // that key to show up in the feed; it becomes a card with it. Not joined in time: the user is told.
+  expectAgent(key, { name, project, text }) {
+    if (this.joined.has(key)) { this.joined.delete(key); this.deliverFirst(key, { name, project, text }); return; }
+    const timer = setTimeout(() => {
+      if (!this.starting.delete(key)) return;
+      this.news.push({ level: 'urgent', agent: key, at: Date.now() - this.settleMs, seq: ++this.seq,
+        line: `${name}, the agent you started in ${project}, has not joined the board after ${Math.round(this.startTimeoutMs / 60000) || 1} minutes: it may be stuck at its terminal${text ? `, and your first message to it was not delivered: ${clip(text, 300)}` : ''}` });
+      this.kick();
+    }, this.startTimeoutMs);
+    timer.unref?.();
+    this.starting.set(key, { name, project, text, timer });
+  }
+  agentJoined(key) {
+    const s = this.starting.get(key);
+    if (!s) { this.joined.set(key, Date.now()); for (const [k, at] of this.joined) if (Date.now() - at > 600000) this.joined.delete(k); return; }
+    clearTimeout(s.timer);
+    this.starting.delete(key);
+    this.deliverFirst(key, s);
+  }
+  async deliverFirst(key, { name, project, text }) {
+    if (!text) { this.notes.push(`${name} (${key}), the agent you started in ${project}, joined the board.`); return; }
+    try {
+      const r = await this.board.post('/api/user/new', { agent: key, text });
+      this.notes.push(`DONE: ${name} (${key}), the agent you started in ${project}, joined the board; card ${r.id} carries the user's first message to it.`);
+    } catch (e) {
+      this.news.push({ level: 'urgent', agent: key, at: Date.now() - this.settleMs, seq: ++this.seq,
+        line: `${name} (${key}), the agent you started in ${project}, joined the board, but the user's first message could not be given to it (${e.message}): ${clip(text, 300)}` });
+      this.kick();
+    }
   }
 
   // Voice Operator cut Decker off: the user began talking `at` (ms). Their words follow as a transcript.
@@ -222,11 +260,13 @@ export class Decker {
           try { done.push(await this.act(t, ctx)); } catch (e) { failed.push(`${describe(t)} failed: ${e.message}`); }
         }
         if (failed.length) {
-          prompt = `${done.length ? `DONE: ${done.join('; ')}.\n` : ''}FAILED: ${failed.join('; ')}.\nNothing you said was spoken. Reply again with what the user should hear (do not repeat what was done).`;
+          prompt = `${done.length ? `DONE: ${done.map((d) => d.done ?? d).join('; ')}.\n` : ''}FAILED: ${failed.join('; ')}.\nNothing you said was spoken. Reply again with what the user should hear (do not repeat what was done).`;
           continue;
         }
-        if (done.length) this.notes.push(`DONE: ${done.join('; ')}.`);
-        await this.say(parsed.say, ctx, upTo);
+        if (done.length) this.notes.push(`DONE: ${done.map((d) => d.done ?? d).join('; ')}.`);
+        // start_agent's confirmation names the agent, which only the board's answer knows: said here, first.
+        const spoken = done.filter((d) => d.say).map((d) => ({ from: 'decker', text: d.say }));
+        await this.say([...spoken, ...parsed.say], ctx, upTo);
         return;
       }
       this.notes.push('Your last turn ran out of steps: nothing more was said.');
@@ -339,7 +379,8 @@ export class Decker {
       }
       case 'list_agents': {
         const rows = Object.entries(state.agents).map(([k, a]) => `${a.name} (${k}) · ${a.status}${a.project ? ` · project ${a.project}` : ''} · ${state.cards.filter((c) => c.agent === k).length} open cards`);
-        return rows.length ? `list_agents:\n${rows.join('\n')}` : 'list_agents: no agents.';
+        const projects = Object.values(state.projects ?? {}).filter((p) => p.dir).map((p) => p.name).sort();
+        return `${rows.length ? `list_agents:\n${rows.join('\n')}` : 'list_agents: no agents.'}\nProjects to start agents in: ${projects.join(', ') || 'none yet'}`;
       }
       case 'recall': {
         const words = String(t.search ?? '').toLowerCase().split(/\s+/).filter(Boolean);
@@ -360,6 +401,16 @@ export class Decker {
       case 'accept': await this.board.post(`/api/user/takeEdit/${t.card}`); await this.board.post(`/api/user/takePriority/${t.card}`); return `accepted the update on ${t.card}`;
       case 'set_priority': await this.board.post(`/api/user/setPriority/${t.card}`, { priority: t.priority }); return `set ${t.card} to P${t.priority}`;
       case 'summarize': await this.board.post(`/api/user/summarize/${t.card}`); return `asked ${cardAgent(t.card)} to summarize ${t.card}`;
+      case 'start_agent': {
+        // In the user's default permission mode (the board's New agent form's last choice); named by the board
+        // unless the user gave a name.
+        const project = t.project ?? path.basename(path.resolve(String(t.dir).replace(/^~(?=$|\/)/, os.homedir())));
+        const body = { permissionMode: 'default', project, dir: t.project ? state.projects[t.project].dir : t.dir, ...(t.name ? { name: t.name } : {}) };
+        const r = await this.board.post('/api/user/spawn', body);
+        const name = r.name ?? t.name, key = keyOf(name);
+        this.expectAgent(key, { name, project, text: t.text ? String(t.text) : undefined });
+        return { done: `started a new agent, ${name} (${key}), in ${project}${t.text ? '; the user\'s first message becomes a card with it once it joins the board' : ''}; it joins in a minute or so`, say: `Starting ${name} in ${project}.` };
+      }
       case 'change_voice': {
         if (!this.voices) throw new Error('voices are only used with Voice Operator');
         return `${name(t.agent)} now speaks as ${this.voices.change(t.agent, t.voice)}`;
@@ -383,7 +434,7 @@ export function parseReply(text) {
   return { tools, say };
 }
 
-const describe = (t) => `${t.tool}${t.card ? ` ${t.card}` : ''}${t.agent ? ` ${t.agent}` : ''}`;
+const describe = (t) => `${t.tool}${t.card ? ` ${t.card}` : ''}${t.agent ? ` ${t.agent}` : ''}${t.project ? ` ${t.project}` : ''}${t.name ? ` ${t.name}` : ''}`;
 
 // Every card id and agent key the reply names must exist, before anything is done or said.
 export function check({ tools, say }, { state, cards }) {
@@ -396,6 +447,14 @@ export function check({ tools, say }, { state, cards }) {
     if (['read_card', 'reply', 'dismiss', 'accept', 'set_priority', 'summarize'].includes(t.tool) && !anyCard(t.card)) bad.push(`no card "${t.card}"${near()}`);
     if ((t.tool === 'new_topic' || t.tool === 'change_voice') && !agent(t.agent)) bad.push(`no agent "${t.agent}" (agents: ${Object.keys(state.agents).join(', ')})`);
     if ((t.tool === 'reply' || t.tool === 'new_topic') && !String(t.text ?? '').trim()) bad.push(`${t.tool} needs "text"`);
+    if (t.tool === 'start_agent') {
+      if (!t.project === !t.dir) bad.push('start_agent needs "project" or "dir", not both');
+      else if (t.project && !state.projects?.[t.project]?.dir) bad.push(`no project "${t.project}" to start an agent in (projects: ${Object.values(state.projects ?? {}).filter((p) => p.dir).map((p) => p.name).join(', ') || 'none'})`);
+      else if (t.dir !== undefined && (typeof t.dir !== 'string' || !/^[~/]/.test(t.dir))) bad.push('start_agent "dir" must be a full path');
+      if (t.name !== undefined && !AGENT_NAME.test(String(t.name))) bad.push('an agent "name" is letters, digits, spaces, - or _, starting with a letter');
+      else if (t.name !== undefined && Object.hasOwn(state.agents, keyOf(t.name))) bad.push(`there is already an agent named ${state.agents[keyOf(t.name)].name}: choose another name, or leave "name" out`);
+      if (t.text !== undefined && typeof t.text !== 'string') bad.push('start_agent "text" must be text');
+    }
     if (t.tool === 'set_priority' && !(Number.isInteger(t.priority) && t.priority >= 0 && t.priority <= 9)) bad.push('set_priority needs "priority" 0-9');
   }
   for (const p of say) {
@@ -431,7 +490,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
     voiceBook = voices(files.dir);
   }
   const decker = new Decker({ board, files, voices: voiceBook, model: makeModel({ dir: files.dir }), speaker: speaker ?? textSpeaker(),
-    settleMs: num('DECKER_SETTLE_MS', 2000), quietMs: num('DECKER_QUIET_MS', 15000), digestCount: num('DECKER_DIGEST_COUNT', 3), digestAgeMs: num('DECKER_DIGEST_AGE_MS', 5 * 60000),
+    settleMs: num('DECKER_SETTLE_MS', 2000), quietMs: num('DECKER_QUIET_MS', 15000), digestCount: num('DECKER_DIGEST_COUNT', 3), digestAgeMs: num('DECKER_DIGEST_AGE_MS', 5 * 60000), startTimeoutMs: num('DECKER_START_TIMEOUT_MS', 180000),
     onError: (e) => (text ? console.error(`decker: ${e.message}`) : say(`error: ${e.message}`)) });
   const cursor = files.cursor();
   if (!cursor) board.get('/api/state').then((state) => decker.seed(state), () => {});

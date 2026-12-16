@@ -43,6 +43,20 @@ test('parseReply and check', () => {
   assert.equal(check({ tools: [{ tool: 'set_priority', card: 'c1', priority: 12 }], say: [] }, ctx).length, 1);
 });
 
+test('check: start_agent', () => {
+  const ctx = { state: { agents: { juniper: { name: 'Juniper' } }, cards: [], projects: { alpha: { name: 'alpha', dir: '/x/alpha' }, nodir: { name: 'nodir' } } }, cards: [] };
+  const bad = (t) => check({ tools: [{ tool: 'start_agent', ...t }], say: [] }, ctx);
+  assert.deepEqual(bad({ project: 'alpha' }), []);
+  assert.deepEqual(bad({ project: 'alpha', name: 'Rowan', text: 'hi' }), []);
+  assert.deepEqual(bad({ dir: '~/code/x' }), []);
+  assert.equal(bad({}).length, 1);
+  assert.equal(bad({ project: 'alpha', dir: '/y' }).length, 1);
+  assert.match(bad({ project: 'nodir' })[0], /no project "nodir".*alpha/);
+  assert.equal(bad({ dir: 'relative' }).length, 1);
+  assert.match(bad({ project: 'alpha', name: 'juniper' })[0], /already an agent named Juniper/);
+  assert.equal(bad({ project: 'alpha', name: '../x' }).length, 1);
+});
+
 test('classify: what the user did is not news; what needs them is urgent', () => {
   assert.equal(classify({ type: 'card-new', by: 'agent', card: 'c1', status: 'needs-you', needs: 'Pick?' }).level, 'urgent');
   assert.equal(classify({ type: 'message', by: 'agent', card: 'c1', status: 'done', text: 'Did it' }).level, 'digest');

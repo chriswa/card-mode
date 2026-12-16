@@ -125,7 +125,7 @@ function publicState() {
   // attach: how to reach its terminal, from the same registry.
   const spawnedBy = spawnedSessions();
   for (const a of Object.values(agentsOut)) if (a.session && spawnedBy.has(a.session)) { a.owned = true; if (spawnedBy.get(a.session).attach) a.attach = spawnedBy.get(a.session).attach; }
-  return { cards: state.cards.filter((c) => !c.dismissed), order: state.order, dismissed, agents: agentsOut, projects: state.projects ?? {}, home: os.homedir(),
+  return { cards: state.cards.filter((c) => !c.dismissed), order: state.order, dismissed, agents: agentsOut, projects: state.projects ?? {}, filterOrder: state.filterOrder ?? { projects: [], agents: {} }, home: os.homedir(),
     settings: { cardIcons: config.cardIcons === true, teeth: config.teeth === true, bugAgent: settingValue('bugAgent'), decker: config.decker === true, follow: config.follow === true },
     stamping: [...drawing],
     ...(deckerFocus && Date.now() - deckerFocus.at < FOCUS_MS ? { deckerFocus: { card: deckerFocus.card, at: new Date(deckerFocus.at).toISOString(),
@@ -962,6 +962,25 @@ const server = http.createServer(async (req, res) => {
         deckerFocus = { card: cid, since: same ? deckerFocus.since : t, at: t, intent };
         broadcast();
         return json(res, 200, {});
+      }
+      // The filter list's order (the sidebar / Agents screen, dragged by the user), shared by every browser:
+      // { projects: [names] } orders the projects; { project, agents: [keys] } orders one project's agents
+      // ('' or null: the agents with no project). Names not listed come after, in the default order. Agents never hear of it.
+      if (parts[2] === 'filterOrder') {
+        const list = (v) => Array.isArray(v) && v.length <= 500 && v.every((x) => typeof x === 'string' && x.length <= 100) ? [...new Set(v)] : null;
+        const fo = state.filterOrder ??= { projects: [], agents: {} };
+        if (b.projects !== undefined) {
+          const l = list(b.projects);
+          if (!l) return json(res, 400, { error: 'projects is a list of names' });
+          fo.projects = l;
+        } else if (b.agents !== undefined) {
+          const l = list(b.agents), p = b.project == null ? '' : String(b.project);
+          if (!l || p.length > 100) return json(res, 400, { error: 'agents is a list of agent keys, project a name' });
+          fo.agents = { ...fo.agents, [p]: l };
+        } else return json(res, 400, { error: 'send projects, or a project and its agents' });
+        save();
+        broadcast();
+        return json(res, 200, { filterOrder: fo });
       }
       if (parts[2] === 'take-new') {
         const fresh = state.cards.filter((c) => !c.dismissed && !state.order.includes(c.id)).map((c) => c.id);

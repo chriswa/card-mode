@@ -190,6 +190,19 @@ try {
   ok((await card(n.id)).priority === 0, 'priorities above 9 are refused');
   ok(!board('bob', 'inbox').includes(n.id), 'the agent is not told about a priority change');
 
+  // The filter list's drag order: kept on the board for every browser, the agents not told
+  ok(JSON.stringify((await state()).filterOrder) === '{"projects":[],"agents":{}}', 'the filter order starts empty');
+  board('bob', 'inbox');
+  ok((await post('/api/user/filterOrder', { projects: ['zeta', 'alpha', 'zeta'] })).status === 200, 'the user orders the projects');
+  ok((await post('/api/user/filterOrder', { project: 'zeta', agents: ['bob', 'alice'] })).status === 200, '…and one project\'s agents');
+  ok((await post('/api/user/filterOrder', { project: null, agents: ['carol'] })).status === 200, '…and the agents with no project');
+  const fo = (await state()).filterOrder;
+  ok(JSON.stringify(fo) === '{"projects":["zeta","alpha"],"agents":{"zeta":["bob","alice"],"":["carol"]}}', 'the order is in the state (duplicates dropped)');
+  ok((await post('/api/user/filterOrder', { projects: 'zeta' })).status === 400, 'a malformed order is refused');
+  ok((await post('/api/user/filterOrder', {})).status === 400, '…and an empty one');
+  ok(JSON.parse(fs.readFileSync(path.join(DATA, 'board.json'), 'utf8')).filterOrder?.projects?.[0] === 'zeta', 'the order is saved with the board');
+  ok(!board('bob', 'inbox').includes('filterOrder') && !board('alice', 'inbox').includes('zeta'), 'agents are not told about the order');
+
   // Context usage: the session's hooks module reports it; the page shows it in the agent filter
   ok(!('context' in (await state()).agents.alice), 'no context figure until the session reports one');
   ok((await post('/api/agent/context', { agent: 'alice', tokens: 125432 })).status === 200, 'a session reports its context usage');

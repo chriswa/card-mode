@@ -40,7 +40,17 @@ type State = { cards: Card[]; order: string[]; dismissed?: Card[]; agents?: Reco
   projects?: Record<string, { name: string; icon?: string; dir?: string }>; home?: string;
   settings?: { cardIcons: boolean; teeth?: boolean; bugAgent?: string | null; decker?: boolean; follow?: boolean }; stamping?: string[];
   deckerFocus?: { card: string; at: string; age: number; sinceAge: number; intent?: 'mention' | 'reply' | 'dismiss' }; // the card Decker is talking about (age, sinceAge: ms ago)
-  starting?: { key: string; name: string; project?: string; at: string }[] }; // agents the board just started, not yet registered
+  starting?: { key: string; name: string; project?: string; at: string }[]; // agents the board just started, not yet registered
+  filterOrder?: FilterOrder }; // the filter list's order, as the user dragged it (shared by every browser)
+// Projects by name, and each project's agents by key ('': the agents with no project). Anything not listed comes after, in the default order.
+type FilterOrder = { projects: string[]; agents: Record<string, string[]> };
+// The list in its saved order: the saved ones first, as saved; the rest after them, as they were.
+function byOrder<T>(list: T[], key: (t: T) => string, saved: string[] | undefined): T[] {
+  if (!saved?.length) return list;
+  const at = new Map(saved.map((k, i) => [k, i]));
+  const known = list.filter((t) => at.has(key(t))).sort((a, b) => at.get(key(a))! - at.get(key(b))!);
+  return [...known, ...list.filter((t) => !at.has(key(t)))];
+}
 
 // Each agent's colour theme: its messages' background, and its card outlines.
 const THEMES: Record<string, { bg: string; line: string }> = {
@@ -118,6 +128,8 @@ const ANIMATE_HEIGHTS = true;
 const HEIGHT_MS = Number(new URLSearchParams(location.search).get('animms')) || 400;
 // A dismissed card flies off in a quarter of that (100ms at the normal speed; slowed along with ?animms).
 const FLY_MS = HEIGHT_MS / 4;
+// Dragging the filter list into order: the others sliding out of the way, and the drop settling (?animms= slows it too).
+const FDRAG_MS = 180 * (HEIGHT_MS / 400);
 // Ease in and out (slow start, quick middle, slow finish). ?ease=linear for testing: constant speed makes
 // a jump easy to see and to measure.
 const EASE_LINEAR = new URLSearchParams(location.search).get('ease') === 'linear';
@@ -354,6 +366,7 @@ type PageMoment = { drafts: Record<string, string>; y: number; focus: { key: str
   pages?: { agents: boolean; y: Record<string, number> }; // phone width: on the Agents page, and each page's scroll
   compact?: string | null; // the compact confirmation open for this agent
   kill?: string | null; // the kill confirmation open for this agent
+  reorder?: boolean; // the filter list in reorder mode
   spawn?: SpawnForm | null }; // the New agent / fork form open, as filled in so far
 function saveMoment() {
   const root = board?.shadowRoot;
@@ -361,12 +374,12 @@ function saveMoment() {
   root.querySelectorAll<HTMLTextAreaElement>('textarea:not(.peek textarea)').forEach((ta) => { if (ta.value) drafts.set(ta.dataset.key!, ta.value); else drafts.delete(ta.dataset.key!); });
   const active = root.activeElement as HTMLTextAreaElement | null;
   const focus = active?.tagName === 'TEXTAREA' && active.dataset.key ? { key: active.dataset.key, start: active.selectionStart, end: active.selectionEnd } : null;
-  const b = board as unknown as { locked_: PageMoment['locked']; settingsOpen: unknown; agentsOpen: boolean; boardY: number; confirmCompact: string | null; confirmKill: string | null;
+  const b = board as unknown as { locked_: PageMoment['locked']; settingsOpen: unknown; agentsOpen: boolean; boardY: number; confirmCompact: string | null; confirmKill: string | null; reorder: boolean;
     pageY: Record<string, number>; page(): string };
   const moment: PageMoment = { drafts: Object.fromEntries([...drafts].filter(([, v]) => v)), y: scrollY, focus, locked: b.locked_ ?? null,
     settings: b.settingsOpen ? { y: scrollY, boardY: b.boardY, qr: !!(b as unknown as { qrShown: boolean }).qrShown } : null, // Settings open (a board restart reloads the page): reopen it
     pages: { agents: b.agentsOpen, y: { ...b.pageY, [b.page()]: b.settingsOpen ? b.boardY : scrollY } },
-    compact: b.confirmCompact, kill: b.confirmKill, spawn: (b as unknown as { spawnForm: SpawnForm | null }).spawnForm };
+    compact: b.confirmCompact, kill: b.confirmKill, reorder: b.reorder || undefined, spawn: (b as unknown as { spawnForm: SpawnForm | null }).spawnForm };
   try { sessionStorage.setItem('moment', JSON.stringify(moment)); } catch {}
 }
 // A page woken up (phone unlocked, app switched back to) checks whether the page's code changed while it
@@ -490,6 +503,7 @@ function afterReload(root: ShadowRoot) {
   } else scrollTo(0, saved.y);
   if (saved.compact && board) (board as unknown as { confirmCompact: string | null }).confirmCompact = saved.compact;
   if (saved.kill && board) (board as unknown as { confirmKill: string | null }).confirmKill = saved.kill;
+  if (saved.reorder && board) (board as unknown as { reorder: boolean }).reorder = true;
   if (saved.spawn && board) (board as unknown as { spawnForm: SpawnForm | null }).spawnForm = { ...saved.spawn, busy: false };
   if (saved.locked && board) { (board as unknown as { locked_: PageMoment['locked'] }).locked_ = saved.locked; board.refocus(); }
   if (saved.focus) {
@@ -535,7 +549,7 @@ function fit(ta: HTMLTextAreaElement) {
 }
 
 class TopicBoard extends LitElement {
-  static properties = { state: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, confirmCompact: { state: true }, confirmKill: { state: true }, spawnForm: { state: true }, quickSpawning: { state: true }, qrShown: { state: true }, qrVia: { state: true }, undim: { state: true }, locked: { state: true }, settingsOpen: { state: true }, agentsOpen: { state: true }, peek: { state: true } };
+  static properties = { state: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, confirmCompact: { state: true }, confirmKill: { state: true }, reorder: { state: true }, spawnForm: { state: true }, quickSpawning: { state: true }, qrShown: { state: true }, qrVia: { state: true }, undim: { state: true }, locked: { state: true }, settingsOpen: { state: true }, agentsOpen: { state: true }, peek: { state: true } };
   // `declare`, not initialized fields: a class field would shadow Lit's reactive accessor.
   declare state: State;
   declare shown: Map<string, number>; // how many folded messages each card is showing
@@ -595,6 +609,7 @@ class TopicBoard extends LitElement {
     this.confirmDelete = null;
     this.confirmCompact = null;
     this.confirmKill = null;
+    this.reorder = false;
     this.spawnForm = null;
     this.quickSpawning = [];
     this.qrShown = false;
@@ -670,6 +685,7 @@ class TopicBoard extends LitElement {
     // The Agents screen is the phone's stand-in for the desktop sidebar: a window widened past WIDE leaves it.
     matchMedia(`(width > ${WIDE}px)`).addEventListener('change', (e) => { if (e.matches && this.agentsOpen) void this.closeScreen(); });
     this.setupSwipe();
+    this.setupFilterDrag();
     // The agent picker behaves like a pull-down: anything outside it (a click, focusing a field, Escape) closes it.
     const root = this.shadowRoot!;
     const outside = (e: Event) => { if (this.pickerOpen && !e.composedPath().some((n) => n instanceof HTMLElement && n.classList.contains('picker'))) this.pickerOpen = false; };
@@ -1850,7 +1866,7 @@ class TopicBoard extends LitElement {
     if (sel && !sel.isCollapsed) return false;
     for (const n of e.composedPath()) {
       if (!(n instanceof HTMLElement)) continue;
-      if (n.matches('textarea, input, select, [contenteditable], .prio-pad, .menu, .modal-back, pre, table, header.bar') || n.tagName.startsWith('A2UI-')) return false;
+      if (n.matches('textarea, input, select, [contenteditable], .prio-pad, .menu, .modal-back, pre, table, header.bar, .grip') || n.tagName.startsWith('A2UI-')) return false;
       if (n.scrollWidth > n.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(n).overflowX)) return false;
     }
     return true;
@@ -1921,6 +1937,131 @@ class TopicBoard extends LitElement {
     addEventListener('pointercancel', (e) => void end(e, true), { passive: true });
     // A swipe that started on a button or a card's title isn't a tap on it.
     addEventListener('click', (e) => { if (e.timeStamp - this.eatClick < 400) { e.stopPropagation(); e.preventDefault(); } }, { capture: true });
+  }
+
+  // Reorder mode (the toggle at the "All projects" row's end; Escape or the toggle again leaves): the filter list
+  // (the desktop sidebar, the phone's Agents screen) shows each project and agent with a grip and nothing else to
+  // click, and they drag into order: a project (with its agents) among the projects, an agent among its project's
+  // agents. "All projects" and "No project" stay put. The mouse drags a row from anywhere on it, a finger from its
+  // grip (touch-action: none there, so the rest of the list still scrolls and swipes). The row follows the pointer,
+  // the others slide out of its way; a drop takes at once and tells the board (filterOrder).
+  declare reorder: boolean;
+  setReorder(on: boolean) {
+    if (this.fdrag?.on) void this.filterDrop(true);
+    this.fdrag = null;
+    this.reorder = on;
+    rec('reorder', { on });
+  }
+  private fdrag: { id: number; x0: number; y0: number; el: HTMLElement; kind: 'project' | 'agent'; group: string;
+    on: boolean; sibs: HTMLElement[]; rects: DOMRect[]; from: number; to: number; step: number } | null = null;
+  filterDown(e: PointerEvent) {
+    if (!this.reorder || this.fdrag || e.button !== 0 || !e.isPrimary) return;
+    let el: HTMLElement | null = null, grip = false;
+    for (const n of e.composedPath()) {
+      if (!(n instanceof HTMLElement)) continue;
+      if (n.matches('.grip')) grip = true;
+      if (n.matches('.tree-row[data-key]')) { el = n; break; }
+      if (n.matches('.pgroup-head')) { el = n.closest<HTMLElement>('.pgroup[data-key]'); break; }
+      if (n.matches('nav')) break;
+    }
+    if (!el || (e.pointerType === 'touch' && !grip)) return;
+    if (grip) e.preventDefault(); // no text selection or focus from the grip
+    this.fdrag = { id: e.pointerId, x0: e.clientX, y0: e.clientY, el, kind: el.matches('.pgroup') ? 'project' : 'agent', group: el.dataset.group ?? '',
+      on: false, sibs: [], rects: [], from: 0, to: 0, step: 0 };
+  }
+  private filterDragStart() {
+    const d = this.fdrag!;
+    const parent = d.el.parentElement!;
+    d.sibs = [...parent.querySelectorAll<HTMLElement>(d.kind === 'project' ? ':scope > .pgroup[data-key]' : ':scope > .tree-row[data-key]')];
+    d.from = d.to = d.sibs.indexOf(d.el);
+    if (d.from < 0 || d.sibs.length < 2) { this.fdrag = null; return; } // nothing to sort it among
+    d.on = true;
+    this.swipe = null; // a pick-up is no page swipe
+    getSelection()?.removeAllRanges();
+    d.rects = d.sibs.map((s) => s.getBoundingClientRect());
+    // How far the others slide to make room: its height and the gap after it (before it, for the last).
+    const i = d.from, r = d.rects;
+    d.step = r[i]!.height + (i < r.length - 1 ? r[i + 1]!.top - r[i]!.bottom : r[i]!.top - r[i - 1]!.bottom);
+    for (const s of d.sibs) s.style.transition = s === d.el ? 'none' : `transform ${FDRAG_MS}ms ease`;
+    d.el.dataset.dragging = '';
+    this.toggleAttribute('data-filter-drag', true);
+    rec('filter-drag', { kind: d.kind, key: d.el.dataset.key, group: d.group, from: d.from });
+  }
+  private filterDragMove(y: number) {
+    const d = this.fdrag!, r = d.rects, i = d.from, me = r[i]!;
+    const dy = Math.max(r[0]!.top - me.top - 6, Math.min(r.at(-1)!.bottom - me.bottom + 6, y - d.y0));
+    d.el.style.transform = `translateY(${dy}px)`;
+    // Its leading edge passing another's middle takes that one's place (rows differ in height: a project with its agents).
+    let to = i;
+    for (let k = i + 1; k < r.length; k++) if (me.bottom + dy > r[k]!.top + r[k]!.height / 2) to = k;
+    for (let k = i - 1; k >= 0; k--) if (me.top + dy < r[k]!.top + r[k]!.height / 2) to = k;
+    d.to = to;
+    d.sibs.forEach((s, k) => {
+      if (k === i) return;
+      const shift = i < k && k <= to ? -d.step : to <= k && k < i ? d.step : 0;
+      s.style.transform = shift ? `translateY(${shift}px)` : '';
+    });
+  }
+  private async filterDrop(cancel: boolean) {
+    const d = this.fdrag!;
+    this.fdrag = null;
+    const to = cancel ? d.from : d.to;
+    rec('filter-drop', { kind: d.kind, key: d.el.dataset.key, group: d.group, from: d.from, to, cancel });
+    this.toggleAttribute('data-filter-drag', false);
+    // FLIP: where each row is drawn now, then the new order without the shifts, then each eases from there to its place.
+    const before = d.sibs.map((s) => s.getBoundingClientRect().top);
+    for (const s of d.sibs) { s.style.transition = 'none'; s.style.transform = ''; }
+    if (to !== d.from) {
+      const keys = d.sibs.map((s) => s.dataset.key!);
+      keys.splice(to, 0, ...keys.splice(d.from, 1));
+      const fo: FilterOrder = { projects: [], agents: {}, ...this.state.filterOrder };
+      const merge = (saved: string[] | undefined) => [...keys, ...(saved ?? []).filter((k) => !keys.includes(k))]; // hidden ones keep a place, after
+      if (d.kind === 'project') {
+        fo.projects = merge(fo.projects);
+        void post('/api/user/filterOrder', { projects: fo.projects }).then((r) => { if (!r.ok) toast("Couldn't save the order"); }, () => toast("Couldn't save the order"));
+      } else {
+        const now = merge(Object.hasOwn(fo.agents, d.group) ? fo.agents[d.group] : undefined);
+        fo.agents = { ...fo.agents, [d.group]: now };
+        void post('/api/user/filterOrder', { project: d.group, agents: now }).then((r) => { if (!r.ok) toast("Couldn't save the order"); }, () => toast("Couldn't save the order"));
+      }
+      this.state = { ...this.state, filterOrder: fo }; // at once; the board confirms
+      await this.updateComplete;
+    }
+    d.sibs.forEach((s, k) => {
+      const off = before[k]! - s.getBoundingClientRect().top;
+      if (Math.abs(off) < 0.5) return;
+      s.style.transform = `translateY(${off}px)`;
+      void s.offsetHeight;
+      s.style.transition = `transform ${FDRAG_MS}ms ease`;
+      s.style.transform = '';
+    });
+    setTimeout(() => { for (const s of d.sibs) { s.style.transition = ''; s.style.transform = ''; } delete d.el.dataset.dragging; }, FDRAG_MS + 20);
+  }
+  private setupFilterDrag() {
+    addEventListener('pointermove', (e) => {
+      const d = this.fdrag;
+      if (!d || e.pointerId !== d.id) return;
+      if (!d.on) {
+        if (Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 4) return;
+        this.filterDragStart();
+        if (!this.fdrag?.on) return;
+      }
+      this.filterDragMove(e.clientY);
+    }, { passive: true });
+    const end = (e: PointerEvent, cancel: boolean) => {
+      const d = this.fdrag;
+      if (!d || e.pointerId !== d.id) return;
+      if (!d.on) { this.fdrag = null; return; } // a click that never moved: nothing (rows don't filter in reorder mode)
+      this.eatClick = e.timeStamp; // the drop is no click
+      void this.filterDrop(cancel);
+    };
+    addEventListener('pointerup', (e) => end(e, false), { passive: true });
+    addEventListener('pointercancel', (e) => end(e, true), { passive: true });
+    // Escape drops a drag where it started; with none, it leaves reorder mode.
+    addEventListener('keydown', (e) => { if (e.key !== 'Escape' || !this.reorder) return; if (this.fdrag?.on) void this.filterDrop(true); else this.setReorder(false); });
+    // While dragging, the finger is ours: no scrolling, no long-press menu.
+    addEventListener('touchmove', (e) => { if (this.fdrag?.on) e.preventDefault(); }, { passive: false });
+    addEventListener('contextmenu', (e) => { if (this.fdrag) e.preventDefault(); });
   }
   // You replied to a dismissed card in the Dismissed view: it's back on your board. Everything else in the
   // Dismissed view flies off to the right, the board comes back with its cards flying in from the left, and
@@ -2395,6 +2536,10 @@ class TopicBoard extends LitElement {
       data-tip=${this.state.projects?.[p]?.dir ? this.tilde(this.state.projects[p].dir) : nothing}
       @click=${() => (this.projectFilter === p && !this.agentFilter ? set(null, null) : set(p, null))}>${this.projectMark(p)}<span class="chip-name">${p}</span></button>`;
     const projectItem = (p: string) => html`<span class="agent-item project-item">${projectChip(p)}${projectNew(p)}</span>`;
+    // Reorder mode: the bare chips (nothing to click, no buttons or marks), each row with a grip at its end.
+    const grip = (what: string) => html`<span class="grip" aria-label=${`Drag to move ${what}`}><span class="msym">drag_handle</span></span>`;
+    const projectRow = (p: string) => html`<div class="pgroup-head"><span class="chip">${this.projectMark(p)}<span class="chip-name">${p}</span></span>${grip(p)}</div>`;
+    const agentRow = (a: (typeof agents)[number]) => html`<span class="agent-item"><span class="chip agent-chip ${a.status === 'disconnected' ? 'off' : ''}" style=${themeStyle(a)}>${agentIcon(a)}<span class="chip-name">${a.name}</span></span></span>${grip(a.name)}`;
     // Start a new agent in this project (only one with a directory, as the New agent form offers).
     const projectNew = (p: string) => only || !this.state.projects?.[p]?.dir ? nothing : this.quickSpawning.includes(p)
       ? html`<button class="chip-act new-card-act off spawning" aria-label=${`Starting an agent in ${p}…`} aria-disabled="true"
@@ -2405,24 +2550,33 @@ class TopicBoard extends LitElement {
     // An agent the board has just started, until it registers: its name, dimmed, no colour yet, not a filter.
     const startingChip = (s: (typeof starting)[number]) => html`<span class="agent-item"><span class="chip agent-chip starting"
       data-tip="Starting…" aria-label=${`${s.name}: starting…`}><span class="initial"><span class="msym">progress_activity</span></span><span class="chip-name">${s.name}</span></span></span>`;
-    return { projects: [...names].sort(), agents, loose: agents.filter((a) => !a.project), starting, startingChip, agentChip, projectChip, projectItem, allChip };
+    // In the order the user dragged them into (filterOrder), else projects by name and agents as they came.
+    const order = this.state.filterOrder;
+    const agentsIn = (p: string | null) => byOrder(agents.filter((a) => (a.project ?? null) === p), (a) => a.key,
+      order && Object.hasOwn(order.agents, p ?? '') ? order.agents[p ?? ''] : undefined);
+    return { projects: byOrder([...names].sort(), (p) => p, order?.projects), agents, agentsIn, loose: agentsIn(null), starting, startingChip, agentChip, projectChip, projectItem, allChip, projectRow, agentRow };
   }
   // The filter as a list: "All projects", then each project on its own line with its agents one per line
   // indented below it; agents without a project under "No project". Desktop: in the sidebar, always shown.
   // Phone width: the Agents screen (screen = true), where there's room to say an agent is gone or not answering.
   sideFilters(screen = false) {
-    const { projects, agents, loose, starting, startingChip, agentChip, projectItem, allChip } = this.filterModel();
+    const { projects, agentsIn, loose, starting, startingChip, agentChip, projectItem, allChip, projectRow, agentRow } = this.filterModel();
+    const re = this.reorder;
     // Each agent on its own line under its project, joined to it by a drawn tree line (down the indent, then across);
-    // agents still starting after them.
-    const agentLines = (list: typeof agents, coming: typeof starting) => only ? [] : [
-      ...list.map((a) => html`${agentChip(a)}${screen ? this.agentWarn(a.key) : this.askMark(a)}`), ...coming.map(startingChip),
-    ].map((row, i, all) => html`<div class="tree-row ${i === all.length - 1 ? 'last' : ''}">${row}</div>`);
+    // agents still starting after them. In reorder mode each project (with its agents) and each agent drags into place
+    // (filterDown); keyed, so a drop moves the very rows that were dragged.
+    const agentLines = (group: string, list: ReturnType<typeof agentsIn>, coming: typeof starting) => only ? nothing : html`${repeat(list, (a) => a.key,
+      (a, i) => html`<div class="tree-row ${i === list.length - 1 && !coming.length ? 'last' : ''}" data-key=${a.key} data-group=${group}>${re ? agentRow(a)
+        : html`${agentChip(a)}${screen ? this.agentWarn(a.key) : this.askMark(a)}`}</div>`)}${coming.map(
+      (s, i) => html`<div class="tree-row ${i === coming.length - 1 ? 'last' : ''}">${startingChip(s)}</div>`)}`;
     const looseStarting = starting.filter((s) => !s.project);
-    return html`<nav class="side-filters">
+    const toggle = html`<button class="chip-act reorder-toggle ${re ? 'on' : ''}" aria-pressed=${re} aria-label=${re ? 'Done reordering' : 'Reorder projects and agents'}
+      data-tip=${re ? 'Done' : 'Reorder'} @click=${() => this.setReorder(!re)}><span class="msym">${re ? 'check' : 'swap_vert'}</span></button>`;
+    return html`<nav class="side-filters ${re ? 'reordering' : ''}" @pointerdown=${(e: PointerEvent) => this.filterDown(e)} @dragstart=${(e: Event) => e.preventDefault()}>
       ${only ? nothing : html`<button class="chip new-agent" data-tip="Start a new Claude Code session that joins the board" @click=${() => this.openSpawn()}><span class="msym">add</span>New agent</button>`}
-      ${allChip}
-      ${projects.map((p) => html`${projectItem(p)}${agentLines(agents.filter((a) => a.project === p), starting.filter((s) => s.project === p))}`)}
-      ${(loose.length || looseStarting.length) && !only ? html`<span class="filter-none">No project</span>${agentLines(loose, looseStarting)}` : nothing}
+      <div class="all-row">${allChip}${toggle}</div>
+      ${repeat(projects, (p) => p, (p) => html`<div class="pgroup" data-key=${p}>${re ? projectRow(p) : projectItem(p)}${agentLines(p, agentsIn(p), starting.filter((s) => s.project === p))}</div>`)}
+      ${(loose.length || looseStarting.length) && !only ? html`<div class="pgroup loose"><span class="filter-none">No project</span>${agentLines('', loose, looseStarting)}</div>` : nothing}
     </nav>`;
   }
 
@@ -2438,7 +2592,7 @@ class TopicBoard extends LitElement {
   agentsScreen(peek = false) {
     return html`<section class="agents-screen ${peek ? '' : 'page'}">
       <h2 class="view-title">Agents</h2>
-      <p class="view-note">Tap a project or an agent to show only its cards; tap it again for everything.</p>
+      <p class="view-note">${this.reorder ? 'Drag a project or an agent by its grip to move it; tap the check when done.' : 'Tap a project or an agent to show only its cards; tap it again for everything.'}</p>
       ${this.sideFilters(true)}
     </section>`;
   }
@@ -2774,6 +2928,27 @@ class TopicBoard extends LitElement {
        one's line turns the corner (rounded) instead of carrying on. */
     .side-filters { flex-basis: 100%; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 5px; margin-top: 14px; }
     .side-filters .chip { max-width: 100%; box-sizing: border-box; flex: none; }
+    /* A project with its agents: dragged as one (filterDown). Its own column, spaced as the list is. */
+    .side-filters .all-row { width: 100%; display: flex; align-items: center; gap: 2px; }
+    .side-filters .reorder-toggle { margin-left: auto; margin-right: 5px; opacity: .55; } /* centred over the grips below */
+    .side-filters .reorder-toggle:hover, .side-filters .reorder-toggle.on { opacity: 1; }
+    .side-filters .reorder-toggle.on { background: var(--fg); color: var(--bg); border-radius: 50%; }
+    /* Reorder mode: bare chips, a grip at each row's right end; nothing filters. */
+    .side-filters.reordering { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+    .side-filters.reordering .chip.all { opacity: .45; pointer-events: none; }
+    .side-filters.reordering .chip:not(.new-agent) { cursor: grab; }
+    .side-filters.reordering .chip:hover { border-color: var(--line); }
+    .side-filters.reordering .agent-chip:hover { background: var(--agent-bg); border-color: var(--agent-line); }
+    .side-filters .pgroup-head { width: 100%; display: flex; align-items: center; }
+    .side-filters .grip { margin-left: auto; flex: none; width: 34px; height: 30px; display: grid; place-items: center; color: var(--muted); cursor: grab; touch-action: none; }
+    .agents-screen .side-filters .grip { width: 44px; height: 36px; }
+    .side-filters .pgroup { position: relative; width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: inherit; }
+    /* The row being dragged is lifted: an opaque panel with a soft shadow, over the rows it passes. */
+    .side-filters [data-dragging] { z-index: 3; background: var(--bg); border-radius: 12px;
+      box-shadow: 0 0 0 5px var(--bg), 0 6px 18px 4px rgba(0, 0, 0, .18); }
+    .side-filters .tree-row[data-dragging]::before, .side-filters .tree-row[data-dragging]::after { opacity: 0; }
+    :host([data-filter-drag]), :host([data-filter-drag]) * { cursor: grabbing !important; }
+    :host([data-filter-drag]) .tip { display: none; }
     .side-filters .chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
     .side-filters .chip > :not(.chip-name) { flex: none; }
     .side-filters .tree-row { --tree-line: color-mix(in srgb, var(--muted) 55%, var(--bg)); position: relative; box-sizing: border-box; width: 100%; padding-left: 36px; display: flex; align-items: center; }
@@ -2788,7 +2963,7 @@ class TopicBoard extends LitElement {
     .agent-chip.starting, .agent-chip.starting:hover { background: none; border: 1px dashed var(--muted); color: var(--muted); cursor: default; }
     .agent-chip.starting .initial { background: none; color: var(--muted); display: inline-grid; place-items: center; }
     .agent-chip.starting .initial .msym { font-size: 15px; animation: stamp-spin 1.2s linear infinite; }
-    .side-filters > .chip:not(.agent-chip, .all), .side-filters > .project-item, .side-filters .filter-none { margin-top: 7px; }
+    .side-filters > .chip:not(.agent-chip, .all), .side-filters > .pgroup { margin-top: 7px; }
     .chip-act.spawning .msym { opacity: 1; animation: stamp-spin 1.2s linear infinite; }
     .side-filters .filter-none { padding: 0 2px; height: 26px; }
     /* The Agents screen (phone width): the same list, with room for bigger chips and each agent's warning. */
@@ -2800,7 +2975,7 @@ class TopicBoard extends LitElement {
     .agents-screen .chip-act { width: 34px; height: 34px; opacity: .85; }
     .agents-screen .chip-act .msym { font-size: 20px; }
     .agents-screen .agent-warn { margin: 0 0 0 4px; flex: none; }
-    .agents-screen > .side-filters > .chip:not(.agent-chip, .all), .agents-screen > .side-filters > .project-item, .agents-screen .filter-none { margin-top: 10px; }
+    .agents-screen > .side-filters > .chip:not(.agent-chip, .all), .agents-screen > .side-filters > .pgroup { margin-top: 10px; }
     .bug-to, .setting-choice { margin-top: -4px; }
     .bug-to .note { opacity: .65; }
     .pick.fixed { cursor: default; padding: 0 10px; }

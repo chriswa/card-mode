@@ -248,6 +248,17 @@ try {
   board('rowan', 'leave');
   const back = await (await post('/api/agent/resume', { session: 'sess-rowan', agent: 'rowan' })).json();
   ok(back.agent?.key === 'rowan' && !back.recreated && (await state()).agents.rowan.status !== 'disconnected', 'resume finds it by session and counts as a sign of life');
+  // A name a connected agent holds can't be taken by another Claude session; its own session, --agent that key,
+  // or the name of a disconnected agent can.
+  const regAs = (name, session, agent = '') => { try { return execFileSync(process.execPath, [path.join(ROOT, 'tools/board.mjs'), 'register', '--name', name],
+    { env: { ...env, BOARD_AGENT: agent, CLAUDE_SESSION_ID: session, CLAUDE_CODE_SESSION_ID: '' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(); } catch (e) { return `ERR ${e.stderr}`; } };
+  const taken = regAs('Rowan', 'sess-intruder');
+  ok(taken.startsWith('ERR board: Rowan is already another agent') && taken.includes('board agents'), "another session can't take a connected agent's name (409, told to pick another)");
+  ok((await state()).agents.rowan.session === 'sess-rowan' && (await state()).agents.rowan.color === 'orange', '…and the agent is untouched');
+  ok(regAs('Rowan', 'sess-rowan') === 'rowan', '…its own session registers again as before');
+  ok(regAs('Rowan', 'sess-rowan2', 'rowan') === 'rowan' && (await state()).agents.rowan.session === 'sess-rowan2', '…and with --agent rowan, a new session of it takes its name back');
+  board('rowan', 'leave');
+  ok(regAs('Rowan', 'sess-rowan') === 'rowan', "a disconnected agent's name is free to take");
   await post('/api/agent/resume', { session: 'sess-gone', agent: 'sage', name: 'Sage', color: 'pink', project: 'demo' });
   const sage = (await state()).agents.sage;
   ok(sage?.name === 'Sage' && sage.color === 'pink' && sage.project === 'demo' && sage.session === 'sess-gone', 'resume brings a forgotten agent back under its name, colour and project');
@@ -276,6 +287,8 @@ console.log('started fake');
   ok((await fetch(base + '/api/user/spawn', { method: 'POST', body: JSON.stringify({ dir: projDir }) })).status === 401, 'spawning needs the token');
   ok((await post('/api/user/spawn', { dir: path.join(projDir, 'nope') })).status === 400, 'spawning in a missing directory is refused');
   ok((await post('/api/user/spawn', { dir: projDir, name: '../x' })).status === 400, '…and an odd agent name');
+  // Decker's 'default' mode: the user's own (the form's last choice), bypassPermissions until the form is used.
+  ok((await post('/api/user/spawn', { dir: path.join(projDir, 'alpha'), permissionMode: 'default' })).status === 200 && lastSpawn().slice(-2).join(' ') === '--permission-mode bypassPermissions', "spawning in the user's default mode: bypassPermissions before the form has chosen one");
   const sp = await post('/api/user/spawn', { dir: path.join(projDir, 'alpha'), name: 'Nova' });
   ok(sp.status === 200 && (await sp.json()).output === 'started fake', 'spawning runs the spawner and passes on what it said');
   ok(JSON.stringify(lastSpawn()) === JSON.stringify(['--dir', path.join(projDir, 'alpha'), '--project', 'alpha', '--name', 'Nova']), '…with --dir, the project (the directory\'s name by default) and --name');
@@ -291,6 +304,12 @@ console.log('started fake');
   ok((await post('/api/user/spawn', { fork: 'cora', name: 'Dax' })).status === 200, 'forking an agent');
   ok(JSON.stringify(lastSpawn()) === JSON.stringify(['--dir', path.join(projDir, 'beta'), '--project', 'gamma', '--name', 'Dax', '--fork', 'sess-cora']), "…passes its directory, project and Claude session");
   ok((await post('/api/user/spawn', { fork: 'alice' })).status === 400, "…but not one whose session id isn't known");
+  await post('/api/user/spawn', { dir: path.join(projDir, 'alpha'), permissionMode: 'acceptEdits' });
+  await post('/api/user/spawn', { dir: path.join(projDir, 'alpha'), permissionMode: 'default' });
+  ok(lastSpawn().slice(-2).join(' ') === '--permission-mode acceptEdits' && JSON.parse(fs.readFileSync(path.join(DATA, 'config.json'), 'utf8')).spawnMode === 'acceptEdits', "…after that, the form's last choice (kept in config.json)");
+  await post('/api/user/spawn', { dir: path.join(projDir, 'alpha') });
+  await post('/api/user/spawn', { dir: path.join(projDir, 'alpha'), permissionMode: 'default' });
+  ok(!lastSpawn().includes('--permission-mode'), "…which may be Claude Code's own default (no flag)");
   fs.writeFileSync(path.join(DATA, 'spawned.json'), JSON.stringify([{ tmux: 'cm-cora', attach: 'tmux attach -t cm-cora', session: 'sess-cora' }]));
   ok((await state()).agents.cora.attach === 'tmux attach -t cm-cora', "the spawner's registry gives the agent its attach command");
 

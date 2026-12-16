@@ -424,7 +424,8 @@ switch (cmd) {
     const fs = await import('node:fs');
     const icon = o.icon ? fs.readFileSync(o.icon).toString('base64') : undefined;
     // With --agent (or BOARD_AGENT) naming who you were, a new --name is a rename: your cards come along.
-    const r = await post('/api/agent/register', { name: o.name, color: o.color, icon, project: o.project, from: me() || undefined, session: process.env.CLAUDE_SESSION_ID || process.env.CLAUDE_CODE_SESSION_ID || undefined });
+    // Refused (409) when another connected agent already has the name: the board's message says what to do.
+    const r = await post('/api/agent/register', { name: o.name, color: o.color, icon, project: o.project, from: me() || undefined, session: process.env.CLAUDE_SESSION_ID || process.env.CLAUDE_CODE_SESSION_ID || undefined }).catch((e) => fail(errorOf(e)));
     console.log(r.key);
     break;
   }

@@ -801,14 +801,18 @@ const server = http.createServer(async (req, res) => {
           project ||= path.basename(dir);
         }
         const MODES = ['acceptEdits', 'auto', 'bypassPermissions', 'manual', 'dontAsk', 'plan'];
-        const mode = MODES.includes(b.permissionMode) ? b.permissionMode : undefined; // Claude Code's --permission-mode; absent: its default
+        // Claude Code's --permission-mode; absent: its default. 'default' (Decker) is the user's own default: the form's
+        // last choice (config.json `spawnMode`, '' for Claude Code's), bypassPermissions until the form has been used.
+        const asked = b.permissionMode === 'default' ? (typeof config.spawnMode === 'string' ? config.spawnMode : 'bypassPermissions') : b.permissionMode;
+        const mode = MODES.includes(asked) ? asked : undefined;
         const args = ['--dir', dir, ...(project ? ['--project', project] : []), ...(name ? ['--name', name] : []), ...(fork ? ['--fork', fork] : []), ...(mode ? ['--permission-mode', mode] : [])];
         const r = await runSpawner(args, dir);
         note(`spawn ${r.ok ? 'started' : 'failed'}: ${args.join(' ')}${r.ok ? (r.output ? ` (${r.output.split('\n')[0]})` : '') : `: ${r.error}`}`);
         if (!r.ok) return json(res, 500, { error: r.error });
+        if (b.permissionMode !== 'default' && config.spawnMode !== (mode ?? '')) { config.spawnMode = mode ?? ''; fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 1) + '\n'); }
         // A new project's directory is the one it was started in.
         if (project && !state.projects?.[project]?.dir) { state.projects ??= {}; state.projects[project] = { ...state.projects[project], name: project, dir }; changed(); }
-        return json(res, 200, { ok: true, output: r.output });
+        return json(res, 200, { ok: true, output: r.output, permissionMode: mode ?? null });
       }
       if (parts[2] === 'restamp') { // draw this card's stamp again (the user clicked it)
         const c = card(parts[3]);
@@ -929,7 +933,6 @@ const server = http.createServer(async (req, res) => {
       const b = await body(req);
       const key = String(b.name || '').toLowerCase().replace(/[^a-z0-9-]/g, '');
       if (!key) return json(res, 400, { error: 'name required' });
-      if (b.icon) { fs.mkdirSync(ICONS, { recursive: true }); fs.writeFileSync(path.join(ICONS, `${key}.png`), Buffer.from(b.icon, 'base64')); }
       // project: optional, what the agent is working on (a repo name); shown on its cards before the agent.
       let project = b.project === undefined ? state.agents[key]?.project : String(b.project || '') || undefined;
       // A rename (`from`: the key this session registered under before): the old agent's cards, icon, context
@@ -939,6 +942,15 @@ const server = http.createServer(async (req, res) => {
       const session = b.session ? String(b.session) : undefined;
       const fromKey = b.from ? String(b.from) : session ? Object.keys(state.agents).find((k) => k !== key && state.agents[k].session === session) : undefined;
       const from = fromKey && fromKey !== key && Object.hasOwn(state.agents, fromKey) ? fromKey : null;
+      // A name another connected agent holds (a different Claude session) is refused: a new agent picks its own name
+      // rather than taking over someone else's cards. The same session again, `from` that very key (it says it is that
+      // agent: --agent), or a name whose agent is disconnected is fine.
+      const held = state.agents[key];
+      if (held && !(session && held.session === session) && b.from !== key && agentStatus(key) !== 'disconnected' && (from || (session && held.session))) {
+        note(`refused registering ${key}: another connected agent's name`);
+        return json(res, 409, { error: `${held.name} is already another agent's name on the board (a different Claude session, still connected). Choose another name: board agents lists every agent, in every project. (If you are ${held.name}, in a new session, register with --agent ${key}.)` });
+      }
+      if (b.icon) { fs.mkdirSync(ICONS, { recursive: true }); fs.writeFileSync(path.join(ICONS, `${key}.png`), Buffer.from(b.icon, 'base64')); }
       let movedIcon = false;
       if (from) {
         for (const c of state.cards) if (c.agent === from) { c.agent = key; delete c.iconFor; }

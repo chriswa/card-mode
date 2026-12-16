@@ -18,7 +18,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { SYSTEM_PROMPT, renderTurn } from './prompt.mjs';
 import { speechParts, heardOf } from './speech.mjs';
-import { classify, fromBoard } from './news.mjs';
+import { classify, fromBoard, stances } from './news.mjs';
 import { makeModel, Busy } from './model.mjs';
 import { textSpeaker } from './text-speaker.mjs';
 
@@ -88,6 +88,7 @@ export function store(dir) {
 export class Decker {
   constructor({ board, speaker, model, files, voices, settleMs = 2000, quietMs = 15000, digestCount = 3, digestAgeMs = 5 * 60000, startTimeoutMs = 180000, onError = () => {} }) {
     Object.assign(this, { board, speaker, model, files, voices, settleMs, quietMs, digestCount, digestAgeMs, startTimeoutMs, onError });
+    this.seen = new Map();     // each open card's stance (news.mjs): a card is news only when it turns to wait on the user
     this.starting = new Map(); // agents Decker started that haven't joined yet: key -> { name, project, text?, timer }
     this.joined = new Map();   // agents that joined the board lately (key -> when), in case one beats its start's answer
     this.away = null;       // why nobody can hear Decker (Voice Operator gone, its speaker off), or null
@@ -125,10 +126,14 @@ export class Decker {
 
   feed(events) {
     for (const e of events) {
-      if (e.type === 'reset') { this.notes.push('THE BOARD RESTARTED: events may have been missed. Look with list_cards before relying on what you knew.'); continue; }
+      if (e.type === 'reset') {
+        this.notes.push('THE BOARD RESTARTED: events may have been missed. Look with list_cards before relying on what you knew.');
+        this.board.get('/api/state').then((state) => this.know(state), () => {});
+        continue;
+      }
       if (e.type === 'unreachable') { this.files.log({ kind: 'board-unreachable', error: e.error }); continue; }
       if (e.type === 'agent-new') this.agentJoined(e.agent);
-      const c = classify(e);
+      const c = classify(e, this.seen);
       // The user dealt with it at the screen: news about it they haven't heard is dropped.
       if (c.handled) { this.news = this.news.filter((n) => n.card !== c.handled); this.untold.delete(c.handled); }
       if (c.done) { this.news = this.news.filter((n) => n.agent !== c.done); this.untold.delete(`agent:${c.done}`); }
@@ -197,8 +202,12 @@ export class Decker {
     }
   }
 
+  // Where every card stands now (at start, and after the board restarted), so only a change from here is news.
+  know(state) { stances(state, this.seen); }
+
   // The first time Decker runs on a board (no place in the feed yet), what is already there is news.
   seed(state) {
+    this.know(state);
     for (const n of fromBoard(state)) this.news.push({ ...n, at: Date.now() - this.settleMs, seq: ++this.seq });
     this.kick();
   }
@@ -493,8 +502,10 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
     settleMs: num('DECKER_SETTLE_MS', 2000), quietMs: num('DECKER_QUIET_MS', 15000), digestCount: num('DECKER_DIGEST_COUNT', 3), digestAgeMs: num('DECKER_DIGEST_AGE_MS', 5 * 60000), startTimeoutMs: num('DECKER_START_TIMEOUT_MS', 180000),
     onError: (e) => (text ? console.error(`decker: ${e.message}`) : say(`error: ${e.message}`)) });
   const cursor = files.cursor();
-  if (!cursor) board.get('/api/state').then((state) => decker.seed(state), () => {});
-  board.follow(cursor, (events, c) => { files.saveCursor(c); decker.feed(events); });
+  // The cards' stances are kept with the place in the feed, so news missed while Decker was away still counts.
+  if (cursor?.stances) for (const [k, v] of cursor.stances) decker.seen.set(k, v);
+  else { const state = await board.get('/api/state').catch(() => null); if (state) { if (cursor) decker.know(state); else decker.seed(state); } }
+  board.follow(cursor, (events, c) => { decker.feed(events); files.saveCursor({ ...c, stances: [...decker.seen] }); });
   if (text) {
     const rl = readline.createInterface({ input: process.stdin });
     rl.on('line', (line) => decker.hear(line));

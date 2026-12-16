@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spoken, speechParts, joined, heardOf } from '../speech.mjs';
 import { parseReply, check } from '../decker.mjs';
-import { classify } from '../news.mjs';
+import { classify, fromBoard, stances } from '../news.mjs';
 
 test('spoken: markdown becomes plain sentences', () => {
   assert.equal(spoken('# Title\n- **bold** item\n- see [the docs](https://x.y) and `code`'), 'Title. bold item. see the docs and code');
@@ -57,12 +57,41 @@ test('check: start_agent', () => {
   assert.equal(bad({ project: 'alpha', name: '../x' }).length, 1);
 });
 
-test('classify: what the user did is not news; what needs them is urgent', () => {
-  assert.equal(classify({ type: 'card-new', by: 'agent', card: 'c1', status: 'needs-you', needs: 'Pick?' }).level, 'urgent');
-  assert.equal(classify({ type: 'message', by: 'agent', card: 'c1', status: 'done', text: 'Did it' }).level, 'digest');
-  assert.equal(classify({ type: 'message', by: 'user', card: 'c1' }).handled, 'c1');
-  assert.equal(classify({ type: 'card-changed', card: 'c1', changes: { priority: 3 } }).handled, 'c1');
-  assert.equal(classify({ type: 'card-changed', card: 'c1', changes: { working: 'x' } }).level, undefined);
+test('classify: a card is news only when it turns to wait on the user', () => {
+  const seen = new Map();
+  const msg = (status, extra = {}) => classify({ type: 'message', by: 'agent', card: 'c1', msg: 'm', text: 'Summary', status, ...extra }, seen);
+  assert.equal(classify({ type: 'card-new', by: 'agent', card: 'c1', status: 'working' }, seen).level, undefined, 'a new working card: silent');
+  assert.equal(msg('working').level, undefined, 'working to working: silent');
+  const done = msg('done');
+  assert.equal(done.level, 'urgent', 'working to done: urgent news');
+  assert.match(done.line, /finished: Summary/);
+  assert.equal(msg('done').level, undefined, 'another done message while done: silent');
+  assert.equal(classify({ type: 'message', by: 'user', card: 'c1', status: 'waiting-on-agent' }, seen).handled, 'c1', "the user's reply is theirs");
+  assert.equal(msg('needs-you').level, 'urgent', 'then a question: urgent');
+  assert.equal(msg('needs-you').level, undefined, '…once');
+  const fresh = new Map();
+  assert.equal(classify({ type: 'message', by: 'agent', card: 'c2', status: 'done', text: 'Did it' }, fresh).level, 'urgent', 'a done message with no working before: news, once');
+  assert.equal(classify({ type: 'message', by: 'agent', card: 'c2', status: 'done', text: 'Also' }, fresh).level, undefined);
+  assert.equal(classify({ type: 'card-new', by: 'agent', card: 'c3', status: 'needs-you', needs: 'Pick?' }, fresh).level, 'urgent', 'a new card that needs the user');
+  assert.equal(classify({ type: 'card-changed', card: 'c4', status: 'working', changes: { working: 'x' } }, fresh).level, undefined);
+  assert.equal(classify({ type: 'card-changed', card: 'c4', status: 'working', changes: { ask: 'open' } }, fresh).level, 'urgent', 'an open form is a question');
+  assert.equal(classify({ type: 'card-changed', card: 'c4', status: 'working', changes: { pendingEdit: { title: 'T' } } }, fresh).level, undefined, 'proposed updates: silent');
+  assert.equal(classify({ type: 'card-changed', card: 'c5', status: 'done', changes: { priority: 3 } }, new Map([['c5', 'done']])).handled, 'c5');
+  assert.equal(classify({ type: 'revived', card: 'c1' }, seen).level, undefined, 'revived: silent');
+  assert.equal(classify({ type: 'agent-status', agent: 'a', name: 'A', status: 'disconnected', was: 'connected' }, seen).level, undefined, 'disconnected: silent');
   assert.equal(classify({ type: 'agent-status', agent: 'a', name: 'A', status: 'asking', asking: { tool: 'Bash' } }).level, 'urgent');
   assert.equal(classify({ type: 'agent-status', agent: 'a', name: 'A', status: 'connected', was: 'asking' }).done, 'a');
+});
+
+test('stances and fromBoard: what was already so', () => {
+  const state = { agents: { a: { name: 'A' } }, cards: [
+    { id: 'c1', agent: 'a', title: 'Fin', dismissProposal: { reason: 'x' }, thread: [{ role: 'agent', text: 'All done' }] },
+    { id: 'c2', agent: 'a', title: 'Q', needs: 'Which?', thread: [] },
+    { id: 'c3', agent: 'a', title: 'W', working: 'busy', thread: [{ role: 'agent', text: 'on it' }] }] };
+  const seen = stances(state);
+  assert.deepEqual([...seen], [['c1', 'done'], ['c2', 'needs-you'], ['c3', 'busy']]);
+  assert.equal(classify({ type: 'message', by: 'agent', card: 'c1', status: 'done', text: 'more' }, seen).level, undefined, 'already done at start: silent');
+  const news = fromBoard(state);
+  assert.deepEqual(news.map((n) => n.card), ['c1', 'c2']);
+  assert.match(news[0].line, /finished: All done/);
 });

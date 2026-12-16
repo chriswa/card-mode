@@ -20,7 +20,8 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   data dir. Never test against the live board on 48231.
 - `decker/`: Decker, the opt-in voice receptionist (setting `decker`; the server runs and restarts it as a
   child), fed by the user-side feed (`/api/feed`, `board feed`: typed events diffed from every broadcast, in
-  memory, `reset` after a restart) and acting through `board user …`; speaks via Voice Operator's standard
+  memory, `reset` after a restart; `decker/news.mjs` passes on a card only when it turns to wait on the user:
+  finished, the most important news, or a question) and acting through `board user …`; speaks via Voice Operator's standard
   client interface, reached by "Operator, call Decker" (never takes the mic). It can start agents (`start_agent`
   → `/api/user/spawn` with `permissionMode: 'default'`: the New agent form's last choice, `spawnMode` in
   config.json, bypassPermissions until the form is used). The board names every agent it starts unnamed (Claude

@@ -55,8 +55,22 @@ const outcome = (r) => {
 
 // The speaker: the same interface as text mode's (text-speaker.mjs). speak(parts) → { done, cancel(at) };
 // done → { completed } or { completed: false, offset, muted?, failed? }.
-export function voiceSpeaker() {
+//
+// Jobs still in Voice Operator's hands are listed in `jobsFile`: one a previous Decker left behind (it exited
+// mid-speech, or before Voice Operator, holding speech while the user talked, ever played it) is stopped when the
+// next one starts, so stale words never play after the user's own; `stopAll()` stops them on the way out.
+export function voiceSpeaker({ jobsFile } = {}) {
+  const active = new Set();
+  const save = () => { if (!jobsFile) return; try { fs.writeFileSync(jobsFile, JSON.stringify([...active])); } catch {} };
+  const drop = (id) => request(`/v1/speech/${encodeURIComponent(id)}?heard_until=${Date.now()}`, { method: 'DELETE', timeoutMs: 1500 });
+  if (jobsFile) {
+    let left = [];
+    try { left = JSON.parse(fs.readFileSync(jobsFile, 'utf8')); } catch {}
+    if (Array.isArray(left)) for (const id of left) drop(String(id));
+    save();
+  }
   return {
+    stopAll: () => Promise.all([...active].map(drop)),
     speak(parts) {
       let settle, id, stopAt, stopped = false;
       const done = new Promise((r) => { settle = r; });
@@ -74,6 +88,8 @@ export function voiceSpeaker() {
         if (r.status === 503) return settle({ completed: false, offset: 0, muted: true });
         if (!r.body?.id) return settle({ completed: false, offset: 0, failed: `Voice Operator refused the speech (${r.status} ${r.body?.error ?? ''})` });
         id = r.body.id;
+        active.add(id); save();
+        done.then(() => { active.delete(id); save(); });
         if (stopAt !== undefined) return stop(stopAt); // cut off before Voice Operator had even taken it
         for (let misses = 0; !stopped;) {
           const s = await request(`/v1/speech/${encodeURIComponent(id)}?wait=25`, { timeoutMs: 30000 });

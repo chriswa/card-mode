@@ -414,6 +414,8 @@ const user = {
     c.proposedPriority = null;
     c.priorityLocked = true;
   },
+  // Backspace on the badge: the priority stays, the lock goes (agents may propose again).
+  unlockPriority(c) { c.priorityLocked = false; },
   takePriority(c) {
     if (c.proposedPriority === null) return;
     c.priority = c.proposedPriority;

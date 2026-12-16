@@ -192,6 +192,9 @@ try {
   ok((await card(n.id)).priorityLocked === true, 'a priority the user set is locked');
   ok(board('bob', 'propose', n.id, '--priority', '6').failed && (await card(n.id)).proposedPriority === null, 'the agent cannot propose a priority on a locked card');
   ok(!board('bob', 'propose', n.id, '--kind', 'decision').failed, '…but can still propose other changes');
+  await post(`/api/user/unlockPriority/${n.id}`, {});
+  ok((await card(n.id)).priorityLocked === false && (await card(n.id)).priority === 0, 'unlocking keeps the priority and drops the lock');
+  ok(!board('bob', 'propose', n.id, '--priority', '6').failed, '…and the agent may propose one again');
 
   // The filter list's drag order: kept on the board for every browser, the agents not told
   ok(JSON.stringify((await state()).filterOrder) === '{"projects":[],"agents":{}}', 'the filter order starts empty');

@@ -82,7 +82,7 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   has actually read; unread ones keep the card "waiting".
 - Priorities: 0–9, lower = first; P5 default, always shown. Agents pick P4–P9
   (P0–P3 only with --user-asked). The user clicks the P-badge and types a digit
-  to set it (`/api/user/setPriority`, agent not told); the card re-sorts at once. That locks it (`priorityLocked`, drawn `P3!`): agents' priority proposals on it are refused; no unlock yet.
+  to set it (`/api/user/setPriority`, agent not told); the card re-sorts at once. That locks it (`priorityLocked`, drawn `P3!`): agents' priority proposals on it are refused; Backspace on the badge unlocks it (priority kept).
 - Agents listen with `board next` as a background Bash process that exits on
   one event (not Monitor: 30-minute cap), then re-arm it.
 - **Agent liveness** (server, in memory only): the inbox long-poll is the

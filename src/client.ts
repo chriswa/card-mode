@@ -2418,12 +2418,13 @@ class TopicBoard extends LitElement {
     const editing = this.editingPrio === c.id;
     const close = () => { if (this.editingPrio === c.id) { this.editingPrio = null; this.requestUpdate(); } };
     return html`<span class="prio ${editing ? 'editing' : ''}" tabindex="0" role="button"
-      data-tip=${editing ? 'Type 0–9 (0 is most urgent)' : c.priorityLocked ? 'Priority (you set it, so the agent can\'t change it): lower comes first. Click to change' : 'Priority: lower comes first. Click to change'}
+      data-tip=${editing ? (c.priorityLocked ? 'Type 0–9 (0 is most urgent), Backspace to unlock' : 'Type 0–9 (0 is most urgent)') : c.priorityLocked ? 'Priority (you set it, so the agent can\'t change it): lower comes first. Click to change' : 'Priority: lower comes first. Click to change'}
       @click=${(e: Event) => { e.stopPropagation(); if (!editing) { this.editingPrio = c.id; this.requestUpdate(); void this.updateComplete.then(() => (this.shadowRoot!.querySelector(`#card-${c.id} .prio`) as HTMLElement | null)?.focus({ preventScroll: true })); } }}
       @blur=${close}
       @keydown=${(e: KeyboardEvent) => {
         if (!editing) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); this.editingPrio = c.id; this.requestUpdate(); } return; }
         if (e.key === 'Escape') { e.preventDefault(); close(); (e.target as HTMLElement).blur(); return; }
+        if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); this.unlockPrio(c); close(); (e.target as HTMLElement).blur(); return; }
         if (/^[0-9]$/.test(e.key)) {
           e.preventDefault();
           const n = Number(e.key);
@@ -2440,9 +2441,17 @@ class TopicBoard extends LitElement {
   // On a touchscreen the badge has no keyboard of its own: an invisible digits-only field over it brings up the
   // number pad (tapped directly, so iOS allows it). One digit sets the priority and puts the pad away. Once the
   // pad is up, the badge is scrolled to the middle of the space left above it.
+  // Backspace on the badge: keeps the priority, drops your lock on it.
+  unlockPrio(c: Card) {
+    if (!c.priorityLocked) return;
+    c.priorityLocked = false;
+    this.requestUpdate();
+    void post(`/api/user/unlockPriority/${c.id}`, {});
+  }
   prioPad(c: Card, close: () => void) {
     return html`<input class="prio-pad" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" aria-label="Priority, 0 to 9"
       @click=${(e: Event) => e.stopPropagation()}
+      @keydown=${(e: KeyboardEvent) => { if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); this.unlockPrio(c); this.editingPrio = null; (e.target as HTMLElement).blur(); this.requestUpdate(); } }}
       @focus=${(e: Event) => {
         this.editingPrio = c.id; this.requestUpdate();
         const el = e.target as HTMLInputElement, vv = visualViewport;

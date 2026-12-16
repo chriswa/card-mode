@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Decker with Voice Operator, end to end: the board's `decker` setting starts it (and stops it); it registers
 // with a fake Voice Operator (fake-voice-operator.mjs) under its trigger word, never taking the microphone;
-// speaks in Decker's voice and the agent's; hears transcripts; a cut-in stops its speech at the moment the user
+// speaks in Decker's one voice; hears transcripts; a cut-in stops its speech at the moment the user
 // began and the model is told what was heard; with the speaker off news waits, and coming back it catches up.
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -40,11 +40,11 @@ try {
   ok(vo.hellos.length >= 2 && vo.hellos[0].aliases.includes('docker') && !hello.aliases.includes('docker'), '…dropping an alias another client already has');
   ok(fs.existsSync(pidFile), 'it runs as one process (decker.pid)');
 
-  // A card that needs the user: spoken through Voice Operator, Decker's voice then the agent's.
+  // A card that needs the user: spoken through Voice Operator, all in Decker's voice.
   const c1 = board('alice', 'create', '--title', 'Pick a colour', '--needs-you', 'Red or blue?');
   ok(await until(() => vo.speeches.length >= 1), 'a card that needs the user: Decker speaks up');
   const s1 = vo.speeches[0];
-  ok(s1.client === 'decker' && s1.parts[0].voice === 'am_adam' && /^Alice here\./.test(s1.parts[1].text) && s1.parts[1].voice && s1.parts[1].voice !== 'am_adam', '…tagged as Decker, its own voice (from Voice Operator) and Alice in hers');
+  ok(s1.client === 'decker' && hello.voice === 'af_bella' && s1.parts.every((p) => p.voice === 'af_bella') && /^Alice says: /.test(s1.parts[1].text), '…tagged as Decker, every part in its one voice (af_bella), Alice\'s introduced by name');
   await until(() => prompts().length >= 1 && vo.speeches.length >= 1, 3000);
   await sleep(1500); // let it finish playing
 
@@ -67,7 +67,7 @@ try {
   vo.say('what was that');
   ok(await until(() => prompts().some((p) => p.includes('THE USER CUT YOU OFF'))), 'the next turn says the user cut it off');
   const cut = prompts().find((p) => p.includes('THE USER CUT YOU OFF'));
-  ok(/They heard: "Here is a long one\. Alice here\. .*\*INTERRUPTED\*"/.test(cut) && /did not hear: ".*twenty"/.test(cut), '…with what they heard and what they did not');
+  ok(/They heard: "Here is a long one\. Alice says: .*\*INTERRUPTED\*"/.test(cut) && /did not hear: ".*twenty"/.test(cut), '…with what they heard and what they did not');
   ok(cut.includes('The user said "stop" and you stopped talking') && !prompts().some((p) => p.includes('THE USER SAYS: stop')), '"stop" just stops it: no turn of its own');
 
   // Speaker off: news waits; back on: a catch-up.

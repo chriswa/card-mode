@@ -1,4 +1,4 @@
-// What Decker says, as speech: card text made speakable, a reply's parts in their voices, and how much of a
+// What Decker says, as speech: card text made speakable, a reply's parts, and how much of a
 // reply the user heard when they cut it off. Pure functions (decker.test.mjs).
 
 // Card text is written for a screen (markdown). Make it something a voice can read: no markup, no code, no
@@ -23,8 +23,8 @@ export function spoken(text) {
   return lines.map((l, i) => (i < lines.length - 1 && !/[.!?:;,…]$/.test(l) ? `${l}.` : l)).join(' ').replace(/\s+/g, ' ').trim();
 }
 
-// A reply's `say` as speech parts: { who, name, text, card? }. An agent's part opens with "<Name> here."
-// whenever the voice changes to it. Text is made speakable; empty parts are dropped.
+// A reply's `say` as speech parts: { who, name, text, card? }. All in Decker's one voice, so an agent's part
+// opens with "<Name> says:" whenever the speaker changes to it. Text is made speakable; empty parts are dropped.
 export function speechParts(say, names) {
   const out = [];
   let last = 'decker';
@@ -33,7 +33,7 @@ export function speechParts(say, names) {
     let text = spoken(p.text);
     if (!text) continue;
     const name = who === 'decker' ? 'Decker' : names[who] ?? who;
-    if (who !== 'decker' && who !== last) text = `${name} here. ${text}`;
+    if (who !== 'decker' && who !== last) text = `${name} says: ${text}`;
     last = who;
     out.push({ who, name, text, ...(p.card ? { card: p.card } : {}) });
   }

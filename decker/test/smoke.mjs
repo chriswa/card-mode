@@ -47,7 +47,7 @@ try {
 
   // A card that needs the user: Decker speaks up on its own, in the agent's voice, markdown gone.
   const c1 = board('alice', 'create', '--title', 'Pick a colour', '--needs-you', 'Red or blue?');
-  ok(await until(() => out.includes('Alice: Alice here. Which one do you want?')), 'a card that needs the user: Decker speaks up, the agent in its own voice');
+  ok(await until(() => out.includes('Alice: Alice says: Which one do you want?')), 'a card that needs the user: Decker speaks up, the agent\'s part introduced by name');
   const first = prompts()[0] ?? '';
   ok(first.includes('EVENTS:') && first.includes(c1) && first.includes('has been quiet'), '…the model was given the event, unprompted');
   ok(!prompts().some((p) => p.includes('NOT YET HEARD')) , '…and once heard through, it is not listed as unheard');
@@ -122,7 +122,7 @@ try {
   decker.stdin.write('what was that\n');
   ok(await until(() => out.includes('Decker: Okay.')), '…and it answers what comes next');
   const cut = prompts().find((p) => p.includes('THE USER CUT YOU OFF'));
-  ok(cut && /They heard: "Here is a long one\. Alice here\. one two three four.*\*INTERRUPTED\*"/.test(cut) && /They did not hear: ".*twenty"/.test(cut), '…and the model is told exactly what was heard, and what was not');
+  ok(cut && /They heard: "Here is a long one\. Alice says: one two three four.*\*INTERRUPTED\*"/.test(cut) && /They did not hear: ".*twenty"/.test(cut), '…and the model is told exactly what was heard, and what was not');
   ok(cut && cut.includes('you stopped talking') && cut.includes('THE USER SAYS: what was that'), '…in the same message as what the user said next');
   const conv = fs.readFileSync(path.join(DATA, 'decker', 'conversation.jsonl'), 'utf8');
   ok(conv.includes('*INTERRUPTED*'), 'the conversation record keeps only what was heard');

@@ -7,7 +7,7 @@
 //   then on everything they say comes here until "Operator, hang up". Outside a call, "Decker, …" reaches it.
 //   Voice Operator sends `transcript`s, `cut-in` (the user talked over Decker: when they began), `speaker`
 //   (on/off: "Operator, lock", Mute Speech) and a `quiet` transcript when the speaker goes off.
-// - Speech: POST /v1/speech with parts in their voices, tagged client "decker"; followed by long-poll until it
+// - Speech: POST /v1/speech with parts in Decker's voice, tagged client "decker"; followed by long-poll until it
 //   ends; stopped with DELETE ?heard_until=<when the user began>, which answers how far the user heard
 //   (character_offset, into the parts joined by single spaces, as speech.mjs joins them).
 //
@@ -18,11 +18,14 @@ import net from 'node:net';
 import path from 'node:path';
 
 export const CLIENT = 'decker';
+// Decker's voice, for everything it says, agents' parts too: Kokoro's af_bella, its second-best graded voice
+// (A-, after af_heart, which Spaceterm's receptionist and Voice Operator's clipboard reader use).
+export const VOICE = 'af_bella';
 export const TRIGGER = 'decker';
 // One spoken word each. Voice Operator refuses a registration naming a word another client has; the one it
 // names is dropped and the rest registered (`refused` below).
 export const ALIASES = ['dekker', 'decca', 'docker', 'becker', 'dacker', 'deckard', 'decor', 'decked', 'dexter', 'tucker'];
-export const DESCRIPTION = 'Decker, the Card Mode receptionist: tells you what came in on the board of agent cards, reads cards aloud in the agents\' voices, and carries your answers back to the agents.';
+export const DESCRIPTION = 'Decker, the Card Mode receptionist: tells you what came in on the board of agent cards, reads cards aloud, and carries your answers back to the agents.';
 export const DISCOVERY = process.env.VOICEOP_DISCOVERY || path.join(os.homedir(), 'Library', 'Application Support', 'VoiceOperator', 'speech-service.json');
 
 const discovery = () => { try { return JSON.parse(fs.readFileSync(DISCOVERY, 'utf8')); } catch { return undefined; } };
@@ -133,7 +136,7 @@ export class HandsFree {
       this.log(`Voice Operator refused the registration: ${m.error} ${m.detail ?? ''}`);
       const taken = String(m.detail ?? '').match(/^"([^"]+)"/)?.[1];
       if (m.error === 'trigger_taken' && taken && taken !== TRIGGER) { this.aliases = this.aliases.filter((a) => a !== taken); return; } // reconnect at once without it
-      if (m.error === 'invalid_voice') { this.voice = 'male'; return; }
+      if (m.error === 'invalid_voice') { this.voice = 'female'; return; }
       this.holdUntil = Date.now() + 30000; // "decker" taken, or another Decker connected: try again later
       return;
     }

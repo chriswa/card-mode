@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Decker: Card Mode's voice receptionist. It follows the board's feed (`board feed`), tells the user what
-// came in, reads cards aloud in the agents' own voices, and carries the user's answers back as replies on
+// came in, reads cards aloud (in its own voice, each agent's part introduced by name), and carries the user's answers back as replies on
 // the cards (`board user`). A Sonnet session (model.mjs) decides what to say; this driver owns everything
 // that must not be left to it: what the user actually heard, holding news while they talk, checking every
 // card and agent it names before anything is done or said, and when to speak up.
@@ -26,7 +26,7 @@ const PROMPT_HASH = crypto.createHash('sha256').update(SYSTEM_PROMPT).digest('he
 const MAX_STEPS = 5;
 const RECAP = 10; // exchanges carried into a new session
 const LOOKUPS = new Set(['list_cards', 'read_card', 'list_agents', 'recall', 'current_time']);
-const ACTIONS = new Set(['reply', 'new_topic', 'dismiss', 'accept', 'set_priority', 'summarize', 'change_voice', 'start_agent']);
+const ACTIONS = new Set(['reply', 'new_topic', 'dismiss', 'accept', 'set_priority', 'summarize', 'start_agent']);
 const AGENT_NAME = /^[A-Za-z][A-Za-z0-9 _-]{0,29}$/; // the board's rule (/api/user/spawn)
 const keyOf = (name) => String(name).toLowerCase().replace(/[^a-z0-9-]/g, '');
 // Said to Decker on their own, these only stop it talking: no turn, nothing for the model to answer.
@@ -89,8 +89,8 @@ export function store(dir) {
 // ---------- the receptionist ----------
 export class Decker {
   // quietMs: the user's silence, after the last thing either of them said, that lets Decker move on to the next card.
-  constructor({ board, speaker, model, files, voices, settleMs = 2000, quietMs = 5000, startTimeoutMs = 180000, onError = () => {} }) {
-    Object.assign(this, { board, speaker, model, files, voices, settleMs, quietMs, startTimeoutMs, onError });
+  constructor({ board, speaker, model, files, voice, settleMs = 2000, quietMs = 5000, startTimeoutMs = 180000, onError = () => {} }) {
+    Object.assign(this, { board, speaker, model, files, voice, settleMs, quietMs, startTimeoutMs, onError });
     this.seen = new Map();     // each open card's stance (news.mjs): a card is news only when it turns to wait on the user
     this.starting = new Map(); // agents Decker started that haven't joined yet: key -> { name, project, text?, timer }
     this.joined = new Map();   // agents that joined the board lately (key -> when), in case one beats its start's answer
@@ -378,7 +378,7 @@ export class Decker {
   }
 
   async sayParts(parts, upTo) {
-    if (this.voices) parts = parts.map((p) => ({ ...p, voice: this.voices.of(p.who) }));
+    if (this.voice) parts = parts.map((p) => ({ ...p, voice: this.voice })); // one voice: Decker's
     const speech = this.speaker.speak(parts);
     this.speech = speech;
     const result = await speech.done;
@@ -460,10 +460,6 @@ export class Decker {
         this.expectAgent(key, { name, project, text: t.text ? String(t.text) : undefined });
         return { done: `started a new agent, ${name} (${key}), in ${project}${t.text ? '; the user\'s first message becomes a card with it once it joins the board' : ''}; it joins in a minute or so`, say: `Starting ${name} in ${project}.` };
       }
-      case 'change_voice': {
-        if (!this.voices) throw new Error('voices are only used with Voice Operator');
-        return `${name(t.agent)} now speaks as ${this.voices.change(t.agent, t.voice)}`;
-      }
     }
   }
 }
@@ -514,7 +510,7 @@ export function check({ tools, say }, { state, cards }) {
   for (const t of tools) {
     if (!LOOKUPS.has(t.tool) && !ACTIONS.has(t.tool)) { bad.push(`there is no tool "${t.tool}"`); continue; }
     if (['read_card', 'reply', 'dismiss', 'accept', 'set_priority', 'summarize'].includes(t.tool) && !anyCard(t.card)) bad.push(`no card "${t.card}"${near()}`);
-    if ((t.tool === 'new_topic' || t.tool === 'change_voice') && !agent(t.agent)) bad.push(`no agent "${t.agent}" (agents: ${Object.keys(state.agents).join(', ')})`);
+    if (t.tool === 'new_topic' && !agent(t.agent)) bad.push(`no agent "${t.agent}" (agents: ${Object.keys(state.agents).join(', ')})`);
     if ((t.tool === 'reply' || t.tool === 'new_topic') && !String(t.text ?? '').trim()) bad.push(`${t.tool} needs "text"`);
     if (t.tool === 'start_agent') {
       if (!t.project === !t.dir) bad.push('start_agent needs "project" or "dir", not both');
@@ -544,7 +540,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
   const board = boardClient({ dataDir });
   const num = (k, d) => (process.env[k] !== undefined ? Number(process.env[k]) : d);
   const say = (msg) => console.log(`${new Date().toISOString()} ${msg}`);
-  let speaker, voiceBook;
+  let speaker, VOICE;
   if (!text) {
     // One Decker per board: a second one (the board restarted and started another) leaves at once.
     const pidFile = path.join(files.dir, 'decker.pid');
@@ -553,12 +549,11 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
     fs.writeFileSync(pidFile, String(process.pid));
     process.on('exit', () => { try { if (fs.readFileSync(pidFile, 'utf8').trim() === String(process.pid)) fs.rmSync(pidFile); } catch {} });
     for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => process.exit(0));
-    const { voiceSpeaker } = await import('./voice-operator.mjs');
-    const { voices } = await import('./voices.mjs');
-    speaker = voiceSpeaker();
-    voiceBook = voices(files.dir);
+    const vo = await import('./voice-operator.mjs');
+    VOICE = vo.VOICE;
+    speaker = vo.voiceSpeaker();
   }
-  const decker = new Decker({ board, files, voices: voiceBook, model: makeModel({ dir: files.dir }), speaker: speaker ?? textSpeaker(),
+  const decker = new Decker({ board, files, voice: VOICE, model: makeModel({ dir: files.dir }), speaker: speaker ?? textSpeaker(),
     settleMs: num('DECKER_SETTLE_MS', 2000), quietMs: num('DECKER_QUIET_MS', 5000), startTimeoutMs: num('DECKER_START_TIMEOUT_MS', 180000),
     onError: (e) => (text ? console.error(`decker: ${e.message}`) : say(`error: ${e.message}`)) });
   const cursor = files.cursor();
@@ -576,8 +571,8 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
     if (process.env.CARD_MODE_DECKER_CHILD) { process.stdin.resume(); process.stdin.on('end', () => process.exit(0)); }
     const { HandsFree } = await import('./voice-operator.mjs');
     decker.setAway('Voice Operator is not running');
-    const hf = new HandsFree({ voice: voiceBook.decker(), log: say, onEvent: (m) => {
-      if (m.type === 'connected') { voiceBook.setDecker(m.voice); return; } // `speaker` follows at once and says whether it can be heard
+    const hf = new HandsFree({ voice: VOICE, log: say, onEvent: (m) => {
+      if (m.type === 'connected') { decker.voice = m.voice; return; } // `speaker` follows at once and says whether it can be heard
       if (m.type === 'disconnected') { say('Voice Operator went away'); decker.setAway('Voice Operator is not running'); return; }
       if (m.type === 'speaker') { say(`speaker ${m.on ? 'on' : 'off'}`); decker.setAway(m.on ? null : 'speaker off'); return; }
       if (m.type === 'cut-in') { decker.cutIn(Number.isFinite(m.at) ? m.at : Date.now() - (m.msAgo ?? 0)); return; }

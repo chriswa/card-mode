@@ -13,9 +13,9 @@ test('spoken: markdown becomes plain sentences', () => {
   assert.equal(spoken('snake_case_name stays'), 'snake_case_name stays');
 });
 
-test('speechParts: an agent part opens with its name when the voice changes', () => {
+test('speechParts: an agent part opens with "<Name> says:" when the speaker changes', () => {
   const parts = speechParts([{ from: 'decker', text: 'On the sidebar.' }, { from: 'juniper', text: 'Done.', card: 'c1' }, { from: 'juniper', text: 'More.' }], { juniper: 'Juniper' });
-  assert.deepEqual(parts.map((p) => p.text), ['On the sidebar.', 'Juniper here. Done.', 'More.']);
+  assert.deepEqual(parts.map((p) => p.text), ['On the sidebar.', 'Juniper says: Done.', 'More.']);
   assert.equal(parts[1].card, 'c1');
   assert.equal(speechParts([{ from: 'decker', text: '  ' }], {}).length, 0);
 });

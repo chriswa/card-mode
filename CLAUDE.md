@@ -169,7 +169,7 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
 - **Follow Decker** (`deckerFocus`, setting `follow`): Decker posts `/api/user/focus {card, intent}` for every card it
   speaks of, reads, acts on or creates (a reply/dismiss: focus first, then a beat, `DECKER_FOCUS_BEAT_MS`); the server
   keeps it in memory and sends ages (no clock skew). Every page opens it if folded (at once, kept) and draws closing-in bars
-  beside it in the card's colour (5 min, `?focusms=` slows them); the walking-person button (right of the eye, while Decker is on) is one shared setting: pages jump to the card
+  beside it in the card's colour (5 min, `?focusms=` slows them); the walking-person button (left of the Decker bullhorn, while Decker is on) is one shared setting: pages jump to the card
   instantly (centred, or top at top; a tall card for a reply: bottom at bottom). Every focus also holds the card
   (`focusHold`: its title row, or for a reply its reply box) until the user moves the mouse, touches, scrolls or types.
 - **Bug button** (top bar): the page keeps a 3-second flight recorder (`rec()` in
@@ -205,6 +205,11 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   `breaks: true` (a single newline still breaks, as the old pre-wrap did). `markdownHtml()` caches by text
   and marks the end of the last line, where `mdText()` writes the " (5m)" `<rel-time>`. Styles under `.md`;
   thread bubbles are `.thread > li` (a bare `.thread li` would hit list items inside messages).
+- **Changed text flashes** (`flashTexts` in client.ts, `src/flash.ts`, `src/textdiff.ts`): a title, body or message
+  rewritten in place lights only its new runs (word-wise LCS on the rendered text, narrowed to letters inside one
+  changed word), as a bar in the text's own colour fading to clear over 800ms (`?flashms=` slows it; reduced motion:
+  a faint tint). CSS Custom Highlight API ranges, so no DOM or layout change. Fires when the new text renders (a
+  folded card's on unfold); not on first render/reload, view switches, or newly added messages; deletions show nothing.
 - **Settings is its own view** (cards hidden, button inverted, click again to
   close); the phone QR code lives there (no Phone button any more). Phone width: **Agents** is a second such
   screen (robot button, left of the gear); the two buttons never move and you can go straight from one to the
@@ -220,7 +225,7 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   `updated`), so the swap after the snap is invisible. Each page keeps its scroll (`pageY`); Settings covers
   whichever page you're on (gear again goes back to it; any page button closes it). The bar follows: robot
   inverted on Agents, trash on Dismissed. The Dismissed page names itself in the bar and its cards get a 3px
-  dashed border (the eye's busy-card outline is thin and outside). Survives a reload (`saveMoment`: `pages`,
+  dashed border (Settings → Outline busy cards' outline, per browser, is thin and outside). Survives a reload (`saveMoment`: `pages`,
   `settings`; `dismissedView` in localStorage).
 - A new build (`app.js` changed) or a restarted server reloads the page by itself
   (`reloadPage`), with a "Reloaded with the latest changes" toast at the top.
@@ -231,7 +236,8 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   errors, so this is the only way out. Down for 3s+ (or a missed ping): a small "Reconnecting…" pill
   at the bottom. Same `boot` on reconnect = no reload; a new one still reloads.
 - Top bar (phone width): one row, always shown (it can't be hidden any more): logo + "Card Mode" (in the app,
-  the board's name; cut short with …), or the filter title; then eye, collapse/expand-all, trash, bug, robot
+  the board's name; cut short with …), or the filter title; then Follow (walking person, while Decker is on), Decker (bullhorn, `campaign`: toggles the
+  `decker` setting, inverted when on), collapse/expand-all, trash, bug, robot
   (Agents), Settings gear (inverted while open). Hide working was removed. Teeth are off unless Settings → Show
   scroll-lock teeth. Its height is `--bar-h` and `topInset()` (the visible area starts below it).
 - **Desktop: the top bar is a left sidebar** (the same `<header class="bar">`, restyled by the

@@ -10,6 +10,7 @@ import { renderMarkdown } from '@a2ui/markdown-it';
 import '@a2ui/lit';
 import { runAnimSelfTest } from './selftest';
 import { markdownHtml, WHEN_MARK } from './markdown';
+import { setupFlash, flashChange, htmlText } from './flash';
 
 type Msg = { id: string; role: 'user' | 'agent'; text: string; at: string; structured?: unknown };
 type Card = {
@@ -143,12 +144,6 @@ const refreshIcon = html`<svg class="cog" viewBox="0 0 24 24" aria-hidden="true"
 const foldAllIcon = (expand: boolean) => svg`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3">
   <path d="M4.5 2.5h8a1 1 0 0 1 1 1v8"/><rect x="2.5" y="4.5" width="9" height="9" rx="1"/>
   <path d="M4.8 9h4.4${expand ? 'M7 6.8v4.4' : ''}"/></svg>`;
-
-// An eye peeking between unseen lids: the almond of the opening, with the iris cut off at top and bottom.
-const eyeIcon = svg`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round">
-  <defs><clipPath id="eye-open"><path d="M1.5 8C3.3 5.2 5.5 4 8 4s4.7 1.2 6.5 4c-1.8 2.8-4 4-6.5 4S3.3 10.8 1.5 8Z"/></clipPath></defs>
-  <path d="M1.5 8C3.3 5.2 5.5 4 8 4s4.7 1.2 6.5 4c-1.8 2.8-4 4-6.5 4S3.3 10.8 1.5 8Z"/>
-  <circle cx="8" cy="8" r="3" fill="currentColor" stroke="none" clip-path="url(#eye-open)"/></svg>`;
 
 // A bin with a lid and ribs, for the Dismissed view (drawn like the funnel and fold-all icons).
 const trashIcon = svg`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round">
@@ -589,7 +584,7 @@ class TopicBoard extends LitElement {
     try { this.agentFilter = localStorage.getItem('agentFilter') || null; } catch { this.agentFilter = null; }
     // Open unless this browser has closed it (never chosen: open).
     try { this.dismissedView = !!localStorage.getItem('dismissedView'); } catch { this.dismissedView = false; }
-    try { this.undim = !!localStorage.getItem('undim'); } catch { this.undim = false; } // the eye: busy cards outlined, not dimmed
+    try { this.undim = !!localStorage.getItem('undim'); } catch { this.undim = false; } // Settings → Outline busy cards: outlined, not dimmed
     this.confirmDelete = null;
     this.confirmCompact = null;
     this.spawnForm = null;
@@ -660,6 +655,7 @@ class TopicBoard extends LitElement {
   };
   firstUpdated() {
     this.setupTips();
+    setupFlash(this.shadowRoot!);
     const bar = this.shadowRoot!.querySelector('header.bar');
     if (bar) new ResizeObserver(this.barHeight).observe(bar);
     addEventListener('resize', this.barHeight, { passive: true });
@@ -1134,6 +1130,33 @@ class TopicBoard extends LitElement {
     }
     if (this.anims.size && !this.frame) this.frame = requestAnimationFrame((t) => this.step(t));
   }
+  // Text rewritten in place flashes where it changed (see flash.ts): a card's title, its body, a message. Only
+  // once it's on screen: the text last drawn for each is kept here (the source: markdown, for body and
+  // messages), so a folded card's new body flashes when you unfold it, and a focused card's update when it
+  // lands. Not on the first render (a reload), a view switch, or a message just added (that's new, not changed).
+  private seenText = new Map<string, string>(); // `${card}|title`, `${card}|body`, `${card}|m:${msg}` -> text
+  private flashTexts(quiet: boolean) {
+    const all = new Map([...this.state.cards, ...(this.state.dismissed ?? [])].map((c) => [c.id, c]));
+    for (const el of this.cardEls()) {
+      const c = !el.dataset.ghost && all.get(el.id.slice(5));
+      if (!c) continue;
+      const parts: [string, Element | null, string, boolean][] = [[`${c.id}|title`, el.querySelector(':scope > .head .title-text'), c.title ?? '', false]];
+      if (!this.collapsed.has(c.id)) parts.push([`${c.id}|body`, el.querySelector(':scope > .body'), c.body ?? '', true]);
+      const msgs = new Map([...c.history, ...c.thread].map((m) => [m.id, m.text]));
+      for (const li of el.querySelectorAll<HTMLElement>('li[data-sec^="m:"]')) {
+        const id = li.dataset.sec!.slice(2);
+        if (msgs.has(id)) parts.push([`${c.id}|m:${id}`, li, msgs.get(id)!, true]);
+      }
+      for (const [key, node, text, md] of parts) {
+        const was = this.seenText.get(key);
+        this.seenText.set(key, text);
+        if (was === undefined || was === text || quiet || !node) continue;
+        const lit = flashChange(node, md ? htmlText(markdownHtml(was)) : was);
+        rec('flash', { card: c.id, sec: key.slice(c.id.length + 1), ...(lit ?? { runs: 0 }) });
+      }
+    }
+    for (const key of this.seenText.keys()) if (!all.has(key.slice(0, key.indexOf('|')))) this.seenText.delete(key);
+  }
   private settle(el: HTMLElement) {
     el.style.height = ''; el.style.overflowY = ''; el.style.boxSizing = ''; el.style.paddingTop = el.style.paddingBottom = '';
     el.removeAttribute('data-growing');
@@ -1212,6 +1235,7 @@ class TopicBoard extends LitElement {
     this.watchTeeth();
     this.animateHeights();
     this.closeGhosts();
+    this.flashTexts(quiet);
     // The card you just started appeared: from this very frame, its reply bar takes the new-topic box's
     // reply bar's place (and stays held there), so it never jumps, however soon the server answered.
     if (this.holdNew) {
@@ -1308,14 +1332,14 @@ class TopicBoard extends LitElement {
         <span class="bar-buttons">${screen ? html`
           <button class="fold-all-btn cards-btn" data-tip="Back to your cards" aria-label="Back to your cards"
             @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => void this.closeScreen()}>${cardsIcon}</button>` : html`
-          <button class="fold-all-btn ${this.undim ? 'inverted' : ''}" aria-pressed=${this.undim}
-            data-tip=${this.undim ? 'Busy cards: dashed outline (click to dim them instead)' : 'Busy cards: dimmed (click for a dashed outline instead)'}
-            aria-label="Show busy cards undimmed" @pointerdown=${(e: Event) => e.preventDefault()}
-            @click=${() => { this.undim = !this.undim; try { localStorage.setItem('undim', this.undim ? '1' : ''); } catch {} }}>${eyeIcon}</button>
+          <!-- Follow left of Decker: it appears when Decker goes on, and the Decker button stays under the pointer. -->
           ${this.state.settings?.decker || this.state.settings?.follow ? html`<button class="fold-all-btn ${this.state.settings?.follow ? 'inverted' : ''}"
             aria-pressed=${!!this.state.settings?.follow} aria-label="Follow Decker"
             data-tip=${this.state.settings?.follow ? 'Following Decker: every screen jumps to the card it\'s talking about (click to stop)' : 'Follow Decker: jump to the card it\'s talking about'}
-            @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => this.toggleFollow()}><span class="msym walk">directions_walk</span></button>` : nothing}
+            @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => this.toggleSetting('follow')}><span class="msym walk">directions_walk</span></button>` : nothing}
+          <button class="fold-all-btn ${this.state.settings?.decker ? 'inverted' : ''}" aria-pressed=${!!this.state.settings?.decker} aria-label="Decker"
+            data-tip=${this.state.settings?.decker ? 'Decker, the voice receptionist: on (click to turn it off)' : 'Decker, the voice receptionist: off (click to turn it on)'}
+            @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => this.toggleSetting('decker')}><span class="msym decker">campaign</span></button>
           ${(() => {
             // One button: "+" (expand all) while every card shown is folded; otherwise "−" (collapse all).
             const allFolded = shown.length > 0 && shown.every((c) => this.collapsed.has(c.id));
@@ -1486,11 +1510,12 @@ class TopicBoard extends LitElement {
     this.heldAtY = scrollY;
     rec('follow', { card: id, reply, from: Math.round(from), y: Math.round(scrollY), h: Math.round(h), tall: h > room });
   }
-  private toggleFollow() {
-    const on = !this.state.settings?.follow;
-    rec('follow-toggle', { on });
-    this.state = { ...this.state, settings: { cardIcons: false, ...this.state.settings, follow: on } }; // at once; the server confirms
-    void fetch('/api/settings', { method: 'POST', headers: { 'content-type': 'application/json', 'x-card-mode-token': TOKEN }, body: JSON.stringify({ key: 'follow', value: on }) });
+  // The bar's Decker and Follow buttons: flip the board-wide setting.
+  private toggleSetting(key: 'follow' | 'decker') {
+    const on = !this.state.settings?.[key];
+    rec(`${key}-toggle`, { on });
+    this.state = { ...this.state, settings: { cardIcons: false, ...this.state.settings, [key]: on } }; // at once; the server confirms
+    void fetch('/api/settings', { method: 'POST', headers: { 'content-type': 'application/json', 'x-card-mode-token': TOKEN }, body: JSON.stringify({ key, value: on }) });
   }
 
   card(c: Card, gone = false) {
@@ -1571,7 +1596,7 @@ class TopicBoard extends LitElement {
   }
   // The delete confirmation (a modal over the board).
   declare confirmDelete: string | null;
-  declare undim: boolean; // the eye button: busy cards get a dashed outline instead of being dimmed
+  declare undim: boolean; // Settings → Outline busy cards (this browser): busy cards get a dashed outline instead of being dimmed
   declare qrVia: 'tailscale' | 'wifi'; // which address the phone QR code holds, when there are both
   declare qrShown: boolean; // the phone QR code in Settings is showing (hidden until asked for)
   deleteModal() {
@@ -2055,6 +2080,9 @@ class TopicBoard extends LitElement {
       <h3>Cards</h3>
       ${toggle('cardIcons')}
       ${toggle('teeth')}
+      <label class="row"><input type="checkbox" .checked=${this.undim}
+        @change=${(e: Event) => { this.undim = (e.target as HTMLInputElement).checked; try { localStorage.setItem('undim', this.undim ? '1' : ''); } catch {} }}>
+        Outline busy cards instead of dimming them <span class="muted">(this browser only)</span></label>
       ${this.bugAgentPicker(set)}
       <h3>Voice</h3>
       ${toggle('decker', html`<p class="muted">On, it talks only while Voice Operator's hands-free is on somewhere (the Mac or its phone app):
@@ -2628,13 +2656,13 @@ class TopicBoard extends LitElement {
       background-color: color-mix(in srgb, var(--card-tint, var(--card)) 45%, var(--bg));
       border-color: color-mix(in srgb, var(--line) 45%, var(--bg)); }
     :is(main, .peek-main) > .card.busy:not(.proposed) > *, :is(main, .peek-main) > .card.summarizing > * { opacity: .45; }
-    /* The eye button: no dimming, a dashed outline instead, so a busy card stays easy to read. */
+    /* Settings → Outline busy cards: no dimming, a dashed outline instead, so a busy card stays easy to read. */
     :is(main, .peek-main).undim > .card.busy:not(.proposed), :is(main, .peek-main).undim > .card.summarizing { background-color: var(--card-tint, var(--card)); border-color: var(--line); outline: 1.5px dashed var(--muted); outline-offset: 3px; }
     :is(main, .peek-main).undim > .card.busy:not(.proposed) > *, :is(main, .peek-main).undim > .card.summarizing > * { opacity: 1; }
     /* Decker is talking about this card (focusLines): a bar down each side, the card's full height, a rounded
        rectangle with the card's own corners (20px wide carries its 10px radius), in the card's own colour and border at full strength (never dimmed with a busy
        card: opacity is what dims its contents; they fade out by colour). They rest --bar-gap off the card, outside
-       the scroll-lock teeth (which reach 10px out) and the eye's outline, and close in from further out (focusUpdated).
+       the scroll-lock teeth (which reach 10px out) and the busy-card outline, and close in from further out (focusUpdated).
        The span spans both bars; each bar is a pseudo-element. */
     .card > .focus-lines { --bar-w: 20px; --bar-gap: 14px; position: absolute; top: -1.5px; bottom: -1.5px; pointer-events: none;
       left: calc(-1.5px - var(--bar-gap) - var(--bar-w)); right: calc(-1.5px - var(--bar-gap) - var(--bar-w)); opacity: 1 !important; }
@@ -2674,7 +2702,7 @@ class TopicBoard extends LitElement {
       color: var(--muted); display: flex; align-items: center; justify-content: center; }
     .fold-all-btn:hover { color: var(--fg); background: var(--card); }
     .fold-all-btn svg { width: 20px; height: 20px; }
-    .fold-all-btn.gear .msym, .fold-all-btn .msym.bug, .fold-all-btn .msym.walk { font-size: 24px; }
+    .fold-all-btn.gear .msym, .fold-all-btn .msym.bug, .fold-all-btn .msym.walk, .fold-all-btn .msym.decker { font-size: 24px; }
     .fold-all-btn.inverted { background: var(--fg); color: var(--bg); }
     .fold-all-btn.active { color: var(--accent); } /* a project filter is on (row closed) */
     .filter-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
@@ -3033,7 +3061,7 @@ class TopicBoard extends LitElement {
       /* The room below the last card lets it scroll up the screen, but never so far that what's left of it
          is hidden under the top bar: at most nine tenths of the window below the bar (--bar-h, see barHeight), less
          main's 14px gap before #bottom-space. */
-      .card > .focus-lines { --bar-w: 4.5px; --bar-gap: 1px; } /* 7px to the window's edge: a slim pill in it (over the eye's outline) */
+      .card > .focus-lines { --bar-w: 4.5px; --bar-gap: 1px; } /* 7px to the window's edge: a slim pill in it (over the busy-card outline) */
       :host { padding: 0 7px min(70vh, calc((100vh - var(--bar-h, 0px)) * .9 - 14px)); overflow-x: clip; } /* the teeth would poke past the window's edge */
       .bar { margin: 0 -7px; padding: 10px 7px; gap: 4px; }
       .bar h1 { margin-right: 4px; }
@@ -3080,7 +3108,7 @@ class TopicBoard extends LitElement {
       .filter-x:hover { background: var(--card); color: var(--fg); }
       .filter-x .msym { font-size: 20px; }
       /* The Dismissed page says so: its name in the bar (in place of the board's), and every card on it has a
-         thick dashed border (not the eye's thin dashed outline around busy cards). */
+         thick dashed border (not the thin dashed busy-card outline). */
       .bar:has(.page-title) .board-title { display: none; }
       .page-title { font-size: 17px; gap: 7px; min-width: 0; white-space: nowrap; overflow: hidden; }
       .page-title-icon { display: flex; flex: none; }

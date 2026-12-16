@@ -12,6 +12,9 @@
 //        --done [R]    you've done what was asked and nothing needs the user: proposes dismissal (R: why)
 //        --needs-you ASK   you're blocked on the user — ASK says plainly what you need (a question, a choice, a review)
 //        --working W   a check-in: you're still on it (W: what you're doing); follow up when finished
+//        --resurface | --stay-dismissed   required on a dismissed card (the user used Send & dismiss, say): is this update
+//                      worth their attention (a surprise, a question, something they asked to hear)? --resurface brings
+//                      the card back (with --done it comes back marked done); --stay-dismissed leaves it gone.
 //        --body B      required while a summary is pending (the user pressed Summarize while you were working):
 //                      B is the card rewritten with the whole thread, this reply included; the thread before it folds
 //                      away. It stays required until you reply without --working.
@@ -293,7 +296,8 @@ switch (cmd) {
       console.error('board reply: say where the card stands — exactly one of --done [reason], --needs-you "<what you need from the user>", --working <what>');
       process.exit(2);
     }
-    await post(`/api/agent/reply/${rest[0]}`, { text: rest.slice(1).join(' '), working: o.working, needs: o['needs-you'], ...(o.body !== undefined && { body: String(o.body) }) });
+    await post(`/api/agent/reply/${rest[0]}`, { text: rest.slice(1).join(' '), working: o.working, needs: o['needs-you'], ...(o.body !== undefined && { body: String(o.body) }),
+      ...(o.resurface !== undefined && { resurface: true }), ...(o['stay-dismissed'] !== undefined && { resurface: false }) });
     if (o.done !== undefined) await post(`/api/agent/propose/${rest[0]}`, { dismiss: true, reason: o.done === true ? 'Done.' : o.done });
     break;
   }

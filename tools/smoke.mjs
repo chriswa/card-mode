@@ -246,6 +246,13 @@ try {
   const sd = await (await post('/api/user/new', { text: 'just do it', agent: 'bob', dismiss: true })).json();
   ok((await card(sd.id))?.dismissed, 'Start & dismiss puts the card away at once');
   ok(board('bob', 'inbox').includes('new-topic-and-dismiss'), '…and the agent hears it as new-topic-and-dismiss');
+  // Updating a dismissed card: the agent must say whether it's worth the user's attention
+  ok(board('bob', 'reply', sd.id, 'done it', '--working', 'x')?.failed, 'a reply on a dismissed card must say --resurface or --stay-dismissed');
+  ok(!board('bob', 'reply', sd.id, 'routine', '--working', 'x', '--stay-dismissed')?.failed && (await card(sd.id))?.dismissed, '--stay-dismissed leaves it dismissed');
+  ok(board('bob', 'reply', sd.id, 'q', '--needs-you', 'A or B?', '--stay-dismissed')?.failed, '…but not with --needs-you');
+  ok(!board('bob', 'reply', sd.id, 'all done, and a surprise', '--done', 'done', '--resurface')?.failed, '--resurface is accepted');
+  const resurfaced = await card(sd.id);
+  ok(!resurfaced?.dismissed && resurfaced?.dismissProposal, '--resurface brings it back, with --done marked done');
 
   // A resumed session finds its agent again (the hooks module asks; see hooks/register.ts rejoin)
   const reg = (name, color, session) => execFileSync(process.execPath, [path.join(ROOT, 'tools/board.mjs'), 'register', '--name', name, '--color', color],

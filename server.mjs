@@ -413,7 +413,14 @@ const agent = {
   // While a summary is asked for (`summarizing`), every reply also rewrites the card (`body`): the thread up
   // to just before the reply folds into it, the reply stays below it. The ask holds until a reply that isn't
   // a check-in (`working`): a summary asked for mid-work is kept current until the work is done.
-  reply(c, { text, working, needs, body }) {
+  // On a dismissed card (Send & dismiss above all: "just do it, unless something needs me") the agent must say
+  // whether this update is worth the user's attention (`resurface`): yes brings the card back, no leaves it
+  // dismissed. Never defaulted. Needing the user always counts as yes.
+  reply(c, { text, working, needs, body, resurface }) {
+    if (c.dismissed && typeof resurface !== 'boolean') {
+      throw new BadRequest('this card is dismissed: say whether this update is worth the user\'s attention: --resurface (a surprise, a question, or something they asked to hear: the card comes back) or --stay-dismissed (it stays gone)');
+    }
+    if (c.dismissed && needs && resurface === false) throw new BadRequest('--needs-you on a dismissed card brings it back: use --resurface');
     if (c.summarizing && (body === undefined || body === null || body === '')) {
       throw new BadRequest('this card has a summary pending: reply with --body "<the card rewritten with the whole thread, this reply included>"');
     }
@@ -422,9 +429,7 @@ const agent = {
     c.waiting = unread(c);
     c.working = working || null;
     c.needs = needs ? String(needs) : null;
-    // Blocked on the user, on a card they dismissed (Send & dismiss: "just do it, unless something needs me"):
-    // it comes back, or the ask sits unseen in Dismissed while the agent waits.
-    if (c.needs && c.dismissed) { c.dismissed = false; c.dismissProposal = null; note(`revived ${c.id}: ${c.agent} needs the user on a dismissed card`); }
+    if (c.dismissed && resurface) { c.dismissed = false; c.dismissProposal = null; note(`resurfaced ${c.id}: ${c.agent}'s update on a dismissed card`); }
   },
   working(c, { text }) { c.working = text || null; },
   // Bring a dismissed card back (the user asked for it later, e.g. "bring this back after X").

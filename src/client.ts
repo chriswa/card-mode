@@ -2660,8 +2660,8 @@ class TopicBoard extends LitElement {
        summarizing. A card it raised and left with you (an update, a question) stays at full strength. */
     :is(main, .peek-main) > .card.busy:not(.proposed), :is(main, .peek-main) > .card.summarizing {
       background-color: color-mix(in srgb, var(--card-tint, var(--card)) 45%, var(--bg));
-      border-color: color-mix(in srgb, var(--line) 45%, var(--bg)); }
-    :is(main, .peek-main) > .card.busy:not(.proposed) > *, :is(main, .peek-main) > .card.summarizing > * { opacity: .45; }
+      border-color: transparent; outline: 4px dotted color-mix(in srgb, var(--accent) 80%, var(--bg)); outline-offset: -4px; } /* a thick dotted border in the agent's colour, drawn over the solid one so nothing shifts */
+    :is(main, .peek-main) > .card.busy:not(.proposed) > *, :is(main, .peek-main) > .card.summarizing > * { opacity: .72; } /* the background dims fully (above); the text only a little, so it stays readable */
     /* Settings → Outline busy cards: no dimming, a dashed outline instead, so a busy card stays easy to read. */
     :is(main, .peek-main).undim > .card.busy:not(.proposed), :is(main, .peek-main).undim > .card.summarizing { background-color: var(--card-tint, var(--card)); border-color: var(--line); outline: 1.5px dashed var(--muted); outline-offset: 3px; }
     :is(main, .peek-main).undim > .card.busy:not(.proposed) > *, :is(main, .peek-main).undim > .card.summarizing > * { opacity: 1; }

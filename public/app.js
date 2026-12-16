@@ -1448,7 +1448,7 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
     .card { border: 1.5px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--card-tint, var(--card)); }
     /* Blocked on the user: a bar down the left edge. Being worked on: quieter. */
     /* Blocked on the user: the card's outline and its reply box light up, inviting the reply. */
-    .card.turn { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+    .card.turn, .card.proposed { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); } /* a proposed dismissal waits on the user too */
     .card.turn .reply textarea { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
     /* Only cards waiting on the user are at full strength (and whichever one is focused). */
     /* Dimming fades the card's contents and blends its colours toward the page, but the card itself stays opaque,
@@ -1473,7 +1473,7 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
     .card > .focus-lines::before, .card > .focus-lines::after { content: ''; position: absolute; top: 0; bottom: 0; width: var(--bar-w);
       border-radius: 10px; box-sizing: border-box; border: 1.5px solid var(--line); background-color: var(--card-tint, var(--card));
       transition: background-color .6s, border-color .6s; }
-    .card.turn > .focus-lines::before, .card.turn > .focus-lines::after { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); } /* the card's own border */
+    :is(.card.turn, .card.proposed) > .focus-lines::before, :is(.card.turn, .card.proposed) > .focus-lines::after { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); } /* the card's own border */
     .card > .focus-lines::before { left: 0; } .card > .focus-lines::after { right: 0; }
     .card > .focus-lines.fading::before, .card > .focus-lines.fading::after { background-color: transparent; border-color: transparent; }
     /* Focused (hovered or typed in): a column of triangles down each side, pointing in. */

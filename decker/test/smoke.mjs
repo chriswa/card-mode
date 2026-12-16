@@ -181,8 +181,22 @@ try {
   ok(await until(() => told(fourth), QUIET - 300) && JSON.parse(board(null, 'user', 'read', third)).dismissed !== true, 'skip: the next card comes, the skipped one stays open');
   say(`dismiss ${fourth} too`);
   const timesTold = (id) => stamped.filter(([, l]) => l.includes(`News on ${id}.`)).length;
+  // One queue: "next" moved on from Low without dealing with it, so it went to the back, ahead of the skipped card.
+  ok(await until(() => timesTold(low) === 2, QUIET), 'the next card is the head of the queue, though the user heard it before (one they moved on from with "next")');
+  ok(prompts().some((p) => p.includes(`card ${low}`) && p.includes('still open: the user heard it earlier') && p.includes('open with "Coming back to"')), '…with the model told to open with "Coming back to" and what they heard');
+  say(`dismiss ${low} as well`);
   ok(await until(() => timesTold(third) === 2, QUIET), '…and once the others are done, the skipped card comes back');
-  ok(prompts().some((p) => p.includes(`card ${third}`) && p.includes('that the user skipped earlier') && p.includes('open with "Coming back to"')), '…with the model told to open with "Coming back to" and what they heard');
+  // "Next" takes the head of the queue, heard before or not (it once said nothing was waiting, with a heard card open).
+  const fifth = board('alice', 'create', '--title', 'Fifth', '--done', 'finished', '--priority', '5');
+  await sleep(500);
+  say('next');
+  ok(await until(() => timesTold(fifth) === 1, QUIET), '"next": the new card, the one the user was on going to the back');
+  say('next');
+  ok(await until(() => timesTold(third) === 3, QUIET), '"next" again: the card they heard before, at the head now, told again');
+  ok(prompts().filter((p) => p.includes('THE USER SAYS: next') && p.includes(`card ${third}`)).at(-1)?.includes('open with "Coming back to"'), '…opening with "Coming back to"');
+  say(`dismiss ${fifth} quietly`); // another card than the one being talked about: no moving on
+  await until(() => prompts().some((p) => p.includes(`dismiss ${fifth}`)));
+  await sleep(QUIET);
   // Snooze: hidden from list_cards, back as news when it wakes.
   say(`snooze ${third}`);
   ok(await until(() => out.includes('Decker: Snoozed it.')) && JSON.parse(board(null, 'user', 'read', third)).snoozedUntil, 'snooze: the card is snoozed');
@@ -190,7 +204,7 @@ try {
   await until(() => prompts().some((p) => p.startsWith('TOOL RESULTS') && p.includes('list_cards')));
   const listed = prompts().filter((p) => p.startsWith('TOOL RESULTS') && p.includes('list_cards')).at(-1);
   ok(listed && !listed.includes(third), '…left out of list_cards');
-  ok(await until(() => timesTold(third) === 3, 8000) && prompts().some((p) => p.includes(`card ${third}`) && p.includes('back from snooze')), '…and when it wakes, it is news again');
+  ok(await until(() => timesTold(third) === 4, 8000) && prompts().some((p) => p.includes(`card ${third}`) && p.includes('back from snooze')), '…and when it wakes, it is news again');
   // More details: a question to the agent, off the card; its answer is said in its part.
   const threadLen = JSON.parse(board(null, 'user', 'read', third)).thread.length;
   say(`tell me more about ${third}`);
@@ -200,6 +214,20 @@ try {
   ok(JSON.parse(board(null, 'user', 'read', third)).thread.length === threadLen, '…the card thread untouched');
   board('alice', 'message', 'decker', 'It was trickier than it looked.');
   ok(await until(() => out.includes('Alice: Alice says: It was trickier than it looked.')), "…and the agent's answer is said in its part");
+  // Each way of moving the card forward: a short confirmation, then the next card in the queue, unasked.
+  const ca = board('alice', 'create', '--title', 'Queue A', '--done', 'finished', '--priority', '5');
+  const cb = board('alice', 'create', '--title', 'Queue B', '--done', 'finished', '--priority', '5');
+  const cc = board('alice', 'create', '--title', 'Queue C', '--done', 'finished', '--priority', '5');
+  await sleep(800);
+  const after = (said, id, n) => until(() => { const i = stamped.findLastIndex(([, l]) => l.includes(said)); return i >= 0 && timesTold(id) === n && stamped.findLastIndex(([, l]) => l.includes(`News on ${id}.`)) > i; }, QUIET + 2000);
+  say(`summarize ${third}`);
+  ok(await after('Asked Alice to summarize it.', ca, 1), 'summarize: confirmed, then the next card, without "next"');
+  say(`tell alice go with b on ${ca}`);
+  ok(await after('Told Alice.', cb, 1), 'reply: confirmed, then the next card');
+  say(`skip ${cb}`);
+  ok(await after('Skipped it.', cc, 1), 'skip: confirmed, then the next card');
+  say(`dismiss ${cc} for good`);
+  ok(await after('Dismissed the last one.', cb, 2), 'dismiss: confirmed, then the next card (the skipped one; the summarized one is with its agent)');
 } finally {
   decker?.kill();
   server.kill();

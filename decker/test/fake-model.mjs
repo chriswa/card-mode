@@ -16,6 +16,7 @@ if (p.startsWith('DONE: dismissed') && p.includes('TOOL RESULTS')) reply = { too
 else if (p.startsWith('NOTHING YOU SAID WAS SPOKEN')) reply = { tools: [], say: [{ from: 'decker', text: 'That was not done.' }] };
 else if (asked?.[1] === 'dismiss') reply = { tools: [{ tool: 'dismiss', card: asked[2] }, { tool: 'list_cards' }], say: [] }; // an action beside a lookup, as Sonnet did on c2174
 else if (asked) reply = { tools: [], say: [{ from: 'decker', text: 'Dismissed it.' }] }; // a confirmation with nothing behind it
+else if (on('summarize')) reply = { tools: [{ tool: 'summarize', card: on('summarize') }], say: [{ from: 'decker', text: 'Asked Alice to summarize it.' }] };
 else if (on('skip')) reply = { tools: [{ tool: 'skip', card: on('skip') }], say: [{ from: 'decker', text: 'Skipped it.' }] };
 else if (on('snooze')) reply = { tools: [{ tool: 'snooze', card: on('snooze'), until: new Date(Date.now() + 3000).toISOString() }], say: [{ from: 'decker', text: 'Snoozed it.' }] };
 else if (on('tell me more about')) reply = { tools: [{ tool: 'ask_agent', card: on('tell me more about'), text: 'What else is there?' }], say: [{ from: 'decker', text: 'Asked Alice.' }] };

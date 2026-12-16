@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { spoken, speechParts, joined, heardOf } from '../speech.mjs';
 import { parseReply, check, unbacked, optionMenu, snoozeUntil } from '../decker.mjs';
 import { renderTurn } from '../prompt.mjs';
-import { classify, fromBoard, stances } from '../news.mjs';
+import { classify, fromBoard, stances, syncQueue } from '../news.mjs';
 
 test('spoken: markdown becomes plain sentences', () => {
   assert.equal(spoken('# Title\n- **bold** item\n- see [the docs](https://x.y) and `code`'), 'Title. bold item. see the docs and code');
@@ -48,7 +48,7 @@ test('unbacked: a confirmation needs an action this turn', () => {
   assert.deepEqual(unbacked([{ from: 'decker', text: 'Dismissed the last one. Next is Marlow.' }], []), [{ said: 'Dismissed the last one.', needs: 'dismiss' }]);
   assert.deepEqual(unbacked([{ from: 'decker', text: 'Dismissed the last one.' }], [{ tool: 'dismiss', card: 'c1' }]), []);
   assert.deepEqual(unbacked([{ text: 'Told Juniper. Dismissed it.' }], [{ tool: 'reply', card: 'c1', dismiss: true }]), []);
-  assert.equal(unbacked([{ text: 'Okay. Told Marlow.' }], [])[0].needs, 'reply, new_topic or ask_agent');
+  assert.equal(unbacked([{ text: 'Okay. Told Marlow.' }], [])[0].needs, 'reply, new_topic, ask_agent or summarize');
   assert.deepEqual(unbacked([{ text: 'Welcome back. I told Wren about it, and Juniper\'s card is dismissed. I have not dismissed the other.' }], []), [], 'recaps and denials are not confirmations');
   assert.deepEqual(unbacked([{ from: 'wren', text: 'Dismissed the old plan.' }], []), [], "an agent's own words are its own");
 });
@@ -135,4 +135,28 @@ test('optionMenu: Decker never reads out the user\'s choices unless asked', () =
   assert.equal(optionMenu([{ from: 'decker', text: 'Dismiss it?' }], []), null);
   assert.equal(optionMenu([{ from: 'decker', text: 'You can reply or skip it.' }], []), null); // two is not a menu
   assert.equal(optionMenu([{ from: 'juniper', text: 'Dismiss, reply, or skip: your call.' }], []), null); // an agent's own words
+});
+
+test('the queue: open cards waiting on the user, by priority; newcomers slot in; skip to the back; answered and snoozed leave', () => {
+  const card = (id, priority, x = {}) => ({ id, priority, thread: [], needs: x.working || x.waiting ? undefined : 'Ok?', ...x });
+  let cards = [card('c1', 5), card('c2', 4), card('c3', 5), card('c4', 6, { working: 'busy' }), card('c5', 5, { snooze: { until: new Date(Date.now() + 60000).toISOString() } })];
+  const st = () => ({ cards, order: cards.map((c) => c.id) });
+  const prio = new Map(), skipped = new Set();
+  let q = syncQueue([], prio, st(), undefined, skipped);
+  assert.deepEqual(q, ['c2', 'c1', 'c3'], 'priority, then reading order; working and snoozed cards are not in it');
+  q = [...q.filter((x) => x !== 'c2'), 'c2']; skipped.add('c2'); // skip c2
+  assert.deepEqual(syncQueue(q, prio, st(), undefined, skipped), ['c1', 'c3', 'c2'], 'a skipped card stays at the back');
+  cards = [...cards, card('c6', 5), card('c7', 3)];
+  q = syncQueue(q, prio, st(), undefined, skipped);
+  assert.deepEqual(q, ['c7', 'c1', 'c3', 'c6', 'c2'], 'newcomers slot in by priority, after the cards of their own priority, ahead of skipped ones');
+  cards = cards.map((c) => c.id === 'c4' ? card('c4', 6) : c.id === 'c1' ? card('c1', 5, { waiting: true }) : c);
+  q = syncQueue(q, prio, st(), undefined, skipped);
+  assert.deepEqual(q, ['c7', 'c3', 'c6', 'c4', 'c2'], 'a replied card leaves; a card the agent hands over joins by priority');
+  cards = cards.map((c) => c.id === 'c1' ? card('c1', 5) : c.id === 'c5' ? card('c5', 5) : c);
+  q = syncQueue(q, prio, st(), undefined, skipped);
+  assert.deepEqual(q, ['c7', 'c3', 'c6', 'c1', 'c5', 'c4', 'c2'], 'handed back, and woken from snooze: in again by priority');
+  cards = cards.map((c) => c.id === 'c4' ? card('c4', 2) : c);
+  assert.deepEqual(syncQueue(q, prio, st(), undefined, skipped), ['c4', 'c7', 'c3', 'c6', 'c1', 'c5', 'c2'], "the user's new priority slots it again");
+  cards = cards.filter((c) => c.id !== 'c7');
+  assert.ok(!syncQueue(q, prio, st(), undefined, skipped).includes('c7'), 'a dismissed card leaves');
 });

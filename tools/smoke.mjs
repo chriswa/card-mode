@@ -10,7 +10,16 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = 48299;
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'card-mode-smoke-'));
-const env = { ...process.env, BOARD_PORT: String(PORT), BOARD_DATA: DATA, CLAUDE_SESSION_ID: '', CLAUDE_CODE_SESSION_ID: '', BOARD_ASKING_LAPSE_MS: '1500' }; // several test agents from one session: no renames
+// The board names agents it starts with Claude; here a stand-in answers with the next line of $DATA/names (empty:
+// no answer) and logs each prompt to names.log.
+const NAMES = path.join(DATA, 'names');
+fs.writeFileSync(path.join(DATA, 'namer'), `#!${process.execPath}
+const fs = require('fs'), f = ${JSON.stringify(NAMES)};
+fs.appendFileSync(f + '.log', JSON.stringify(process.argv[2]) + '\\n');
+const l = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split('\\n').filter(Boolean) : [];
+console.log(l.shift() ?? ''); fs.writeFileSync(f, l.join('\\n'));
+`, { mode: 0o755 });
+const env = { ...process.env, BOARD_PORT: String(PORT), BOARD_DATA: DATA, CLAUDE_SESSION_ID: '', CLAUDE_CODE_SESSION_ID: '', BOARD_ASKING_LAPSE_MS: '1500', BOARD_NAME_CMD: path.join(DATA, 'namer') }; // several test agents from one session: no renames
 const base = `http://127.0.0.1:${PORT}`;
 let failures = 0;
 const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); if (!cond) failures++; };
@@ -287,6 +296,14 @@ console.log('started fake');
   ok((await fetch(base + '/api/user/spawn', { method: 'POST', body: JSON.stringify({ dir: projDir }) })).status === 401, 'spawning needs the token');
   ok((await post('/api/user/spawn', { dir: path.join(projDir, 'nope') })).status === 400, 'spawning in a missing directory is refused');
   ok((await post('/api/user/spawn', { dir: projDir, name: '../x' })).status === 400, '…and an odd agent name');
+  // An agent started without a name is named by the board: Claude (here the stand-in) is given every name in use,
+  // and a name already taken is asked for again, then a fixed list takes over.
+  fs.writeFileSync(NAMES, 'alice\nZephyrine\n');
+  const named = await (await post('/api/user/spawn', { dir: path.join(projDir, 'alpha'), permissionMode: 'default' })).json();
+  const namePrompts = fs.readFileSync(NAMES + '.log', 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  ok(named.name === 'Zephyrine' && lastSpawn().join(' ').includes('--name Zephyrine'), 'an unnamed agent is named by the board and started with --name');
+  ok(namePrompts.length === 2 && /alice, bob/.test(namePrompts[0]) && namePrompts[1].includes('alice'), '…Claude was given every name in use, and asked again when it picked a taken one');
+  ok((await (await post('/api/user/spawn', { dir: path.join(projDir, 'alpha'), permissionMode: 'default' })).json()).name === 'Juniper', '…and with no usable answer, a free name from the fixed list');
   // Decker's 'default' mode: the user's own (the form's last choice), bypassPermissions until the form is used.
   ok((await post('/api/user/spawn', { dir: path.join(projDir, 'alpha'), permissionMode: 'default' })).status === 200 && lastSpawn().slice(-2).join(' ') === '--permission-mode bypassPermissions', "spawning in the user's default mode: bypassPermissions before the form has chosen one");
   const sp = await post('/api/user/spawn', { dir: path.join(projDir, 'alpha'), name: 'Nova' });

@@ -23,8 +23,9 @@ spawn --dir <dir> [--project <name>] [--name <agent>] [--fork <claude-session-id
 - `--dir`: the directory the session runs in (absolute; the board has checked
   it exists).
 - `--project`: the board project the agent should register under.
-- `--name`: the agent's name, if the user gave one; without it the agent picks
-  its own.
+- `--name`: the agent's name: the user's, or one the board picked (with Claude, to
+  sound like no name in use) when they left it blank. The board always passes it; a
+  spawner should still cope without it (the agent then picks its own).
 - `--fork`: start from a copy of this Claude session's conversation
   (`claude --resume <id> --fork-session`) instead of a fresh one.
 - `--permission-mode`: Claude Code's permission mode for the session

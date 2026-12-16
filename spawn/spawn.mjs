@@ -100,12 +100,11 @@ function firstPrompt({ name, project, fork }) {
   const who = `${name ? `as ${name}` : 'under a name of your own'}${project ? `, project ${project}` : ''}`;
   if (fork) {
     return `/card-mode You are a fork: the conversation above is another board agent's, copied into this new session. ` +
-      `You are a new agent, not that one. Register ${who} (a name no agent on the board has, in any project: board agents lists them; run board register ` +
+      `You are a new agent, not that one. Register ${who} (a name no agent on the board has; run board register ` +
       `without --agent and without BOARD_AGENT, or you would rename the agent you were forked from), leave the other ` +
       `agent's cards and listener to it, then give the user your link and listen for them on the board.`;
   }
-  // Unnamed, it must not take a name in use anywhere on the board (the board refuses a connected agent's name anyway).
-  return `/card-mode Register ${who}.${name ? '' : ' Run board agents first and pick a name no agent on the board has, in any project.'}`;
+  return `/card-mode Register ${who}.`;
 }
 
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30);

@@ -47,7 +47,7 @@ under a new name. Skip to giving the link and muting.
 
 Use the name the user already knows you by:
 - Otherwise a distinctive two- or three-syllable name not already on the board
-  (`board agents` lists every agent, in every project).
+  (`board cards` lists every card with its `agent`).
 
 ```bash
 board register --name <Name> --color blue|green|purple|orange|pink|teal [--icon <64x64.png>] [--project <project>]

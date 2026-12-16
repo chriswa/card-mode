@@ -525,26 +525,64 @@ function drawIcons() {
   }
 }
 function drawIcon(title) {
-  const cmd = findClaude();
-  if (!cmd) return Promise.resolve(null);
   const prompt = 'Draw a small pictogram that depicts the subject of a card titled: ' + JSON.stringify(title) +
     '. Reply with only one <svg> element (viewBox="0 0 24 24", at most 6 shapes, no text, no script, no external ' +
     'references). Monochrome: every shape solid black (fill="#000" or stroke="#000"), on a transparent background, ' +
     'one bold silhouette that reads at 24px; use gaps or strokes, not a second colour, for detail.';
-  const file = path.join(os.tmpdir(), `card-mode-icon-${crypto.randomUUID()}.txt`);
+  return askClaude(prompt, 'card-mode-icon').then((text) => (text == null ? null : safeSvg(text)));
+}
+// One quick question to Claude (haiku): its reply's text, or null if there's no Claude or it failed. `cmd`: a
+// stand-in given the prompt as its one argument (tests).
+function askClaude(prompt, tag, cmd) {
+  if (cmd) return new Promise((resolve) => execFile(cmd, [prompt], { timeout: 60000 }, (err, stdout) => resolve(err ? null : String(stdout))));
+  cmd = findClaude();
+  if (!cmd) return Promise.resolve(null);
+  const file = path.join(os.tmpdir(), `card-mode-ask-${crypto.randomUUID()}.txt`);
   fs.writeFileSync(file, prompt);
   const args = cmd.endsWith('claude-print-daemon')
-    ? ['ask', '--tag', 'card-mode-icon', '-m', 'haiku', '--no-thinking', file]
-    : ['-p', '--model', 'haiku', '--output-format', 'json', fs.readFileSync(file, 'utf8')];
+    ? ['ask', '--tag', tag, '-m', 'haiku', '--no-thinking', file]
+    : ['-p', '--model', 'haiku', '--output-format', 'json', prompt];
   return new Promise((resolve) => {
     execFile(cmd, args, { timeout: 60000, maxBuffer: 1 << 20 }, (err, stdout) => {
       fs.rmSync(file, { force: true });
       if (err) return resolve(null);
       let text = stdout;
       try { text = JSON.parse(stdout).result ?? stdout; } catch {}
-      resolve(safeSvg(text));
+      resolve(String(text));
     });
   });
+}
+
+// ---------- naming new agents ----------
+// An agent the board starts without a name gets one here, so names stay unique without the agent looking: Claude
+// picks one word that sounds like no name the board knows (Decker says them aloud): every agent in every project,
+// the spawner's sessions (spawned.json) and agents named on cards (so a recently forgotten one isn't reused).
+// Checked; asked once more; then the first free one of a fixed list. BOARD_NAME_CMD stands in for Claude (tests).
+const FALLBACK_NAMES = ['Juniper', 'Marlow', 'Tobias', 'Odessa', 'Kestrel', 'Ignatius', 'Delphine', 'Barnaby', 'Saffron', 'Lazarus', 'Winona', 'Fitzgerald'];
+function namesInUse() {
+  const used = new Set();
+  for (const [k, a] of Object.entries(state.agents)) { used.add(k); if (a.name) used.add(String(a.name).toLowerCase()); }
+  for (const c of state.cards) if (c.agent) used.add(String(c.agent).toLowerCase());
+  try { for (const e of JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'spawned.json'), 'utf8'))) if (e?.name) used.add(String(e.name).toLowerCase()); } catch {}
+  return used;
+}
+async function pickName() {
+  const used = namesInUse();
+  const free = (n) => /^[A-Z][a-z]{2,13}$/.test(n) && !used.has(n.toLowerCase());
+  const tried = [];
+  for (let i = 0; i < 2; i++) {
+    const prompt = 'Name a new AI coding agent. A voice assistant says these names aloud, so the new one must be easy to tell ' +
+      'apart by ear from every name already in use: not the same, and not sounding like, rhyming with or starting with ' +
+      `the same sound as any of these: ${[...used].sort().join(', ') || '(none yet)'}${tried.length ? `, ${tried.join(', ')}` : ''}. ` +
+      'One word, two or three syllables, a person-like name of either gender, easy to say and spell. Reply with only the name.';
+    const reply = await askClaude(prompt, 'card-mode-name', process.env.BOARD_NAME_CMD);
+    const word = String(reply ?? '').trim().replace(/^["'*`]+|["'*`.!]+$/g, '');
+    const n = word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+    if (free(n)) return n;
+    if (word) tried.push(word.slice(0, 30));
+  }
+  for (const n of FALLBACK_NAMES) if (free(n)) return n;
+  for (let i = 2; ; i++) if (!used.has(`agent${i}`)) return `Agent${i}`;
 }
 
 // The first <svg> in some text, if it's small and can't run or fetch anything; else null.
@@ -785,7 +823,7 @@ const server = http.createServer(async (req, res) => {
       // Start a new agent (the New agent form), or fork one (`fork`: the agent's key; its session, directory and
       // project are used). Runs the spawner (runSpawner) and says how it went.
       if (parts[2] === 'spawn') {
-        const name = b.name ? String(b.name).trim() : '';
+        let name = b.name ? String(b.name).trim() : '';
         if (name && !/^[A-Za-z][A-Za-z0-9 _-]{0,29}$/.test(name)) return json(res, 400, { error: 'an agent name is letters, digits, spaces, - or _ (up to 30), starting with a letter' });
         let dir, project = b.project ? String(b.project).trim() : '', fork;
         if (project && !/^[\w. -]{1,40}$/.test(project)) return json(res, 400, { error: 'a project name is letters, digits, spaces, ., - or _ (up to 40)' });
@@ -808,6 +846,7 @@ const server = http.createServer(async (req, res) => {
         // last choice (config.json `spawnMode`, '' for Claude Code's), bypassPermissions until the form has been used.
         const asked = b.permissionMode === 'default' ? (typeof config.spawnMode === 'string' ? config.spawnMode : 'bypassPermissions') : b.permissionMode;
         const mode = MODES.includes(asked) ? asked : undefined;
+        if (!name) name = await pickName(); // never left to the agent: the board knows every name in use
         const args = ['--dir', dir, ...(project ? ['--project', project] : []), ...(name ? ['--name', name] : []), ...(fork ? ['--fork', fork] : []), ...(mode ? ['--permission-mode', mode] : [])];
         const r = await runSpawner(args, dir);
         note(`spawn ${r.ok ? 'started' : 'failed'}: ${args.join(' ')}${r.ok ? (r.output ? ` (${r.output.split('\n')[0]})` : '') : `: ${r.error}`}`);
@@ -815,7 +854,7 @@ const server = http.createServer(async (req, res) => {
         if (b.permissionMode !== 'default' && config.spawnMode !== (mode ?? '')) { config.spawnMode = mode ?? ''; fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 1) + '\n'); }
         // A new project's directory is the one it was started in.
         if (project && !state.projects?.[project]?.dir) { state.projects ??= {}; state.projects[project] = { ...state.projects[project], name: project, dir }; changed(); }
-        return json(res, 200, { ok: true, output: r.output, permissionMode: mode ?? null });
+        return json(res, 200, { ok: true, output: r.output, name, permissionMode: mode ?? null });
       }
       if (parts[2] === 'restamp') { // draw this card's stamp again (the user clicked it)
         const c = card(parts[3]);

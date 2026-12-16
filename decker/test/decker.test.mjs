@@ -2,9 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spoken, speechParts, joined, heardOf } from '../speech.mjs';
-import { parseReply, check, unbacked, optionMenu, snoozeUntil } from '../decker.mjs';
+import { parseReply, check, unbacked, optionMenu, snoozeUntil, Decker } from '../decker.mjs';
 import { renderTurn } from '../prompt.mjs';
-import { classify, fromBoard, stances, syncQueue } from '../news.mjs';
+import { classify, fromBoard, stances, queueOrder } from '../news.mjs';
 
 test('spoken: markdown becomes plain sentences', () => {
   assert.equal(spoken('# Title\n- **bold** item\n- see [the docs](https://x.y) and `code`'), 'Title. bold item. see the docs and code');
@@ -137,26 +137,69 @@ test('optionMenu: Decker never reads out the user\'s choices unless asked', () =
   assert.equal(optionMenu([{ from: 'juniper', text: 'Dismiss, reply, or skip: your call.' }], []), null); // an agent's own words
 });
 
-test('the queue: open cards waiting on the user, by priority; newcomers slot in; skip to the back; answered and snoozed leave', () => {
-  const card = (id, priority, x = {}) => ({ id, priority, thread: [], needs: x.working || x.waiting ? undefined : 'Ok?', ...x });
-  let cards = [card('c1', 5), card('c2', 4), card('c3', 5), card('c4', 6, { working: 'busy' }), card('c5', 5, { snooze: { until: new Date(Date.now() + 60000).toISOString() } })];
-  const st = () => ({ cards, order: cards.map((c) => c.id) });
-  const prio = new Map(), skipped = new Set();
-  let q = syncQueue([], prio, st(), undefined, skipped);
-  assert.deepEqual(q, ['c2', 'c1', 'c3'], 'priority, then reading order; working and snoozed cards are not in it');
-  q = [...q.filter((x) => x !== 'c2'), 'c2']; skipped.add('c2'); // skip c2
-  assert.deepEqual(syncQueue(q, prio, st(), undefined, skipped), ['c1', 'c3', 'c2'], 'a skipped card stays at the back');
-  cards = [...cards, card('c6', 5), card('c7', 3)];
-  q = syncQueue(q, prio, st(), undefined, skipped);
-  assert.deepEqual(q, ['c7', 'c1', 'c3', 'c6', 'c2'], 'newcomers slot in by priority, after the cards of their own priority, ahead of skipped ones');
-  cards = cards.map((c) => c.id === 'c4' ? card('c4', 6) : c.id === 'c1' ? card('c1', 5, { waiting: true }) : c);
-  q = syncQueue(q, prio, st(), undefined, skipped);
-  assert.deepEqual(q, ['c7', 'c3', 'c6', 'c4', 'c2'], 'a replied card leaves; a card the agent hands over joins by priority');
-  cards = cards.map((c) => c.id === 'c1' ? card('c1', 5) : c.id === 'c5' ? card('c5', 5) : c);
-  q = syncQueue(q, prio, st(), undefined, skipped);
-  assert.deepEqual(q, ['c7', 'c3', 'c6', 'c1', 'c5', 'c4', 'c2'], 'handed back, and woken from snooze: in again by priority');
-  cards = cards.map((c) => c.id === 'c4' ? card('c4', 2) : c);
-  assert.deepEqual(syncQueue(q, prio, st(), undefined, skipped), ['c4', 'c7', 'c3', 'c6', 'c1', 'c5', 'c2'], "the user's new priority slots it again");
-  cards = cards.filter((c) => c.id !== 'c7');
-  assert.ok(!syncQueue(q, prio, st(), undefined, skipped).includes('c7'), 'a dismissed card leaves');
+const qcard = (id, priority = 5, x = {}) => ({ id, priority, title: id, agent: 'a', thread: [], needs: x.working || x.waiting ? undefined : 'Ok?', ...x });
+const qstate = (cards) => ({ cards, order: cards.map((c) => c.id), agents: { a: { name: 'A' } } });
+
+test('queueOrder: by priority then reading order; skipped cards behind, by priority then oldest skip; working, answered and snoozed out', () => {
+  const later = new Date(Date.now() + 60000).toISOString();
+  const cards = [qcard('c1'), qcard('c2', 4), qcard('c3'), qcard('c4', 6, { working: 'x' }), qcard('c5', 5, { snooze: { until: later } }), qcard('c6', 5, { waiting: true })];
+  assert.deepEqual(queueOrder(qstate(cards)), ['c2', 'c1', 'c3']);
+  assert.deepEqual(queueOrder(qstate(cards), new Map([['c2', 1]])), ['c1', 'c3', 'c2'], 'a skipped card behind every other');
+  const more = [...cards, qcard('c7', 7), qcard('c8', 3)];
+  assert.deepEqual(queueOrder(qstate(more), new Map([['c2', 1]])), ['c8', 'c1', 'c3', 'c7', 'c2'], 'new cards, even low priority ones, ahead of skipped ones');
+  assert.deepEqual(queueOrder(qstate(cards), new Map([['c3', 1], ['c1', 2]])), ['c2', 'c3', 'c1'], 'skipped: oldest skip first');
+});
+
+// Decker's own queue rules, on a stub (no board, no model: busy, so nothing runs a turn).
+const mkDecker = (files = { log() {} }, o = {}) => { const d = new Decker({ board: {}, speaker: {}, model: {}, files, settleMs: 0, ...o }); d.busy = true; return d; };
+const take = (d, state, o = { next: true }) => { const r = d.release(state, o); const id = r.lines[0]?.match(/card (c\d+)/)?.[1]; if (id) d.heardCard(id); return { id, notes: r.notes }; };
+
+test('the queue as Decker walks it: "next" is a skip; one rule after a dismiss; skipped-only rotation; a priority change keeps the skip', () => {
+  const base = [qcard('c1'), qcard('c2'), qcard('c3')];
+  const a = mkDecker(); take(a, qstate(base));
+  assert.equal(take(a, qstate(base), { next: true, skipCurrent: true }).id, 'c2', '"next" on c1 takes c2');
+  assert.ok(a.skipped.has('c1'), '…and skips c1');
+  const b = mkDecker(); take(b, qstate(base)); b.current = null; // c1 dismissed: the action clears the current card
+  assert.equal(take(b, qstate(base.slice(1))).id, 'c2', 'moving on after a dismiss: the same rule, the same card');
+  // Only skipped cards left: oldest skip first, and skipping again goes behind.
+  const r = mkDecker();
+  const seen = [take(r, qstate(base)).id];
+  for (let i = 0; i < 4; i++) seen.push(take(r, qstate(base), { next: true, skipCurrent: true }).id);
+  assert.deepEqual(seen, ['c1', 'c2', 'c3', 'c1', 'c2'], 'a full round of skips, then the oldest skip comes back');
+  // A priority change on a skipped card reorders it among skipped cards only.
+  const p = mkDecker(); p.skip('c1'); p.skipped.set('c1', 1); p.skip('c2'); p.skipped.set('c2', 2);
+  const raised = [qcard('c1'), qcard('c2', 2), qcard('c3')];
+  assert.deepEqual(queueOrder(qstate(raised), p.skipped), ['c3', 'c2', 'c1'], 'c2 raised to P2: first among the skipped, still behind c3');
+  p.release(qstate(raised));
+  assert.ok(p.skipped.has('c2'), '…and still skipped');
+});
+
+test('a new event clears a skip; a skip lasts while the card waits and survives a restart', () => {
+  let saved;
+  const files = { log() {}, queue: () => saved, saveQueue: (q) => { saved = JSON.parse(JSON.stringify(q)); } };
+  const d = mkDecker(files);
+  d.skip('c1'); d.skip('c2');
+  assert.deepEqual(new Decker({ board: {}, speaker: {}, model: {}, files }).skipped.size, 2, 'a restarted Decker remembers the skips');
+  d.feed([{ type: 'message', by: 'agent', card: 'c1', msg: 'm1', text: 'One more thing', status: 'needs-you' }]);
+  assert.ok(!d.skipped.has('c1') && d.skipped.has('c2'), 'its agent wrote again: c1 is skipped no more');
+  d.release(qstate([qcard('c1'), qcard('c2', 5, { waiting: true })]));
+  assert.ok(!d.skipped.has('c2'), 'answered (no longer waiting on the user): the skip is gone, so it comes back new');
+  assert.deepEqual(saved.skipped, [], '…and saved');
+});
+
+test('jumping to a card by name, then back: the card left waits on the stack; it is dropped after a long silence', () => {
+  const cards = [qcard('c1'), qcard('c2'), qcard('c3'), qcard('c4', 3)];
+  const d = mkDecker();
+  take(d, qstate(cards)); // c4, the top priority
+  d.heardCard('c2'); // the user asked for c2 by name
+  assert.deepEqual(d.stack, ['c4'], 'c4 is put by, not skipped');
+  assert.ok(!d.skipped.has('c4'));
+  d.current = null; // c2 moved forward (dismissed)
+  const back = take(d, qstate(cards.filter((c) => c.id !== 'c2')));
+  assert.equal(back.id, 'c4', 'after it moves forward, back to the card they left');
+  const e = mkDecker({ log() {}, record() {} }, { stackMs: 50 });
+  take(e, qstate(cards)); e.heardCard('c2');
+  e.lastTalk = Date.now() - 100;
+  e.hear('dismiss it');
+  assert.deepEqual(e.stack, [], 'after a long silence the stack is dropped');
 });

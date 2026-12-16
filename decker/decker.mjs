@@ -18,7 +18,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { SYSTEM_PROMPT, renderTurn } from './prompt.mjs';
 import { speechParts, heardOf } from './speech.mjs';
-import { classify, fromBoard, stances, cardLine, syncQueue } from './news.mjs';
+import { classify, fromBoard, stances, cardLine, queueOrder, waitsOnUser } from './news.mjs';
 import { makeModel, Busy } from './model.mjs';
 import { textSpeaker } from './text-speaker.mjs';
 
@@ -104,6 +104,7 @@ export function store(dir) {
     dir,
     session: () => read('session.json'), saveSession: (s) => write('session.json', s),
     cursor: () => read('cursor.json'), saveCursor: (c) => write('cursor.json', c),
+    queue: () => read('queue.json'), saveQueue: (q) => write('queue.json', q), // the cards the user skipped
     record: (role, text) => append('conversation.jsonl', { role, text }),
     log: (v) => append('log.jsonl', v),
     conversation: () => { try { return fs.readFileSync(path.join(dir, 'conversation.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } },
@@ -114,8 +115,9 @@ export function store(dir) {
 export class Decker {
   // quietMs: the user's silence, after the last thing either said, before Decker brings up a card while none is
   // being talked about, or tells the model (not the user) that a new one waits.
-  constructor({ board, speaker, model, files, voice, settleMs = 2000, quietMs = 5000, startTimeoutMs = 180000, onError = () => {} }) {
-    Object.assign(this, { board, speaker, model, files, voice, settleMs, quietMs, startTimeoutMs, onError });
+  // stackMs: how long the cards the user was interrupted on are kept, with nothing said.
+  constructor({ board, speaker, model, files, voice, settleMs = 2000, quietMs = 5000, startTimeoutMs = 180000, stackMs = 30 * 60000, onError = () => {} }) {
+    Object.assign(this, { board, speaker, model, files, voice, settleMs, quietMs, startTimeoutMs, stackMs, onError });
     this.seen = new Map();     // each open card's stance (news.mjs): a card is news only when it turns to wait on the user
     this.starting = new Map(); // agents Decker started that haven't joined yet: key -> { name, project, text?, timer }
     this.joined = new Map();   // agents that joined the board lately (key -> when), in case one beats its start's answer
@@ -130,9 +132,11 @@ export class Decker {
     this.busy = false; this.turn = null; this.speech = null; this.lastTalk = 0; this.timer = null;
     this.current = null;     // the card being talked about: the last one the user heard an agent's part of
     this.presented = new Map(); // cards the user heard about this session: card -> what they heard of it last
-    this.queue = [];         // the open cards waiting on the user, in the order they're taken (news.mjs syncQueue)
-    this.queuePrio = new Map(); // card -> its priority when it joined the queue
-    this.queueSkipped = new Set(); // cards skipped to the back: newcomers go ahead of them
+    // The queue is worked out from the board each time (news.mjs queueOrder); Decker keeps only which cards the user
+    // skipped (card -> when), kept in queue.json so a restart remembers them.
+    this.skipped = new Map(files.queue?.()?.skipped ?? []);
+    this.stack = [];         // cards the user was on when something interrupted (a card they asked for): newest last
+    this.board_ = null;      // the board as last read (a turn's start), for whether a card still waits on the user
     this.movedOn = null;     // the card just moved forward (skipped, summarized…): not brought straight back up
     this.flaggedSeq = 0;     // news up to here the model has been told is waiting
     this.advance = false;    // the current card moved forward: go on to the next one now
@@ -144,6 +148,7 @@ export class Decker {
   hear(text, { at = Date.now() } = {}) {
     text = String(text).trim();
     if (!text) return;
+    if (this.stack.length && Date.now() - this.lastTalk > this.stackMs) { this.files.log?.({ kind: 'stack-dropped', stack: this.stack }); this.stack = []; }
     this.lastTalk = Date.now();
     // Talking over Decker cuts it off; talking while it thinks makes its answer stale (dropped, nothing done).
     if (this.speech) this.speech.cancel(at);
@@ -171,6 +176,8 @@ export class Decker {
       if (e.type === 'unreachable') { this.files.log({ kind: 'board-unreachable', error: e.error }); continue; }
       if (e.type === 'agent-new') this.agentJoined(e.agent);
       const c = classify(e, this.seen);
+      // Its agent wrote again, or it turned back to the user: a skipped card is skipped no more.
+      if (e.card && this.skipped.has(e.card) && (c.level || (e.type === 'message' && e.by === 'agent'))) this.unskip(e.card);
       // The user dealt with it at the screen: news about it they haven't heard is dropped.
       if (c.handled) { this.news = this.news.filter((n) => n.card !== c.handled); this.untold.delete(c.handled); }
       if (c.done) { this.news = this.news.filter((n) => n.agent !== c.done); this.untold.delete(`agent:${c.done}`); }
@@ -259,7 +266,7 @@ export class Decker {
     if (this.words.length) { this.runTurn(); return; }
     if (this.away) return; // news waits for the user to be back
     if (this.force) { this.force = false; this.runTurn(); return; }
-    if (this.advance && !this.news.length && !this.queue.length) this.advance = false;
+    if (this.advance && !this.news.length && !this.board_?.cards.some((c) => waitsOnUser(c))) this.advance = false;
     if (!this.news.length && !this.advance) return;
     const now = Date.now();
     if (!this.speech) {
@@ -274,17 +281,19 @@ export class Decker {
     this.timer = setTimeout(() => this.kick(), 250);
   }
 
-  // The one card to tell now, from the queue (syncQueue): an agent waiting on a terminal prompt first; then, asked
-  // for ("next", next_card, or going on after a card moved forward), the queue's head, heard before or not, the card
-  // being talked about going to the back first (moving on from it is skipping it); told unprompted (idle), the first
-  // card in the queue with news the user hasn't heard. All its news goes into this turn's; returns { lines, notes }.
-  // `tellEmpty`: asked, with nothing waiting, the model is told so (and what agents are still on).
-  release(state, { next = false, tellEmpty = false } = {}) {
+  // The one card to tell now: an agent waiting on a terminal prompt first. Then, asked for ("next", next_card, or
+  // going on after a card moved forward): back to the card the user was on before they jumped to another (the stack,
+  // newest first), else the queue's head (queueOrder), heard before or not; "next" said on a card skips it first.
+  // Told unprompted (idle): the first card in the queue with news the user hasn't heard. All its news goes into this
+  // turn's; returns { lines, notes }. `tellEmpty`: asked, with nothing waiting, the model is told so.
+  release(state, { next = false, tellEmpty = false, skipCurrent = false } = {}) {
     const now = Date.now();
-    this.queue = syncQueue(this.queue, this.queuePrio, state, now, this.queueSkipped);
-    const inQueue = new Set(this.queue);
-    // News of a card no longer waiting on the user (snoozed, answered, gone) is dropped: it comes again if it turns back.
-    this.news = this.news.filter((n) => n.level === 'answer' || !n.card || inQueue.has(n.card));
+    this.board_ = state;
+    const waits = (id) => { const c = state.cards.find((x) => x.id === id); return !!c && waitsOnUser(c, now); };
+    // A skip lasts until the card stops waiting on the user (dismissed, answered, snoozed): it comes back new.
+    for (const id of this.skipped.keys()) if (!waits(id)) this.unskip(id);
+    // News of a card no longer waiting on the user is dropped: it comes again if it turns back.
+    this.news = this.news.filter((n) => n.level === 'answer' || !n.card || waits(n.card));
     const settled = this.news.filter((n) => n.level !== 'answer' && now - n.at >= this.settleMs);
     let out = [];
     const agentNews = settled.filter((n) => !n.card);
@@ -293,9 +302,11 @@ export class Decker {
       out = this.news.filter((n) => !n.card && n.agent === top.agent);
       this.news = this.news.filter((n) => n.card || n.agent !== top.agent);
     } else {
-      if (next && this.current && inQueue.has(this.current)) this.skipCard(this.current);
-      const skip = new Set([this.current, this.movedOn].filter(Boolean));
-      const pick = this.queue.find((id) => !skip.has(id) && (next || settled.some((n) => n.card === id)));
+      if (skipCurrent && this.current && waits(this.current)) this.skip(this.current);
+      const not = new Set([this.current, this.movedOn].filter(Boolean));
+      let pick;
+      if (next) while (!pick && this.stack.length) { const id = this.stack.pop(); if (waits(id) && !not.has(id)) pick = id; }
+      pick ??= queueOrder(state, this.skipped, now).find((id) => !not.has(id) && (next || settled.some((n) => n.card === id)));
       if (pick) {
         out = this.news.filter((n) => n.card === pick);
         this.news = this.news.filter((n) => n.card !== pick);
@@ -308,13 +319,28 @@ export class Decker {
     for (const n of out) this.untold.set(n.card ?? `agent:${n.agent}`, n);
     const notes = out.filter((n) => n.card && this.presented.has(n.card)).map((n) => this.backTo(n.card));
     if (!out.length && tellEmpty) {
-      const busy = state.cards.filter((c) => (c.working || c.waiting) && !inQueue.has(c.id)).slice(0, 3)
+      const busy = state.cards.filter((c) => (c.working || c.waiting) && !waits(c.id)).slice(0, 3)
         .map((c) => `${state.agents[c.agent]?.name ?? c.agent} on "${c.title || 'untitled'}"`);
       notes.push(`NOTHING${this.current ? ' ELSE' : ''} IS WAITING ON THE USER${this.current ? ` besides card ${this.current}` : ''}: say so plainly.${busy.length ? ` Agents still working: ${busy.join('; ')}.` : ''}`);
     }
     return { lines: out.map((n) => n.line), notes };
   }
-  skipCard(id) { this.queue = [...this.queue.filter((x) => x !== id), id]; this.queueSkipped.add(id); }
+  // A skip (the skip tool, or "next" said on the card): behind every card not skipped; skipping again, behind the
+  // other skipped ones too. Kept until the card stops waiting on the user or its agent writes again.
+  skip(id) { this.skipped.set(id, Date.now()); this.saveQueue(); }
+  unskip(id) { if (this.skipped.delete(id)) this.saveQueue(); }
+  saveQueue() { this.files.saveQueue?.({ skipped: [...this.skipped] }); }
+  // The user heard this card through: it's the one being talked about now. If they were on another that still waits
+  // on them and wasn't skipped, they jumped away from it (they asked for this one): it waits on the stack, to come
+  // back to once this one has moved forward. Coming back to a stacked card takes it off.
+  heardCard(id) {
+    const was = this.current;
+    if (was && was !== id && !this.skipped.has(was) && this.board_?.cards.some((c) => c.id === was && waitsOnUser(c))) {
+      this.stack = [...this.stack.filter((x) => x !== was), was].slice(-5);
+    }
+    this.stack = this.stack.filter((x) => x !== id);
+    this.current = id;
+  }
   backTo(id) {
     return `You told the user about card ${id} earlier; what they last heard of it: "${clip(this.presented.get(id), 400)}". Coming back to it: open with "Coming back to" and its subject, one sentence of what they have probably heard, then what is new.`;
   }
@@ -339,8 +365,9 @@ export class Decker {
       this.news = this.news.filter((n) => n.level !== 'answer');
       news.push(...answers);
       let events = answers.map((n) => n.line);
+      this.board_ = state;
       const asked = words.length > 0 && NEXT.test(words.join(' '));
-      if (release || asked) { const r = this.release(state, { next: asked || release === 'next', tellEmpty: asked }); events.push(...r.lines); notes.push(...r.notes); }
+      if (release || asked) { const r = this.release(state, { next: asked || release === 'next', tellEmpty: asked, skipCurrent: asked }); events.push(...r.lines); notes.push(...r.notes); }
       const waiting = this.news.length > 0 && news.length === answers.length;
       if (waiting) this.flaggedSeq = Math.max(...this.news.map((n) => n.seq));
       if (!words.length && !news.length && !waiting && !notes.some((n) => /^THE USER (IS BACK|CUT YOU OFF)/.test(n))) { this.notes.unshift(...notes); return; }
@@ -495,7 +522,7 @@ export class Decker {
     for (const i of h.whole) {
       const k = parts[i].card;
       if (!k) continue;
-      this.current = k;
+      this.heardCard(k);
       this.presented.set(k, parts[i].text);
       if ((this.untold.get(k)?.seq ?? Infinity) <= upTo) this.untold.delete(k);
       this.news = this.news.filter((n) => n.card !== k || n.seq > upTo); // told in the conversation: no need to queue it
@@ -571,7 +598,7 @@ export class Decker {
       case 'set_priority': await this.board.post(`/api/user/setPriority/${t.card}`, { priority: t.priority }); return `set ${t.card} to P${t.priority}`;
       case 'summarize': await this.board.post(`/api/user/summarize/${t.card}`); return `asked ${cardAgent(t.card)} to summarize ${t.card}`;
       case 'skip': {
-        this.skipCard(t.card);
+        this.skip(t.card);
         return `skipped ${t.card}: it comes back after the other cards`;
       }
       case 'snooze': {
@@ -710,7 +737,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
     speaker.leave = leave;
   }
   const decker = new Decker({ board, files, voice: VOICE, model: makeModel({ dir: files.dir }), speaker: speaker ?? textSpeaker(),
-    settleMs: num('DECKER_SETTLE_MS', 2000), quietMs: num('DECKER_QUIET_MS', 5000), reaskMs: num('DECKER_REASK_MS', 10 * 60000), startTimeoutMs: num('DECKER_START_TIMEOUT_MS', 180000),
+    settleMs: num('DECKER_SETTLE_MS', 2000), quietMs: num('DECKER_QUIET_MS', 5000), reaskMs: num('DECKER_REASK_MS', 10 * 60000), startTimeoutMs: num('DECKER_START_TIMEOUT_MS', 180000), stackMs: num('DECKER_STACK_MS', 30 * 60000),
     onError: (e) => (text ? console.error(`decker: ${e.message}`) : say(`error: ${e.message}`)) });
   const cursor = files.cursor();
   // The cards' stances are kept with the place in the feed, so news missed while Decker was away still counts.

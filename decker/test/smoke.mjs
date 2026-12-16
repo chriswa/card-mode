@@ -181,11 +181,14 @@ try {
   ok(await until(() => told(fourth), QUIET - 300) && JSON.parse(board(null, 'user', 'read', third)).dismissed !== true, 'skip: the next card comes, the skipped one stays open');
   say(`dismiss ${fourth} too`);
   const timesTold = (id) => stamped.filter(([, l]) => l.includes(`News on ${id}.`)).length;
-  // One queue: "next" moved on from Low without dealing with it, so it went to the back, ahead of the skipped card.
-  ok(await until(() => timesTold(low) === 2, QUIET), 'the next card is the head of the queue, though the user heard it before (one they moved on from with "next")');
-  ok(prompts().some((p) => p.includes(`card ${low}`) && p.includes('still open: the user heard it earlier') && p.includes('open with "Coming back to"')), '…with the model told to open with "Coming back to" and what they heard');
-  say(`dismiss ${low} as well`);
-  ok(await until(() => timesTold(third) === 2, QUIET), '…and once the others are done, the skipped card comes back');
+  // Only skipped cards are left: Low ("next" skipped it) and Third. By priority among them (Third is P5, Low P7).
+  ok(await until(() => timesTold(third) === 2, QUIET), 'once the others are done, the skipped cards come back (by priority among them)');
+  ok(prompts().some((p) => p.includes(`card ${third}`) && p.includes('still open: the user heard it earlier') && p.includes('open with "Coming back to"')), '…with the model told to open with "Coming back to" and what they heard');
+  ok(timesTold(low) === 1, '…Low, skipped with "next", still waits');
+  say(`dismiss ${low} as well`); // another card than the one being talked about: no moving on
+  await until(() => prompts().some((p) => p.includes(`dismiss ${low}`)));
+  await sleep(QUIET);
+  ok(timesTold(third) === 2, '…and dismissing another card mid-card does not move on');
   // "Next" takes the head of the queue, heard before or not (it once said nothing was waiting, with a heard card open).
   const fifth = board('alice', 'create', '--title', 'Fifth', '--done', 'finished', '--priority', '5');
   await sleep(500);
@@ -228,6 +231,15 @@ try {
   ok(await after('Skipped it.', cc, 1), 'skip: confirmed, then the next card');
   say(`dismiss ${cc} for good`);
   ok(await after('Dismissed the last one.', cb, 2), 'dismiss: confirmed, then the next card (the skipped one; the summarized one is with its agent)');
+  // An aside in the middle of a card is no skip: done, confirmed, and back to the card, in the same reply.
+  const before2 = stamped.length;
+  say('aside start a topic with alice');
+  ok(await until(() => stamped.slice(before2).some(([, l]) => l.includes('Back to the card you were on.'))), 'an aside: confirmed, then "Back to" the card, in the same reply');
+  const asideAt = stamped.slice(before2).findIndex(([, l]) => l.includes('Started the card.'));
+  ok(asideAt >= 0 && stamped[before2 + asideAt + 1]?.[1].includes('Back to the card you were on.'), '…straight after the confirmation');
+  ok(prompts().find((p) => p.includes('THE USER SAYS: aside'))?.includes(`(You are on card ${cb}.)`), '…the model knowing which card that is');
+  await sleep(QUIET);
+  ok(!stamped.slice(before2).some(([, l]) => l.includes('News on')), '…and no other card comes up: the card was not skipped');
 } finally {
   decker?.kill();
   server.kill();

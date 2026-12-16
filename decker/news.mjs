@@ -100,28 +100,16 @@ export function fromBoard(state) {
 // ---------- the queue ----------
 // One queue of the open cards waiting on the user (finished, or asking them something), the order Decker takes them
 // in. Not snoozed ones (they rejoin on waking), nor ones an agent is working on or the user has answered (they join
-// when they turn back to the user). A card joins in priority order, after the cards already there of its priority;
-// a skipped card goes to the back (the caller moves it and adds it to `skipped`), and newcomers slot in ahead of the
-// skipped ones too; the user changing a card's priority slots it again.
+// when they turn back to the user). Cards not skipped first, by priority, then reading order (cards not in it yet
+// after, oldest first); then the skipped ones (`skipped`: card -> when it was skipped), by priority, then oldest skip
+// first. So a new card, or one whose agent wrote again (its skip is dropped), comes before every skipped card.
 export const waitsOnUser = (c, now = Date.now()) => !(c.snooze && Date.parse(c.snooze.until) > now) && stance(statusOf(c), !!(c.ask && !c.ask.answered)) !== 'busy';
 
-// `queue`: card ids, `prio`: Map card -> its priority when it joined, `skipped`: a Set of cards skipped. Returns the
-// new queue (prio and skipped updated in place).
-export function syncQueue(queue, prio, state, now = Date.now(), skipped = new Set()) {
-  const byId = new Map(state.cards.map((c) => [c.id, c]));
-  const member = (id) => { const c = byId.get(id); return !!c && waitsOnUser(c, now); };
-  // Gone, no longer waiting on the user, or its priority changed (it slots in again below).
-  let q = queue.filter((id) => member(id) && prio.get(id) === byId.get(id).priority);
-  for (const id of prio.keys()) if (!q.includes(id)) prio.delete(id);
-  for (const id of skipped) if (!q.includes(id)) skipped.delete(id);
-  // Newcomers in priority order, then reading order (a card not in it yet, after).
+export function queueOrder(state, skipped = new Map(), now = Date.now()) {
   const at = (id) => { const i = state.order.indexOf(id); return i < 0 ? Infinity : i; };
-  const fresh = state.cards.filter((c) => !q.includes(c.id) && waitsOnUser(c, now))
-    .sort((a, b) => a.priority - b.priority || at(a.id) - at(b.id));
-  for (const c of fresh) {
-    const i = q.findIndex((id) => prio.get(id) > c.priority || skipped.has(id));
-    q = i < 0 ? [...q, c.id] : [...q.slice(0, i), c.id, ...q.slice(i)];
-    prio.set(c.id, c.priority);
-  }
-  return q;
+  const num = (id) => Number(String(id).replace(/\D/g, '')) || 0;
+  const cards = state.cards.filter((c) => waitsOnUser(c, now));
+  const fresh = cards.filter((c) => !skipped.has(c.id)).sort((a, b) => a.priority - b.priority || at(a.id) - at(b.id) || num(a.id) - num(b.id));
+  const later = cards.filter((c) => skipped.has(c.id)).sort((a, b) => a.priority - b.priority || skipped.get(a.id) - skipped.get(b.id));
+  return [...fresh, ...later].map((c) => c.id);
 }

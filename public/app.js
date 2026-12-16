@@ -1579,6 +1579,9 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
        one's line turns the corner (rounded) instead of carrying on. */
     .side-filters { flex-basis: 100%; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 5px; margin-top: 14px; }
     .side-filters .chip { max-width: 100%; box-sizing: border-box; flex: none; }
+    /* Buttons don't inherit the page's font (Chrome draws them in its own, Arial here): the list's chips are buttons
+       normally and spans in reorder mode, so every name must be in the page's font, the same in both. */
+    .side-filters button { font-family: inherit; line-height: inherit; }
     /* A project with its agents: dragged as one (filterDown). Its own column, spaced as the list is. */
     .side-filters .all-row { width: 100%; display: flex; align-items: center; gap: 2px; }
     .side-filters .reorder-toggle { margin-left: auto; opacity: .55; } /* over the ⋯ buttons below */

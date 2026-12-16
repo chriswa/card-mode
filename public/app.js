@@ -1531,20 +1531,23 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
     .row-end { margin-left: auto; padding-left: 6px; flex: none; display: inline-flex; align-items: center; gap: 4px; }
     .row-end .ctx { font-size: 12px; color: var(--muted); opacity: .75; font-variant-numeric: tabular-nums; }
     /* The size / ⋯ slot: both in one grid cell, right-aligned; which one shows is visibility only, so nothing moves. */
-    .more-act { display: inline-grid; justify-items: end; align-items: center; min-width: 32px; height: 24px; padding: 0 4px; margin: 0;
-      border: 0; border-radius: 12px; background: none; color: var(--muted); cursor: pointer; font: inherit; }
+    .more-act { display: inline-grid; justify-items: end; align-items: center; min-width: 32px; height: 24px; padding: 0; margin: 0;
+      border: 0; background: none; color: var(--muted); cursor: pointer; font: inherit; }
     .more-act > * { grid-area: 1 / 1; }
-    .more-act .slot-dots { font-size: 17px; visibility: hidden; }
+    .more-act .slot-ctx { padding-right: 4px; }
+    /* ⋯ is its own fixed round button at the slot's right edge, whatever width the size it covers. */
+    .more-act .slot-dots { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 17px; visibility: hidden; }
     .more-act.open .slot-ctx, .tree-row:hover .more-act .slot-ctx { visibility: hidden; }
     .more-act.open .slot-dots, .tree-row:hover .more-act .slot-dots { visibility: visible; }
-    .more-act:hover, .more-act.open { background: var(--chip); color: var(--fg); }
+    .more-act:hover .slot-dots, .more-act.open .slot-dots { background: var(--chip); color: var(--fg); }
     @media (hover: none) {
       .tree-row:hover .more-act:not(.open) .slot-ctx { visibility: visible; } /* a tap leaves :hover stuck: keep the size */
       .tree-row:hover .more-act.has-ctx:not(.open) .slot-dots { visibility: hidden; }
       .more-act:not(.has-ctx) .slot-dots { visibility: visible; opacity: .55; }
     }
-    .agents-screen .more-act { min-width: 42px; height: 34px; border-radius: 17px; padding: 0 8px; }
-    .agents-screen .more-act .slot-dots { font-size: 20px; }
+    .agents-screen .more-act { min-width: 42px; height: 34px; }
+    .agents-screen .more-act .slot-dots { width: 34px; height: 34px; font-size: 20px; }
+    .agents-screen .more-act .slot-ctx { padding-right: 8px; }
     .agents-screen .row-end .ctx { font-size: 13px; }
     .agent-menu { position: fixed; z-index: 40; list-style: none; margin: 0; padding: 4px; min-width: 190px;
       background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.25); font-size: 13px; }

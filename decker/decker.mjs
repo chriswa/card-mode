@@ -18,23 +18,43 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { SYSTEM_PROMPT, renderTurn } from './prompt.mjs';
 import { speechParts, heardOf } from './speech.mjs';
-import { classify, fromBoard, stances } from './news.mjs';
+import { classify, fromBoard, stances, cardLine } from './news.mjs';
 import { makeModel, Busy } from './model.mjs';
 import { textSpeaker } from './text-speaker.mjs';
 
 const PROMPT_HASH = crypto.createHash('sha256').update(SYSTEM_PROMPT).digest('hex').slice(0, 16);
 const MAX_STEPS = 5;
 const RECAP = 10; // exchanges carried into a new session
-const LOOKUPS = new Set(['list_cards', 'read_card', 'list_agents', 'recall', 'current_time']);
-const ACTIONS = new Set(['reply', 'new_topic', 'dismiss', 'accept', 'set_priority', 'summarize', 'start_agent']);
+const LOOKUPS = new Set(['list_cards', 'read_card', 'list_agents', 'recall', 'current_time', 'next_card']);
+const ACTIONS = new Set(['reply', 'new_topic', 'dismiss', 'accept', 'set_priority', 'summarize', 'start_agent', 'skip', 'snooze', 'ask_agent']);
+// Actions that move the card forward: done on the card being talked about, Decker goes on to the next one.
+const PROGRESS = new Set(['reply', 'dismiss', 'skip', 'snooze']);
 const AGENT_NAME = /^[A-Za-z][A-Za-z0-9 _-]{0,29}$/; // the board's rule (/api/user/spawn)
 const keyOf = (name) => String(name).toLowerCase().replace(/[^a-z0-9-]/g, '');
 // Said to Decker on their own, these only stop it talking: no turn, nothing for the model to answer.
 // "Next", "go on", "what's new": the user asks for the next card, so one held card's news comes with their words.
-const NEXT = /\b(?:next|go on|move on|keep going|carry on|skip(?: it)?|what'?s new|anything (?:else|new))\b/i;
-// What Decker asks, itself, when news is held and the user has gone quiet: their yes is consent to move on.
-export const ASK_READY = 'Ready for the next one?';
-const HUSH = /^(?:ok(?:ay)?[, ]+)?(?:stop|stop talking|stop it|quiet|be quiet|silence|hush|shush|shut up|enough|that's enough|thats enough|that'll do|never ?mind|cancel|skip it)[.!]*$/i;
+const NEXT = /\b(?:next|go on|move on|keep going|carry on|what'?s new|anything (?:else|new))\b/i;
+const HUSH = /^(?:ok(?:ay)?[, ]+)?(?:stop|stop talking|stop it|quiet|be quiet|silence|hush|shush|shut up|enough|that's enough|thats enough|that'll do|never ?mind|cancel)[.!]*$/i;
+// A time as the user's local wall time, from the OS's UTC offset (Node's zone data can be stale).
+const OFFSET = (() => { try { const o = execFileSync('date', ['+%z']).toString().trim(); return (o[0] === '-' ? -1 : 1) * (Number(o.slice(1, 3)) * 60 + Number(o.slice(3, 5))); } catch { return 0; } })();
+export const localTime = (iso) => { const t = new Date(Date.parse(iso) + OFFSET * 60e3); const h = t.getUTCHours(), m = t.getUTCMinutes();
+  return `${t.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })}, ${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
+// snooze's "for" (15m, 2h, 3d) or "until" (local, "2026-12-16 09:00", or with a zone) as { until (ISO), relative }, or null.
+export function snoozeUntil({ for: dur, until }) {
+  if (dur !== undefined) {
+    const m = String(dur).trim().match(/^(\d+)\s*(m|h|d)$/);
+    return m ? { until: new Date(Date.now() + Number(m[1]) * { m: 60e3, h: 3600e3, d: 86400e3 }[m[2]]).toISOString(), relative: true } : null;
+  }
+  let text = String(until ?? '').trim();
+  if (!text) return null;
+  if (!/[zZ]|[+-]\d\d:?\d\d$/.test(text)) {
+    if (!text.includes('T')) text = text.replace(' ', 'T');
+    const a = Math.abs(OFFSET);
+    text += `${OFFSET < 0 ? '-' : '+'}${String(Math.floor(a / 60)).padStart(2, '0')}:${String(a % 60).padStart(2, '0')}`;
+  }
+  const t = new Date(text);
+  return isNaN(t) || t <= Date.now() ? null : { until: t.toISOString(), relative: false };
+}
 const clip = (s, n) => { s = String(s ?? ''); return s.length > n ? `${s.slice(0, n)}…` : s; };
 const cardStatus = (c) => c.needs ? 'needs you' : c.waiting ? 'waiting on the agent' : c.working ? `working: ${c.working}` : c.dismissProposal ? 'done' : 'open';
 
@@ -90,9 +110,10 @@ export function store(dir) {
 
 // ---------- the receptionist ----------
 export class Decker {
-  // quietMs: the user's silence, after the last thing either of them said, that lets Decker move on to the next card.
-  constructor({ board, speaker, model, files, voice, settleMs = 2000, quietMs = 5000, reaskMs = 10 * 60000, startTimeoutMs = 180000, onError = () => {} }) {
-    Object.assign(this, { board, speaker, model, files, voice, settleMs, quietMs, reaskMs, startTimeoutMs, onError });
+  // quietMs: the user's silence, after the last thing either said, before Decker brings up a card while none is
+  // being talked about, or tells the model (not the user) that a new one waits.
+  constructor({ board, speaker, model, files, voice, settleMs = 2000, quietMs = 5000, startTimeoutMs = 180000, onError = () => {} }) {
+    Object.assign(this, { board, speaker, model, files, voice, settleMs, quietMs, startTimeoutMs, onError });
     this.seen = new Map();     // each open card's stance (news.mjs): a card is news only when it turns to wait on the user
     this.starting = new Map(); // agents Decker started that haven't joined yet: key -> { name, project, text?, timer }
     this.joined = new Map();   // agents that joined the board lately (key -> when), in case one beats its start's answer
@@ -105,9 +126,12 @@ export class Decker {
     this.untold = new Map(); // news given to the model that the user hasn't heard: key (card or agent:key) -> { line, seq, level }
     this.seq = 0;           // numbers news, so hearing a card's part marks only news older than that reply
     this.busy = false; this.turn = null; this.speech = null; this.lastTalk = 0; this.timer = null;
-    this.askedSpell = false; // asked ASK_READY in this quiet spell (reset when the user next speaks)
-    this.asked = false;      // the user heard ASK_READY and hasn't answered yet
-    this.askAt = 0;          // when it was last asked
+    this.current = null;     // the card being talked about: the last one the user heard an agent's part of
+    this.presented = new Map(); // cards the user heard about this session: card -> what they heard of it last
+    this.skipped = [];       // cards the user skipped: they come back after the rest
+    this.flaggedSeq = 0;     // news up to here the model has been told is waiting
+    this.advance = false;    // the current card moved forward: go on to the next one now
+    this.turnNews = [];      // news given out in the running turn
     this.compacting = 0;    // when a compaction for size started (0: none known)
   }
 
@@ -116,7 +140,6 @@ export class Decker {
     text = String(text).trim();
     if (!text) return;
     this.lastTalk = Date.now();
-    this.askedSpell = false;
     // Talking over Decker cuts it off; talking while it thinks makes its answer stale (dropped, nothing done).
     if (this.speech) this.speech.cancel(at);
     if (HUSH.test(text)) {
@@ -204,7 +227,6 @@ export class Decker {
       this.files.log({ kind: 'back', after: this.away });
       this.away = null;
       this.notes.push(`THE USER IS BACK${mins >= 1 ? ` after ${mins} minute${mins === 1 ? '' : 's'}` : ''}: they could not hear you meanwhile.`);
-      this.askedSpell = false; // held news: asked about afresh once they are quiet
       this.kick();
     }
   }
@@ -220,86 +242,99 @@ export class Decker {
   }
 
   // ---------- when to take a turn ----------
-  // One topic at a time: news never comes with the user's words unless they say yes to ASK_READY or ask for the
-  // next card. Once they have been quiet for quietMs since the last thing either said, with news held, Decker asks
-  // ASK_READY itself, once per quiet spell (again only after they next speak, or after reaskMs if news came since).
+  // One card at a time, the user driving. News never interrupts a card being talked about: the model only hears
+  // that a new card waits (not what it says), after the user's turn or once they've been quiet, and decides whether
+  // to move on. With no card being talked about, the top card is told once they've been quiet. When the current
+  // card moves forward (a reply, dismiss, skip or snooze), the next one comes at once. An agent's answer to the
+  // user's own question comes as soon as they aren't talking.
   kick() {
     clearTimeout(this.timer);
     if (this.busy) return;
     if (this.words.length) { this.runTurn(); return; }
     if (this.away) return; // news waits for the user to be back
     if (this.force) { this.force = false; this.runTurn(); return; }
-    if (!this.news.length) return;
+    if (this.advance && !this.news.length && !this.skipped.length) this.advance = false;
+    if (!this.news.length && !this.advance) return;
     const now = Date.now();
-    // News settles first (settleMs since the latest came, so cards that finish together are ranked together, and
-    // what the user deals with at the screen meanwhile drops out).
-    const latest = Math.max(...this.news.map((n) => n.at));
-    const due = !this.askedSpell || (latest > this.askAt && now - this.askAt >= this.reaskMs);
-    if (!this.speech && due && now - latest >= this.settleMs && now - this.lastTalk >= this.quietMs) { this.askReady(); return; }
+    if (!this.speech) {
+      if (this.news.some((n) => n.level === 'answer') && now - this.lastTalk >= this.settleMs) { this.runTurn(); return; }
+      if (this.advance) { this.advance = false; this.runTurn({ release: true }); return; }
+      const latest = Math.max(...this.news.map((n) => n.at));
+      if (now - latest >= this.settleMs && now - this.lastTalk >= this.quietMs) {
+        if (!this.current) { this.runTurn({ release: true }); return; }
+        if (Math.max(...this.news.map((n) => n.seq)) > this.flaggedSeq) { this.runTurn(); return; }
+      }
+    }
     this.timer = setTimeout(() => this.kick(), 250);
   }
 
-  async askReady() {
-    this.askedSpell = true; this.askAt = Date.now();
-    this.busy = true;
-    try {
-      const h = await this.say([{ from: 'decker', text: ASK_READY }], { names: {} }, this.seq);
-      this.asked = !!h && !h.cut; // not heard through: not asked
-    } finally { this.busy = false; setTimeout(() => this.kick(), 0); }
-  }
-
   // The one card's news to tell now: the top settled one in the board's order (an agent waiting on a terminal
-  // prompt first, then lower priority, then reading order), all its news. The rest stay queued.
+  // prompt first, then lower priority, then reading order), all its news; with none, the first skipped card. The
+  // rest stay queued. Goes into this turn's news; returns { lines, notes }.
   release(state) {
     const now = Date.now();
-    const settled = this.news.filter((n) => now - n.at >= this.settleMs);
-    if (!settled.length) return [];
-    const key = (n) => n.card ?? `agent:${n.agent}`;
-    const rank = (n) => {
-      if (!n.card) return [-1, 0];
-      const c = state.cards.find((x) => x.id === n.card);
-      const i = state.order.indexOf(n.card);
-      return [c?.priority ?? 5, i < 0 ? Infinity : i];
-    };
-    const top = settled.slice().sort((a, b) => { const x = rank(a), y = rank(b); return x[0] - y[0] || x[1] - y[1] || a.seq - b.seq; })[0];
-    const out = this.news.filter((n) => key(n) === key(top));
-    this.news = this.news.filter((n) => key(n) !== key(top));
-    return out;
+    const snoozed = (id) => { const c = state.cards.find((x) => x.id === id); return !!c?.snooze && Date.parse(c.snooze.until) > now; };
+    this.news = this.news.filter((n) => n.level === 'answer' || !n.card || !snoozed(n.card)); // a snoozed card's news waits for it to wake
+    const settled = this.news.filter((n) => n.level !== 'answer' && now - n.at >= this.settleMs);
+    let out = [];
+    if (settled.length) {
+      const key = (n) => n.card ?? `agent:${n.agent}`;
+      const rank = (n) => {
+        if (!n.card) return [-1, 0];
+        const c = state.cards.find((x) => x.id === n.card);
+        const i = state.order.indexOf(n.card);
+        return [c?.priority ?? 5, i < 0 ? Infinity : i];
+      };
+      const top = settled.slice().sort((a, b) => { const x = rank(a), y = rank(b); return x[0] - y[0] || x[1] - y[1] || a.seq - b.seq; })[0];
+      out = this.news.filter((n) => key(n) === key(top));
+      this.news = this.news.filter((n) => key(n) !== key(top));
+    } else {
+      while (this.skipped.length && !out.length) {
+        const id = this.skipped.shift(), c = state.cards.find((x) => x.id === id);
+        if (c && !snoozed(id)) out = [{ level: 'urgent', card: id, skipped: true, seq: this.seq, at: now, line: cardLine(c, state, 'that the user skipped earlier') }];
+      }
+    }
+    this.turnNews.push(...out);
+    for (const n of out) this.untold.set(n.card ?? `agent:${n.agent}`, n);
+    return { lines: out.map((n) => n.line), notes: out.filter((n) => n.card && this.presented.has(n.card)).map((n) => this.backTo(n.card)) };
+  }
+  backTo(id) {
+    return `You told the user about card ${id} earlier; what they last heard of it: "${clip(this.presented.get(id), 400)}". Coming back to it: open with "Coming back to" and its subject, one sentence of what they have probably heard, then what is new.`;
   }
 
   // ---------- a turn ----------
-  async runTurn() {
+  async runTurn({ release = false } = {}) {
     this.busy = true;
     const turn = { superseded: false };
     this.turn = turn;
     const words = this.words.splice(0), notes = this.notes.splice(0);
-    let news = [];
+    const news = this.turnNews = [];
     const upTo = this.seq;
     this.heardAny = false;
+    let progressed = false;
     try {
       const state = await this.board.get('/api/state');
       const cards = await this.board.get('/api/agent/cards');
-      // One card's news, only when the user asks for the next one, or answers ASK_READY (the model tells it only
-      // on a yes; otherwise it goes back, uncounted).
-      const answering = this.asked && words.length > 0;
-      if (words.length) this.asked = false;
-      if (words.length && (answering || NEXT.test(words.join(' ')))) news = this.release(state);
-      if (answering && news.length && !NEXT.test(words.join(' '))) {
-        notes.push(`You just asked the user "${ASK_READY}" and they answered below. If that is a yes, tell them the card in EVENTS; if not, or they talk about something else, do not mention it: it stays held.`);
-        for (const n of news) n.offered = true;
-      }
-      for (const n of news) this.untold.set(n.card ?? `agent:${n.agent}`, n);
-      if (!words.length && !news.length && !notes.some((n) => /^THE USER (IS BACK|CUT YOU OFF)/.test(n))) { this.notes.unshift(...notes); return; }
+      // An agent's answer to the user's question, always; one card's news when it's due or the user asks for the
+      // next one; otherwise, with news held, only word that a card waits.
+      const answers = this.news.filter((n) => n.level === 'answer');
+      this.news = this.news.filter((n) => n.level !== 'answer');
+      news.push(...answers);
+      let events = answers.map((n) => n.line);
+      if (release || (words.length && NEXT.test(words.join(' ')))) { const r = this.release(state); events.push(...r.lines); notes.push(...r.notes); }
+      const waiting = this.news.length > 0 && news.length === answers.length;
+      if (waiting) this.flaggedSeq = Math.max(...this.news.map((n) => n.seq));
+      if (!words.length && !news.length && !waiting && !notes.some((n) => /^THE USER (IS BACK|CUT YOU OFF)/.test(n))) { this.notes.unshift(...notes); return; }
       const ctx = { state, cards, names: Object.fromEntries(Object.entries(state.agents).map(([k, a]) => [k, a.name])) };
       if (words.length && this.compacting && Date.now() - this.compacting < 120000) this.speakNow([{ from: 'decker', text: 'Compacting.' }], ctx, upTo);
-      let prompt = renderTurn({ notes, events: news.map((n) => n.line), words, held: new Set(this.news.map((n) => n.card ?? `agent:${n.agent}`)).size });
+      let prompt = renderTurn({ notes, events, words, waiting, current: this.current });
       // What this turn's actions did, over all its steps: a confirmation the user hears must be backed by one.
       const done = [], ran = [];
       const doneLine = () => `DONE: ${done.map((d) => d.done ?? d).join('; ')}.`;
       const runActions = async (tools) => {
         const failed = [];
         for (const t of tools) {
-          try { done.push(await this.act(t, ctx)); ran.push(t); } catch (e) { failed.push(`${describe(t)} failed: ${e.message}`); }
+          try { done.push(await this.act(t, ctx)); ran.push(t); if (PROGRESS.has(t.tool) && t.card && t.card === this.current) progressed = true; } catch (e) { failed.push(`${describe(t)} failed: ${e.message}`); }
         }
         return failed;
       };
@@ -351,12 +386,16 @@ export class Decker {
     } finally {
       // News given this turn that the user didn't hear through goes back in the queue (twice at most): a card's
       // until its agent's part is heard to the end, an agent's until anything of the reply is heard.
-      for (const n of news.reverse()) {
+      for (const n of news.slice().reverse()) {
         const k = n.card ?? `agent:${n.agent}`;
         const unheard = n.card ? this.untold.get(k) === n : !this.heardAny;
         if (this.untold.get(k) === n) this.untold.delete(k);
-        if (unheard && (n.offered || (n.tries ?? 0) < 2)) this.news.unshift({ ...n, offered: false, tries: (n.tries ?? 0) + (n.offered ? 0 : 1) });
+        if (!unheard) continue;
+        if (n.skipped) { if (!this.skipped.includes(n.card)) this.skipped.unshift(n.card); continue; }
+        if ((n.tries ?? 0) < 2) this.news.unshift({ ...n, tries: (n.tries ?? 0) + 1 });
       }
+      // The card talked about moved forward: on to the next (unless this turn already brought one up).
+      if (progressed) { this.current = null; if (!news.some((n) => n.card && n.level !== 'answer')) this.advance = true; }
       this.busy = false; this.turn = null;
       setTimeout(() => this.kick(), 0);
     }
@@ -420,6 +459,9 @@ export class Decker {
     for (const i of h.whole) {
       const k = parts[i].card;
       if (!k) continue;
+      this.current = k;
+      this.presented.set(k, parts[i].text);
+      this.skipped = this.skipped.filter((x) => x !== k);
       if ((this.untold.get(k)?.seq ?? Infinity) <= upTo) this.untold.delete(k);
       this.news = this.news.filter((n) => n.card !== k || n.seq > upTo); // told in the conversation: no need to queue it
     }
@@ -430,12 +472,18 @@ export class Decker {
 
   async lookup(t, { state, cards }) {
     switch (t.tool) {
+      case 'next_card': {
+        const r = this.release(state);
+        return r.lines.length ? `next_card:\n${r.lines.join('\n')}${r.notes.length ? `\n${r.notes.join('\n')}` : ''}` : 'next_card: nothing is waiting.';
+      }
       case 'list_cards': {
-        const open = state.cards;
+        // Snoozed cards only when asked for ("snoozed": true lists just those).
+        const asleep = (c) => !!c.snooze && Date.parse(c.snooze.until) > Date.now();
+        const open = state.cards.filter((c) => asleep(c) === !!t.snoozed);
         const ids = [...state.order.filter((x) => open.some((c) => c.id === x)), ...open.filter((c) => !state.order.includes(c.id)).map((c) => c.id)];
-        if (!ids.length) return 'list_cards: no open cards.';
-        return `list_cards (${ids.length} open):\n${ids.map((x) => { const c = open.find((y) => y.id === x);
-          return `${c.id} · ${state.agents[c.agent]?.name ?? c.agent} (${c.agent}) · P${c.priority} · ${cardStatus(c)}${c.snooze ? ' · snoozed' : ''}${c.pendingEdit ? ' · update proposed' : ''} · "${c.title || 'untitled'}"`; }).join('\n')}`;
+        if (!ids.length) return t.snoozed ? 'list_cards: no snoozed cards.' : 'list_cards: no open cards.';
+        return `list_cards (${ids.length} ${t.snoozed ? 'snoozed' : 'open'}):\n${ids.map((x) => { const c = open.find((y) => y.id === x);
+          return `${c.id} · ${state.agents[c.agent]?.name ?? c.agent} (${c.agent}) · P${c.priority} · ${cardStatus(c)}${t.snoozed ? ` · snoozed until ${localTime(c.snooze.until)}` : ''}${c.pendingEdit ? ' · update proposed' : ''} · "${c.title || 'untitled'}"`; }).join('\n')}`;
       }
       case 'read_card': {
         const c = cards.find((x) => x.id === t.card);
@@ -446,6 +494,8 @@ export class Decker {
         return [`read_card ${c.id}: "${p?.title ?? c.title}" — ${state.agents[c.agent]?.name ?? c.agent} (${c.agent}), P${c.priority}, ${c.dismissed ? 'dismissed' : cardStatus(c)}`,
           c.needs ? `Needs from the user: ${c.needs}` : '', p ? 'The agent proposed an update (shown applied below; accept takes it).' : '',
           c.ask && !c.ask.answered ? 'It has a form to answer on the page, which you cannot read.' : '',
+          c.snooze && Date.parse(c.snooze.until) > Date.now() ? `Snoozed until ${localTime(c.snooze.until)}.` : '',
+          this.presented.has(c.id) && c.id !== this.current ? `(${this.backTo(c.id)})` : '',
           `Body:\n${clip(p?.body ?? c.body, 6000) || '(empty)'}`,
           thread.length > shown.length || c.history.length ? `(${c.history.length + thread.length - shown.length} earlier messages not shown)` : '',
           shown.length ? `Thread:\n${shown.map((m) => `[${m.id}] ${m.role === 'agent' ? 'AGENT' : 'USER'}: ${clip(m.text, 2000)}`).join('\n')}` : 'No messages.'].filter(Boolean).join('\n');
@@ -474,6 +524,21 @@ export class Decker {
       case 'accept': await this.board.post(`/api/user/takeEdit/${t.card}`); await this.board.post(`/api/user/takePriority/${t.card}`); return `accepted the update on ${t.card}`;
       case 'set_priority': await this.board.post(`/api/user/setPriority/${t.card}`, { priority: t.priority }); return `set ${t.card} to P${t.priority}`;
       case 'summarize': await this.board.post(`/api/user/summarize/${t.card}`); return `asked ${cardAgent(t.card)} to summarize ${t.card}`;
+      case 'skip': {
+        this.skipped = [...this.skipped.filter((x) => x !== t.card), t.card];
+        return `skipped ${t.card}: it comes back after the other cards`;
+      }
+      case 'snooze': {
+        const s = snoozeUntil(t);
+        await this.board.post(`/api/user/snooze/${t.card}`, s);
+        this.skipped = this.skipped.filter((x) => x !== t.card);
+        return `snoozed ${t.card} until ${localTime(s.until)}`;
+      }
+      case 'ask_agent': { // the user's side question, off the card: the answer comes back as an event
+        const c = state.cards.find((x) => x.id === t.card) ?? { agent: t.agent };
+        const r = await this.board.post(`/api/user/message/${c.agent}`, { text: t.text, card: t.card });
+        return `asked ${r.name} about ${t.card}, off the card; its answer comes as an event`;
+      }
       case 'start_agent': {
         // In the permission mode Settings gives new agents (the board applies it); named by the board unless the
         // user gave a name.
@@ -508,8 +573,10 @@ export function parseReply(text) {
 // ("I told Wren about it", "Juniper's card is dismissed") are left alone.
 const CLAIMS = [
   { re: /(?:^|[.!?]\s+)dismissed\b/i, needs: 'dismiss', by: (t) => t.tool === 'dismiss' || (t.tool === 'reply' && t.dismiss) },
-  { re: /(?:^|[.!?]\s+)(?:told|asked)\b/i, needs: 'reply or new_topic', by: (t) => t.tool === 'reply' || t.tool === 'new_topic' },
+  { re: /(?:^|[.!?]\s+)(?:told|asked)\b/i, needs: 'reply, new_topic or ask_agent', by: (t) => t.tool === 'reply' || t.tool === 'new_topic' || t.tool === 'ask_agent' },
   { re: /(?:^|[.!?]\s+)accepted\b/i, needs: 'accept', by: (t) => t.tool === 'accept' },
+  { re: /(?:^|[.!?]\s+)snoozed\b/i, needs: 'snooze', by: (t) => t.tool === 'snooze' },
+  { re: /(?:^|[.!?]\s+)skipped\b/i, needs: 'skip', by: (t) => t.tool === 'skip' },
 ];
 export function unbacked(say, ran) {
   const out = [];
@@ -536,6 +603,9 @@ export function check({ tools, say }, { state, cards }) {
     if (['read_card', 'reply', 'dismiss', 'accept', 'set_priority', 'summarize'].includes(t.tool) && !anyCard(t.card)) bad.push(`no card "${t.card}"${near()}`);
     if (t.tool === 'new_topic' && !agent(t.agent)) bad.push(`no agent "${t.agent}" (agents: ${Object.keys(state.agents).join(', ')})`);
     if ((t.tool === 'reply' || t.tool === 'new_topic') && !String(t.text ?? '').trim()) bad.push(`${t.tool} needs "text"`);
+    if (['skip', 'snooze', 'ask_agent'].includes(t.tool) && !anyCard(t.card)) bad.push(`no card "${t.card}"${near()}`);
+    if (t.tool === 'snooze' && !snoozeUntil(t)) bad.push('snooze needs "for" (like 15m, 2h or 3d) or "until" (a future local time, like 2026-12-16 09:00)');
+    if (t.tool === 'ask_agent' && !String(t.text ?? '').trim()) bad.push('ask_agent needs "text"');
     if (t.tool === 'start_agent') {
       if (!t.project === !t.dir) bad.push('start_agent needs "project" or "dir", not both');
       else if (t.project && !state.projects?.[t.project]?.dir) bad.push(`no project "${t.project}" to start an agent in (projects: ${Object.values(state.projects ?? {}).filter((p) => p.dir).map((p) => p.name).join(', ') || 'none'})`);

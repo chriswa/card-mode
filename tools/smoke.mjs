@@ -19,7 +19,7 @@ fs.appendFileSync(f + '.log', JSON.stringify(process.argv[2]) + '\\n');
 const l = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split('\\n').filter(Boolean) : [];
 console.log(l.shift() ?? ''); fs.writeFileSync(f, l.join('\\n'));
 `, { mode: 0o755 });
-const env = { ...process.env, BOARD_PORT: String(PORT), BOARD_DATA: DATA, CLAUDE_SESSION_ID: '', CLAUDE_CODE_SESSION_ID: '', BOARD_ASKING_LAPSE_MS: '1500', BOARD_NAME_CMD: path.join(DATA, 'namer') }; // several test agents from one session: no renames
+const env = { ...process.env, BOARD_PORT: String(PORT), BOARD_DATA: DATA, CLAUDE_SESSION_ID: '', CLAUDE_CODE_SESSION_ID: '', BOARD_ASKING_LAPSE_MS: '1500', BOARD_SNOOZE_CHECK_MS: '300', BOARD_NAME_CMD: path.join(DATA, 'namer') }; // several test agents from one session: no renames
 const base = `http://127.0.0.1:${PORT}`;
 let failures = 0;
 const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); if (!cond) failures++; };
@@ -342,6 +342,19 @@ console.log('started fake');
   ok(!lastSpawn().includes('--permission-mode'), "…and Ask is Claude Code's own default (no flag)");
   fs.writeFileSync(path.join(DATA, 'spawned.json'), JSON.stringify([{ tmux: 'cm-cora', attach: 'tmux attach -t cm-cora', session: 'sess-cora' }]));
   ok((await state()).agents.cora.attach === 'tmux attach -t cm-cora', "the spawner's registry gives the agent its attach command");
+
+  // The user's side, for Decker: snoozing a card (it wakes by itself), and a side question to an agent.
+  const zc = board('bob', 'create', '--title', 'Snooze me', '--done', 'x');
+  board(null, 'user', 'snooze', zc, '--until', new Date(Date.now() + 1000).toISOString());
+  ok(!!(await card(zc)).snooze, 'board user snooze snoozes a card');
+  await new Promise((r) => setTimeout(r, 2000));
+  ok((await card(zc)).snooze === null, '…and a snooze that ran out is cleared, so its wake shows in the feed');
+  board('bob', 'inbox');
+  board(null, 'user', 'message', 'bob', 'What else?', '--card', zc);
+  const side = JSON.parse(board('bob', 'inbox')).events.find((e) => e.from === 'decker');
+  ok(side?.type === 'message' && side.text.includes('What else?') && side.text.includes(zc) && side.text.includes('board message decker'), 'board user message: a side question in the agent\'s inbox, with how to answer');
+  const noDecker = board('bob', 'message', 'decker', 'hi');
+  ok(noDecker.failed && noDecker.err.includes('Decker is not running'), '…and with no Decker following the feed, a message to decker is refused');
 
   // Agents finding and messaging each other
   await post('/api/agent/context', { agent: 'bob', cwd: path.join(os.homedir(), 'card-mode-smoke-bob') });

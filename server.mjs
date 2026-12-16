@@ -165,6 +165,12 @@ function broadcast() {
 const FEED_KEEP = 2000;
 const FEED_TEXT_MAX = 4000;
 const feed = { seq: 0, events: [], waiters: [], cards: null, agents: null };
+// An event for the user side that no state diff shows (an agent's answer to Decker: /api/agent/message to "decker").
+function feedPush(e) {
+  feed.events.push({ seq: ++feed.seq, at: new Date().toISOString(), ...e });
+  if (feed.events.length > FEED_KEEP) feed.events.splice(0, feed.events.length - FEED_KEEP);
+  while (feed.waiters.length) feed.waiters.shift()();
+}
 const clip = (s) => { s = String(s ?? ''); return s.length > FEED_TEXT_MAX ? { text: s.slice(0, FEED_TEXT_MAX), truncated: true } : { text: s }; };
 // Where a card stands, in one word: what the user would want to hear first.
 const cardStatus = (c) => c.needs ? 'needs-you' : c.waiting ? 'waiting-on-agent' : c.working ? 'working' : c.dismissProposal ? 'done' : null;
@@ -288,6 +294,13 @@ function bugAvailability() {
   if (st === 'disconnected') return `hidden: ${k} disconnected (listening ${l.polls}, last poll ${Math.round((Date.now() - l.seen) / 1000)}s ago, last action ${Math.round((Date.now() - l.acted) / 1000)}s ago${l.left ? ', said leave' : ''})`;
   return `shown: ${k} ${st}`;
 }
+// A snooze that has run out is cleared, so the card's wake shows in the feed (card-changed, snooze null): news for
+// Decker, like a card turning done.
+setInterval(() => {
+  let woke = false;
+  for (const c of state.cards) if (c.snooze && Date.parse(c.snooze.until) <= Date.now()) { c.snooze = null; woke = true; }
+  if (woke) changed();
+}, Number(process.env.BOARD_SNOOZE_CHECK_MS || 5000)).unref();
 setInterval(() => {
   const t = Date.now();
   const bug = bugAvailability();
@@ -367,6 +380,8 @@ const user = {
     c.dismissedAt = now();
     toAgent({ type: 'dismissed', card: c.id, title: c.title });
   },
+  // Snooze (Decker, `board user snooze`): as the agent's snooze, the agent not told. Wakes on its own (the snooze timer clears it).
+  snooze(c, b) { agent.snooze(c, b); },
   summarize(c) {
     c.waiting = true;
     c.summarizing = true;
@@ -771,6 +786,7 @@ const server = http.createServer(async (req, res) => {
     // Without `since`: no events, just where the feed is now. `reset`: the client missed some (another boot, or
     // older than the oldest kept), so it should read the board afresh and carry on from `seq`.
     if (url.pathname === '/api/feed' && req.method === 'GET') {
+      feed.polledAt = Date.now(); // Decker (or another user-side follower) is listening: agents can message "decker"
       const since = url.searchParams.has('since') ? Number(url.searchParams.get('since')) : null;
       const boot = url.searchParams.get('boot');
       const oldest = feed.events[0]?.seq ?? feed.seq + 1;
@@ -957,6 +973,21 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, {});
       }
       if (parts[2] === 'reorder') { sortOrder(true); changed(); return json(res, 200, {}); }
+      // The user's side question to an agent, through Decker ("tell me more"): a message in its inbox, not on the
+      // card, so the card's thread stays as it is; the agent answers with `board message decker`.
+      if (parts[2] === 'message') {
+        const k = parts[3];
+        if (!k || !Object.hasOwn(state.agents, k)) return json(res, 404, { error: 'unknown agent' });
+        const text = String(b.text ?? '').trim();
+        if (!text) return json(res, 400, { error: 'the message is empty' });
+        if (agentStatus(k) === 'disconnected') return json(res, 400, { error: `${state.agents[k].name} is disconnected (not listening), so it would not hear the question` });
+        const c = b.card ? card(String(b.card)) : null;
+        toAgent({ type: 'message', agent: k, from: 'decker', fromName: 'Decker', text: `${c ? `About card ${c.id} "${c.title || 'untitled'}": ` : ''}${text} ` +
+          '(The user asks this through Decker, their voice receptionist, as a side question: answer with board message decker <your answer>, in a sentence or two they can hear, not on the card.)' });
+        note(`message from the user (Decker) to ${k}`);
+        save();
+        return json(res, 200, { to: k, name: state.agents[k].name });
+      }
       const c = card(parts[3]);
       if (!c || !own(user, parts[2])) return json(res, 404, { error: 'unknown' });
       user[parts[2]](c, b);
@@ -1154,6 +1185,16 @@ const server = http.createServer(async (req, res) => {
       if (!from) return json(res, 400, { error: 'say which agent you are (--agent): only a registered agent can send messages' });
       const want = String(b.to ?? '').trim().toLowerCase();
       const to = Object.hasOwn(state.agents, want) ? want : Object.keys(state.agents).find((k) => state.agents[k].name.toLowerCase() === want);
+      // To Decker (the user's side question, /api/user/message): onto the user-side feed, for Decker to say.
+      if (!to && want === 'decker') {
+        if (!deckerChild && !(Date.now() - (feed.polledAt ?? 0) < 90000)) return json(res, 404, { error: 'Decker is not running, so nobody would hear it: answer on the card instead' });
+        const text = String(b.text ?? '').trim();
+        if (!text) return json(res, 400, { error: 'the message is empty' });
+        feedPush({ type: 'decker-message', agent: from, agentName: state.agents[from].name, text });
+        liveOf(from).acted = Date.now();
+        note(`message from ${from} to decker`);
+        return json(res, 200, { to: 'decker', name: 'Decker' });
+      }
       if (!to) return json(res, 404, { error: `no agent "${b.to}" on the board (board agents lists them)` });
       if (to === from) return json(res, 400, { error: 'that is you' });
       const text = String(b.text ?? '').trim();

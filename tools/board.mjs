@@ -173,7 +173,7 @@ page does: agents must never use them.
        anything). Then events, each with seq and at: card-new, message (by agent or user), card-changed
        (changes: the fields that changed, with their new values), dismissed, revived, deleted, agent-new,
        agent-renamed, agent-status (connected, disconnected, unresponsive, asking: waiting on a terminal prompt),
-       agent-forgotten. Card events carry status: needs-you, waiting-on-agent, working, done or null.
+       agent-forgotten, decker-message (an agent's answer to a side question). Card events carry status: needs-you, waiting-on-agent, working, done or null.
        {"type":"reset",…}: events were missed (the board restarted): read the board afresh.
        {"type":"unreachable"}: the board is down; it keeps trying.
   board user cards                      the open cards in reading order (new ones last, marked new), as JSON
@@ -184,10 +184,37 @@ page does: agents must never use them.
   board user dismiss <card>
   board user accept <card>              take the card's waiting update and proposed priority
   board user priority <card> <0-9>
-  board user summarize <card>           ask the agent to fold the thread into the card`;
+  board user summarize <card>           ask the agent to fold the thread into the card
+  board user snooze <card> (--for 15m|2h|3d | --until <date/time> | --wake)   snooze a card (the agent isn't told);
+       it wakes by itself (card-changed, snooze null)
+  board user message <agent> <text> [--card C]   a side question to an agent, off the card: it answers with
+       board message decker, which the feed shows as decker-message`;
 const cardStatus = (c) => c.needs ? 'needs-you' : c.waiting ? 'waiting-on-agent' : c.working ? 'working' : c.dismissProposal ? 'done' : null;
 const fail = (msg) => { console.error(`board: ${msg}`); process.exit(1); };
 const errorOf = (e) => { try { return JSON.parse(e.message).error ?? e.message; } catch { return e.message; } };
+// --for / --until / --wake as { until (ISO) | undefined, relative }: `board snooze` and `board user snooze`.
+async function snoozeTime(o, cmd) {
+    let until, relative = false;
+    if (o.for) {
+      const m = String(o.for).match(/^(\d+)\s*(m|h|d)$/);
+      if (!m) { console.error(`${cmd}: --for like 15m, 2h or 3d`); process.exit(2); }
+      until = new Date(Date.now() + Number(m[1]) * { m: 60e3, h: 3600e3, d: 86400e3 }[m[2]]).toISOString();
+      relative = true;
+    } else if (o.until) {
+      // A time without a zone is the user's local time. Node's own zone data can be stale (it still
+      // thinks Vancouver is UTC-8), so take the offset from the OS instead.
+      let text = String(o.until);
+      if (!/[zZ]|[+-]\d\d:?\d\d$/.test(text)) {
+        const off = (await import('node:child_process')).execSync('date +%z').toString().trim();
+        if (!text.includes('T')) text = text.replace(' ', 'T');
+        text += `${off.slice(0, 3)}:${off.slice(3)}`;
+      }
+      const t = new Date(text);
+      if (isNaN(t)) { console.error(`${cmd}: --until must be a date/time`); process.exit(2); }
+      until = t.toISOString();
+    } else if (!o.wake) { console.error(`${cmd}: --for, --until or --wake`); process.exit(2); }
+  return { until, relative };
+}
 async function userCommand(sub, rest, o) {
   const st = async () => (await api('/api/state')).json();
   const agentOf = (s, k) => (k && s.agents[k] ? { agent: k, agentName: s.agents[k].name, agentStatus: s.agents[k].status } : { agent: k ?? null });
@@ -237,6 +264,13 @@ async function userCommand(sub, rest, o) {
       return;
     }
     case 'dismiss': await post(`/api/user/dismiss/${rest[0]}`, {}); return;
+    case 'snooze': { const { until, relative } = await snoozeTime(o, 'board user snooze'); await post(`/api/user/snooze/${rest[0]}`, { until, relative }); return; }
+    case 'message': { // a side question to an agent, as through Decker; it answers with board message decker
+      const text = rest.slice(1).join(' ');
+      if (!rest[0] || !text.trim()) fail('board user message <agent> <text> [--card C]');
+      await post(`/api/user/message/${rest[0]}`, { text, ...(o.card ? { card: o.card } : {}) });
+      return;
+    }
     case 'summarize': await post(`/api/user/summarize/${rest[0]}`, {}); return;
     case 'accept': await post(`/api/user/takeEdit/${rest[0]}`, {}); await post(`/api/user/takePriority/${rest[0]}`, {}); return;
     case 'priority': {
@@ -302,25 +336,7 @@ switch (cmd) {
     break;
   }
   case 'snooze': {
-    let until, relative = false;
-    if (o.for) {
-      const m = String(o.for).match(/^(\d+)\s*(m|h|d)$/);
-      if (!m) { console.error('board snooze: --for like 15m, 2h or 3d'); process.exit(2); }
-      until = new Date(Date.now() + Number(m[1]) * { m: 60e3, h: 3600e3, d: 86400e3 }[m[2]]).toISOString();
-      relative = true;
-    } else if (o.until) {
-      // A time without a zone is the user's local time. Node's own zone data can be stale (it still
-      // thinks Vancouver is UTC-8), so take the offset from the OS instead.
-      let text = String(o.until);
-      if (!/[zZ]|[+-]\d\d:?\d\d$/.test(text)) {
-        const off = (await import('node:child_process')).execSync('date +%z').toString().trim();
-        if (!text.includes('T')) text = text.replace(' ', 'T');
-        text += `${off.slice(0, 3)}:${off.slice(3)}`;
-      }
-      const t = new Date(text);
-      if (isNaN(t)) { console.error('board snooze: --until must be a date/time'); process.exit(2); }
-      until = t.toISOString();
-    } else if (!o.wake) { console.error('board snooze: --for, --until or --wake'); process.exit(2); }
+    const { until, relative } = await snoozeTime(o, 'board snooze');
     await post(`/api/agent/snooze/${rest[0]}`, { until, relative });
     // In the user's local time, using the OS's UTC offset (Node's own zone data can be stale);
     // `date +%z` works on macOS and Linux alike.

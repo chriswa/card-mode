@@ -27,7 +27,12 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   → `/api/user/spawn`; every spawn, form, fork or Decker, takes Settings → New agents → Permission mode,
   `spawnMode` in config.json, a `kind: 'choice'` setting, Bypass by default). The board names every agent it starts unnamed (Claude
   haiku, told all names in use, to sound like none of them; `BOARD_NAME_CMD` stubs it in tests), and
-  `/api/agent/register` refuses (409) a connected agent's name to another Claude session. Tests in `decker/test/`.
+  `/api/agent/register` refuses (409) a connected agent's name to another Claude session. One card at a time, the
+  user driving: the driver never lets another card's news into a card being talked about (the model only hears
+  that one waits) and goes on to the next when the current one moves forward (reply, dismiss, skip, snooze).
+  "More details" is a side question off the card: `/api/user/message/<agent>` to its inbox, answered with
+  `board message decker` (accepted while something follows the feed), which arrives as a `decker-message` feed
+  event. Expired snoozes are cleared by a server timer so the wake shows in the feed. Tests in `decker/test/`.
 - Data: `~/.card-mode/` (`board.json`, `token`, `config.json`, `server.log`,
   `events.log` (the board's own hard-to-see decisions: bug button shown/hidden and why,
   agents forgotten, settings changed; local time from `date +%z`), `icons`). `BOARD_DATA` / `BOARD_PORT` override.

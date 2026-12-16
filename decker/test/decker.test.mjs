@@ -2,7 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spoken, speechParts, joined, heardOf } from '../speech.mjs';
-import { parseReply, check, unbacked } from '../decker.mjs';
+import { parseReply, check, unbacked, snoozeUntil } from '../decker.mjs';
+import { renderTurn } from '../prompt.mjs';
 import { classify, fromBoard, stances } from '../news.mjs';
 
 test('spoken: markdown becomes plain sentences', () => {
@@ -47,7 +48,7 @@ test('unbacked: a confirmation needs an action this turn', () => {
   assert.deepEqual(unbacked([{ from: 'decker', text: 'Dismissed the last one. Next is Marlow.' }], []), [{ said: 'Dismissed the last one.', needs: 'dismiss' }]);
   assert.deepEqual(unbacked([{ from: 'decker', text: 'Dismissed the last one.' }], [{ tool: 'dismiss', card: 'c1' }]), []);
   assert.deepEqual(unbacked([{ text: 'Told Juniper. Dismissed it.' }], [{ tool: 'reply', card: 'c1', dismiss: true }]), []);
-  assert.equal(unbacked([{ text: 'Okay. Told Marlow.' }], [])[0].needs, 'reply or new_topic');
+  assert.equal(unbacked([{ text: 'Okay. Told Marlow.' }], [])[0].needs, 'reply, new_topic or ask_agent');
   assert.deepEqual(unbacked([{ text: 'Welcome back. I told Wren about it, and Juniper\'s card is dismissed. I have not dismissed the other.' }], []), [], 'recaps and denials are not confirmations');
   assert.deepEqual(unbacked([{ from: 'wren', text: 'Dismissed the old plan.' }], []), [], "an agent's own words are its own");
 });
@@ -103,4 +104,25 @@ test('stances and fromBoard: what was already so', () => {
   const news = fromBoard(state);
   assert.deepEqual(news.map((n) => n.card), ['c1', 'c2']);
   assert.match(news[0].line, /finished: All done/);
+});
+
+test('classify: snooze, waking and answers', () => {
+  const seen = new Map([['c1', 'done']]);
+  assert.equal(classify({ type: 'card-changed', card: 'c1', status: 'done', changes: { snooze: '2026-12-16T00:00:00Z' } }, seen).handled, 'c1', 'snoozed: its news waits');
+  const woke = classify({ type: 'card-changed', card: 'c1', status: 'done', changes: { snooze: null } }, seen);
+  assert.equal(woke.level, 'urgent'); assert.match(woke.line, /back from snooze, finished/);
+  assert.equal(classify({ type: 'card-changed', card: 'c2', status: 'working', changes: { snooze: null } }, new Map([['c2', 'busy']])).level, undefined, 'a working card waking: nothing for the user');
+  const a = classify({ type: 'decker-message', agent: 'a', agentName: 'A', text: 'More here.' });
+  assert.equal(a.level, 'answer'); assert.match(a.line, /A \(a\) answers the user's question: More here\./);
+});
+
+test('snoozeUntil and renderTurn', () => {
+  const s = snoozeUntil({ for: '15m' });
+  assert.ok(s.relative && Math.abs(Date.parse(s.until) - Date.now() - 15 * 60e3) < 5000);
+  assert.equal(snoozeUntil({ for: 'soon' }), null);
+  assert.equal(snoozeUntil({ until: '2001-01-01 09:00' }), null, 'not in the past');
+  assert.equal(snoozeUntil({ until: new Date(Date.now() + 60e3).toISOString() }).relative, false);
+  const t = renderTurn({ words: ['hmm'], waiting: true, current: 'c7' });
+  assert.match(t, /A NEW CARD IS WAITING \(you are on card c7\)/);
+  assert.doesNotMatch(t, /\d+ more/);
 });

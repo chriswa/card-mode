@@ -52,6 +52,11 @@ export function classify(e, seen = new Map()) {
     case 'card-changed': {
       const c = e.changes ?? {};
       if ('ask' in c) ask.set(e.card, c.ask === 'open');
+      if (c.snooze) { turn(); return { handled: e.card }; } // snoozed: what it had to say waits for it to wake
+      if ('snooze' in c && c.snooze === null) { // back from snooze, still waiting on the user: news, like turning done
+        const now = turn() ?? (seen.get(e.card) !== 'busy' ? seen.get(e.card) : null);
+        if (now) return { level: 'urgent', card: e.card, line: `${who(e)} on ${on(e)} is back from snooze, ${now === 'done' ? 'finished' : 'and needs you'}` };
+      }
       const t = turn();
       if (t === 'done') return { level: 'urgent', card: e.card, line: `${who(e)} marked ${on(e)} finished${c.dismissProposal ? `: ${clip(c.dismissProposal, 300)}` : ''}${c.body ? `. Body: ${clip(c.body)}` : ''}` };
       if (t) return { level: 'urgent', card: e.card, line: `${who(e)} on ${on(e)} needs you: ${c.needs ? clip(c.needs, 300) : 'an answer to the form on the card, which you cannot read'}` };
@@ -59,12 +64,22 @@ export function classify(e, seen = new Map()) {
       return {};
     }
     case 'dismissed': case 'deleted': seen.delete(e.card); ask.delete(e.card); return { handled: e.card };
+    // An agent's answer to the user's side question (start: ask_agent): said now, it is what they asked for.
+    case 'decker-message': return { level: 'answer', agent: e.agent, line: `${who(e)} answers the user's question: ${clip(e.text, 1200)}` };
     case 'agent-status':
       if (e.status === 'asking') return { level: 'urgent', agent: e.agent, line: `${e.name} (${e.agent}) is waiting on a prompt in its terminal: ${e.asking?.tool ?? 'a tool'}${e.asking?.summary ? `, ${clip(e.asking.summary, 200)}` : ''}. Only the user can answer it, at that terminal` };
       if (e.was === 'asking') return { done: e.agent };
       return {};
     default: return {};
   }
+}
+
+// One card as news, as it stands now (a skipped card coming back): `why` says how it comes up.
+export function cardLine(c, state, why) {
+  const e = { card: c.id, title: c.title, agent: c.agent, agentName: state.agents[c.agent]?.name };
+  const s = stance(statusOf(c), !!(c.ask && !c.ask.answered));
+  const last = c.thread.filter((m) => m.role === 'agent').at(-1);
+  return `${who(e)} on ${on(e)}, ${why}: ${s === 'needs-you' ? `needs you: ${c.needs ? clip(c.needs, 300) : 'an answer to the form on the card'}` : s === 'done' ? `finished: ${clip(last?.text ?? c.body)}` : clip(last?.text ?? c.body)}`;
 }
 
 // The board as Decker first finds it (no place in the feed yet): cards already finished or waiting on the user,

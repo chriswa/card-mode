@@ -1557,7 +1557,7 @@ class TopicBoard extends LitElement {
         ${snoozed(c) ? html`<div class="snooze-bar" data-tip=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</div>` : nothing}
         <div class="head" data-sec="head">
           <h2><span class="title-hit" @click=${(e: MouseEvent) => this.titleClick(c.id, e)}><span class="badges">${this.prioBadge(c)}${this.filtered() ? nothing : this.projectBadge(c)}${this.onlyAgent ? this.agentWarn(c.agent) : this.agentBadge(c.agent)}${(c.working || c.waiting || c.summarizing) && !gone
-            ? html`<span class="working-spin" data-tip=${c.waiting ? (c.summarizing ? 'Summarizing' : 'Waiting for the agent') : c.working ? `Working: ${c.working}` : 'Waiting for the agent'}>${refreshIcon}</span>` : nothing}</span><span class="title-text ${!c.title || c.title.length <= 18 ? 'short' : ''}">${c.title || html`<span class="untitled">Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></span></h2>
+            ? html`<span class="working-spin" data-tip=${c.waiting ? (c.summarizing ? 'Summarizing' : 'Waiting for the agent') : c.working ? `Working: ${c.working}` : 'Waiting for the agent'}>${refreshIcon}</span>` : nothing}</span><span class="title-text ${!c.title || c.title.length <= 18 ? 'short' : ''}">${c.title || html`<span class="untitled">Choosing a title…</span>`}</span></span></h2>
           <span class="slot">${corner}</span>
         </div>
         ${this.collapsed.has(c.id) ? nothing : this.cardBody(c, gone, proposing, surface)}
@@ -2697,11 +2697,6 @@ class TopicBoard extends LitElement {
     .card[data-bite].selected.sticky::after { animation: bite-right .14s ease-in; }
     @keyframes bite-left { from { transform: translateX(-2.5px); } }
     @keyframes bite-right { from { transform: translateX(2.5px); } }
-    /* A small, quiet triangle after the title: down while open, right while folded. */
-    .fold-mark { display: inline-block; width: 0; height: 0; margin: 0 0 2px 7px; vertical-align: middle; opacity: .45;
-      border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 5px solid var(--muted); transition: transform .12s; }
-    .title-hit:hover .fold-mark { opacity: .9; }
-    .card.collapsed .fold-mark { transform: rotate(-90deg); }
     /* Collapse all / expand all, in the top bar. */
     .fold-all { display: flex; gap: 2px; }
     .fold-all-btn { width: 32px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; cursor: pointer;

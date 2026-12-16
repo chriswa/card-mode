@@ -1235,7 +1235,7 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
         ${this.focusLines(e)}
         ${Mc(e)?A`<div class="snooze-bar" data-tip=${new Date(e.snooze.until).toLocaleString()}>${_$(e.snooze)}</div>`:E}
         <div class="head" data-sec="head">
-          <h2><span class="title-hit" @click=${l=>this.titleClick(e.id,l)}><span class="badges">${this.prioBadge(e)}${this.filtered()?E:this.projectBadge(e)}${this.onlyAgent?this.agentWarn(e.agent):this.agentBadge(e.agent)}${(e.working||e.waiting||e.summarizing)&&!n?A`<span class="working-spin" data-tip=${e.waiting?e.summarizing?"Summarizing":"Waiting for the agent":e.working?`Working: ${e.working}`:"Waiting for the agent"}>${Mm}</span>`:E}</span><span class="title-text ${!e.title||e.title.length<=18?"short":""}">${e.title||A`<span class="untitled">Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></span></h2>
+          <h2><span class="title-hit" @click=${l=>this.titleClick(e.id,l)}><span class="badges">${this.prioBadge(e)}${this.filtered()?E:this.projectBadge(e)}${this.onlyAgent?this.agentWarn(e.agent):this.agentBadge(e.agent)}${(e.working||e.waiting||e.summarizing)&&!n?A`<span class="working-spin" data-tip=${e.waiting?e.summarizing?"Summarizing":"Waiting for the agent":e.working?`Working: ${e.working}`:"Waiting for the agent"}>${Mm}</span>`:E}</span><span class="title-text ${!e.title||e.title.length<=18?"short":""}">${e.title||A`<span class="untitled">Choosing a title…</span>`}</span></span></h2>
           <span class="slot">${c}</span>
         </div>
         ${this.collapsed.has(e.id)?E:this.cardBody(e,n,r,u)}
@@ -1495,11 +1495,6 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
     .card[data-bite].selected.sticky::after { animation: bite-right .14s ease-in; }
     @keyframes bite-left { from { transform: translateX(-2.5px); } }
     @keyframes bite-right { from { transform: translateX(2.5px); } }
-    /* A small, quiet triangle after the title: down while open, right while folded. */
-    .fold-mark { display: inline-block; width: 0; height: 0; margin: 0 0 2px 7px; vertical-align: middle; opacity: .45;
-      border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 5px solid var(--muted); transition: transform .12s; }
-    .title-hit:hover .fold-mark { opacity: .9; }
-    .card.collapsed .fold-mark { transform: rotate(-90deg); }
     /* Collapse all / expand all, in the top bar. */
     .fold-all { display: flex; gap: 2px; }
     .fold-all-btn { width: 32px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; cursor: pointer;

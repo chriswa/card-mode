@@ -131,8 +131,7 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   touching the card, with a short no-overshoot "bite" on every click. Click
   outside cards unlocks. The click-lock exists only while Settings → Show scroll-lock teeth is on. The gaps between cards belong to the nearer card.
 - Folding: click the title or its badges (not the blank rest of the row, and
-  not when the click is selecting text). A small dim triangle after the title (`.fold-mark`) shows the state (the old
-  big triangle was removed for space). `.fold` is the class of the small text links in threads.
+  not when the click is selecting text). No fold indicator (the small `.fold-mark` triangle was removed too, at the owner's ask). `.fold` is the class of the small text links in threads.
 - Collapse all / Expand all is one VS Code-style icon (stacked boxes): − collapses
   all, + (shown once every visible card is folded) expands all;
   in the top bar (⌥F too), left of the Settings gear. **Desktop** (wider than 1110px, `WIDE`): no funnel; the filter is always

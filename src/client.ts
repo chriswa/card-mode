@@ -1409,8 +1409,7 @@ class TopicBoard extends LitElement {
     const age = now - f.since;
     if (age >= FOCUS_IN_MS) return;
     // From 16px outside the card, 4px thick, to the resting place in the CSS (1.5px, just outside the card).
-    el.animate([{ left: '-21.5px', right: '-21.5px', borderLeftWidth: '4px', borderRightWidth: '4px' },
-      { left: '-8.5px', right: '-8.5px', borderLeftWidth: '1.5px', borderRightWidth: '1.5px' }],
+    el.animate([{ left: '-21.5px', right: '-21.5px', borderLeftWidth: '4px', borderRightWidth: '4px' }], // to where the CSS puts them
       { duration: FOCUS_IN_MS, delay: -age, easing: EASE_LINEAR ? 'linear' : 'cubic-bezier(.2, .7, .3, 1)' });
     rec('focus-lines', { card: f.card, age });
   }
@@ -1458,6 +1457,8 @@ class TopicBoard extends LitElement {
     const top = h <= room ? inset + (room - h) / 2 : reply ? innerHeight - 8 - h : inset; // where the card's top goes
     const from = scrollY, y = Math.max(0, scrollY + r.top - top);
     scrollTo({ top: y, behavior: 'instant' });
+    // Everything moved on screen by the jump, not by the change being drawn: nothing glides for it (glide compares).
+    for (const [k, v] of this.tops) this.tops.set(k, v - (scrollY - from));
     if (reply) { this.followHold = { id, since: performance.now() }; this.anchor = this.followAnchor(); }
     else {
       const head = el.querySelector<HTMLElement>('[data-sec="head"]');
@@ -2608,7 +2609,7 @@ class TopicBoard extends LitElement {
     :is(main, .peek-main).undim > .card.busy:not(.proposed), :is(main, .peek-main).undim > .card.summarizing { background-color: var(--card-tint, var(--card)); border-color: var(--line); outline: 1.5px dashed var(--muted); outline-offset: 3px; }
     :is(main, .peek-main).undim > .card.busy:not(.proposed) > *, :is(main, .peek-main).undim > .card.summarizing > * { opacity: 1; }
     /* Decker is talking about this card (focusLines): a line down each side, just outside the card (and outside the
-       eye's dashed outline, 3px off it), the full height of the card. They close in from 16px out, 4px thick
+       eye's dashed outline, 3px off it; at phone width, inside it), the full height of the card. They close in from 16px out, 4px thick
        (focusUpdated), and rest thin. White in the dark; in the light, white would vanish, so the ink (--fg). Never
        dimmed with a busy card; fading out by colour (opacity is what dims a busy card's contents). */
     .card > .focus-lines { position: absolute; top: -1.5px; bottom: -1.5px; left: -8.5px; right: -8.5px; pointer-events: none;
@@ -3003,6 +3004,7 @@ class TopicBoard extends LitElement {
       /* The room below the last card lets it scroll up the screen, but never so far that what's left of it
          is hidden under the top bar: at most nine tenths of the window below the bar (--bar-h, see barHeight), less
          main's 14px gap before #bottom-space. */
+      .card > .focus-lines { left: -4.5px; right: -4.5px; } /* 7px from the window's edge: in the 3px between the card and the eye's outline */
       :host { padding: 0 7px min(70vh, calc((100vh - var(--bar-h, 0px)) * .9 - 14px)); overflow-x: clip; } /* the teeth would poke past the window's edge */
       .bar { margin: 0 -7px; padding: 10px 7px; gap: 4px; }
       .bar h1 { margin-right: 4px; }

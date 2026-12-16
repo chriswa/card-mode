@@ -422,6 +422,9 @@ const agent = {
     c.waiting = unread(c);
     c.working = working || null;
     c.needs = needs ? String(needs) : null;
+    // Blocked on the user, on a card they dismissed (Send & dismiss: "just do it, unless something needs me"):
+    // it comes back, or the ask sits unseen in Dismissed while the agent waits.
+    if (c.needs && c.dismissed) { c.dismissed = false; c.dismissProposal = null; note(`revived ${c.id}: ${c.agent} needs the user on a dismissed card`); }
   },
   working(c, { text }) { c.working = text || null; },
   // Bring a dismissed card back (the user asked for it later, e.g. "bring this back after X").

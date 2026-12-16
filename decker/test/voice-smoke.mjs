@@ -81,6 +81,14 @@ try {
   vo.speaker(true);
   ok(await until(() => vo.speeches.length > before), 'speaker back on: the news is spoken (nothing being talked about after the cut-off)');
 
+  // Voice Operator restarting: a dropped connection that comes back within the grace is not "went away".
+  const deckerLog = () => { try { return fs.readFileSync(path.join(DATA, 'decker', 'decker.log'), 'utf8'); } catch { return ''; } };
+  const logBefore = deckerLog().length, hellosBefore = vo.hellos.length;
+  vo.drop();
+  ok(await until(() => vo.hellos.length > hellosBefore && vo.connected()), 'a dropped connection: Decker reconnects');
+  await sleep(500);
+  ok(!deckerLog().slice(logBefore).includes('went away'), '…without taking Voice Operator for gone (it may only be restarting)');
+
   // Off: the board stops it.
   const pid = Number(fs.readFileSync(pidFile, 'utf8'));
   await setting('decker', false);

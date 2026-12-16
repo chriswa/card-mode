@@ -76,6 +76,7 @@ export async function fakeVoiceOperator(dir, { charsPerSecond = 40, taken = {} }
     say: (text, body = text.replace(/^decker[,.]?\s*/i, '')) => toAll({ type: 'transcript', text, body, trigger: 'decker', interrupted: false, reason: null, command: null }),
     cutIn: (msAgo = 0) => toAll({ type: 'cut-in', msAgo, at: Date.now() - msAgo }),
     speaker: (on) => { vo.speakerOn = on; toAll({ type: 'speaker', on }); if (!on) toAll({ type: 'transcript', text: '', body: '', trigger: null, interrupted: false, reason: 'lock', command: 'quiet' }); },
+    drop: () => { for (const c of conns) c.destroy(); }, // the hands-free connection breaks (Voice Operator restarting)
     close: () => { server.close(); hf.close(); for (const c of conns) c.destroy(); },
   });
 }

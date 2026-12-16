@@ -30,6 +30,9 @@ export const DISCOVERY = process.env.VOICEOP_DISCOVERY || path.join(os.homedir()
 
 const discovery = () => { try { return JSON.parse(fs.readFileSync(DISCOVERY, 'utf8')); } catch { return undefined; } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Voice Operator gone may only mean restarting: speech is retried RETRIES times RETRY_MS apart, and a dropped
+// hands-free connection is reported only once it has stayed down that long (about ten seconds).
+const RETRY_MS = Number(process.env.DECKER_VOICEOP_RETRY_MS || 2000), RETRIES = 5;
 
 // One HTTP call to Voice Operator: { status, body }, or undefined when it isn't running or didn't answer.
 export async function request(endpoint, { method = 'GET', body, timeoutMs = 3000 } = {}) {
@@ -59,7 +62,14 @@ export function voiceSpeaker() {
       const done = new Promise((r) => { settle = r; });
       const stop = async (at) => { stopped = true; settle(outcome(await request(`/v1/speech/${encodeURIComponent(id)}?heard_until=${Math.round(at)}`, { method: 'DELETE' }))); };
       (async () => {
-        const r = await request('/v1/speech', { method: 'POST', body: { parts: parts.map((p) => ({ text: p.text, ...(p.voice ? { voice: p.voice } : {}) })), client: CLIENT } });
+        // Voice Operator may only be restarting: try again every couple of seconds for about ten before giving up.
+        let r;
+        for (let tries = 0; stopAt === undefined; tries++) {
+          r = await request('/v1/speech', { method: 'POST', body: { parts: parts.map((p) => ({ text: p.text, ...(p.voice ? { voice: p.voice } : {}) })), client: CLIENT } });
+          if (r || tries >= RETRIES) break;
+          await sleep(RETRY_MS);
+        }
+        if (!r && stopAt !== undefined) return settle({ completed: false, offset: 0 }); // cut off while waiting for it
         if (!r) return settle({ completed: false, offset: 0, failed: 'Voice Operator is not running' });
         if (r.status === 503) return settle({ completed: false, offset: 0, muted: true });
         if (!r.body?.id) return settle({ completed: false, offset: 0, failed: `Voice Operator refused the speech (${r.status} ${r.body?.error ?? ''})` });
@@ -91,14 +101,14 @@ export class HandsFree {
     this.socket = null; this.pid = null; this.welcomed = false; this.holdUntil = 0;
   }
   start() { this.check(); this.timer = setInterval(() => this.check(), 2000); this.timer.unref?.(); }
-  stop() { clearInterval(this.timer); this.socket?.destroy(); }
+  stop() { clearInterval(this.timer); clearTimeout(this.lostTimer); this.socket?.destroy(); }
 
   check() {
     if (Date.now() < this.holdUntil) return;
     const d = discovery();
     if (this.socket && d?.pid === this.pid) return;
     if (this.socket) { const old = this.socket; this.socket = null; old.destroy(); }
-    if (this.welcomed) { this.welcomed = false; this.onEvent({ type: 'disconnected' }); }
+    if (this.welcomed) { this.welcomed = false; this.lost(); }
     if (typeof d?.hands_free_socket !== 'string') return;
     this.pid = d.pid;
     const socket = net.createConnection(d.hands_free_socket);
@@ -118,15 +128,23 @@ export class HandsFree {
     const gone = () => {
       if (this.socket !== socket) return;
       this.socket = null;
-      if (this.welcomed) { this.welcomed = false; this.onEvent({ type: 'disconnected' }); }
+      if (this.welcomed) { this.welcomed = false; this.lost(); }
     };
     socket.on('error', gone);
     socket.on('close', gone);
   }
 
+  // The connection dropped: say so only if it isn't back within the grace (Voice Operator restarting).
+  lost() {
+    if (this.lostTimer) return;
+    this.lostTimer = setTimeout(() => { this.lostTimer = null; if (!this.welcomed) this.onEvent({ type: 'disconnected' }); }, RETRY_MS * RETRIES);
+    this.lostTimer.unref?.();
+  }
+
   message(m) {
     if (m.type === 'welcome') {
       this.welcomed = true;
+      if (this.lostTimer) { clearTimeout(this.lostTimer); this.lostTimer = null; }
       if (m.voice) this.voice = m.voice;
       this.log(`registered with Voice Operator as "${TRIGGER}" (${this.aliases.join(', ')}), voice ${this.voice}`);
       this.onEvent({ type: 'connected', voice: this.voice });

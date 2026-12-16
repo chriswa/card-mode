@@ -31,7 +31,7 @@ type Agent = { key: string; name: string; color: string; icon: boolean; iconV?: 
   session?: string; // its Claude session id (forks start from it)
   cwd?: string; // the directory its session runs in, as its hooks module reports
   attach?: string }; // the command that reaches its terminal (an agent the board started: tmux attach -t …)
-type Settings = { settings: { key: string; label: string; restart: boolean; kind?: 'agent'; value: boolean | string | null }[]; service: boolean; serviceInstalled: boolean;
+type Settings = { settings: { key: string; label: string; restart: boolean; kind?: 'agent' | 'choice'; choices?: [string, string, string][]; value: boolean | string | null }[]; service: boolean; serviceInstalled: boolean;
   platform: string; connect: { lan: boolean; urls: string[]; tailscaleControl?: string | null } | null };
 type Page = 'agents' | 'cards' | 'dismissed'; // phone width: the pages you swipe between, left to right
 type State = { cards: Card[]; order: string[]; dismissed?: Card[]; agents?: Record<string, Agent>;
@@ -332,7 +332,7 @@ const drafts = new Map<string, string>();
 // away, however it goes (an automatic reload after a new build, ⌘R, closing the tab), and put back when it comes back.
 // The New agent form (or a fork's: `fork` is the agent's key). `project`: an existing project picked (its
 // directory used), or '' for a directory typed into `dir` (with `projName`, else the directory's name).
-type SpawnForm = { fork?: string; project: string; dir: string; projName: string; name: string; mode: string; // mode: Claude Code permission mode ('' = its default)
+type SpawnForm = { fork?: string; project: string; dir: string; projName: string; name: string; // the permission mode is a setting (spawnMode)
   busy?: boolean; error?: string; done?: string; dirs?: string[]; exists?: boolean | null };
 type PageMoment = { drafts: Record<string, string>; y: number; focus: { key: string; start: number; end: number } | null;
   locked: { card: string; key: string | null } | null; settings?: { y: number; boardY: number; qr?: boolean } | null;
@@ -1487,8 +1487,7 @@ class TopicBoard extends LitElement {
   spawnProjects() { return Object.values(this.state.projects ?? {}).filter((p) => p.dir).sort((a, b) => a.name.localeCompare(b.name)); }
   openSpawn(fork?: string) {
     const picked = this.state.projects?.[this.projectFilter ?? '']?.dir ? this.projectFilter! : this.spawnProjects()[0]?.name ?? '';
-    let mode = ''; try { mode = localStorage.getItem('spawnMode') || ''; } catch {} // the last one used
-    this.spawnForm = { ...(fork ? { fork } : {}), project: fork ? '' : picked, dir: '', projName: '', name: '', mode };
+    this.spawnForm = { ...(fork ? { fork } : {}), project: fork ? '' : picked, dir: '', projName: '', name: '' };
     rec('spawn-open', { fork: fork ?? null });
     void this.updateComplete.then(() => this.shadowRoot?.querySelector<HTMLInputElement>(fork || picked ? '.spawn-name' : '.spawn-dir')?.focus());
   }
@@ -1516,11 +1515,9 @@ class TopicBoard extends LitElement {
     const f = this.spawnForm;
     if (!f || f.busy) return;
     const project = this.state.projects?.[f.project];
-    const mode = f.mode || undefined;
-    try { localStorage.setItem('spawnMode', f.mode); } catch {}
-    const body = f.fork ? { fork: f.fork, name: f.name.trim() || undefined, permissionMode: mode }
-      : project ? { dir: project.dir, project: project.name, name: f.name.trim() || undefined, permissionMode: mode }
-      : { dir: f.dir.trim(), project: f.projName.trim() || undefined, name: f.name.trim() || undefined, permissionMode: mode };
+    const body = f.fork ? { fork: f.fork, name: f.name.trim() || undefined }
+      : project ? { dir: project.dir, project: project.name, name: f.name.trim() || undefined }
+      : { dir: f.dir.trim(), project: f.projName.trim() || undefined, name: f.name.trim() || undefined };
     this.setSpawn({ busy: true, error: undefined, done: undefined });
     rec('spawn', body);
     try {
@@ -1565,10 +1562,8 @@ class TopicBoard extends LitElement {
             <label class="spawn-row"><span>Project name</span>
               <input class="spawn-proj" .value=${f.projName} placeholder=${base || 'the directory’s name'} autocomplete="off"
                 @input=${(e: Event) => this.setSpawn({ projName: (e.target as HTMLInputElement).value })}></label>` : nothing}`}
-        <div class="spawn-row"><span>Permissions</span>
-          <div class="spawn-projects" role="radiogroup">${([['', 'Ask', 'Claude Code asks before risky steps (its default)'], ['acceptEdits', 'Accept edits', 'File edits without asking; commands still ask'], ['auto', 'Auto', 'A classifier approves or refuses each step'], ['bypassPermissions', 'Bypass', 'Never asks (bypassPermissions)']] as const).map(([v, label, tip]) => html`<button type="button" role="radio" aria-checked=${(f.mode ?? '') === v} class="spawn-pick ${(f.mode ?? '') === v ? 'on' : ''}" data-tip=${tip} @click=${() => this.setSpawn({ mode: v })}>${label}</button>`)}</div></div>
         <label class="spawn-row"><span>Agent name</span>
-          <input class="spawn-name" .value=${f.name} placeholder="Let the agent choose" autocomplete="off" maxlength="30"
+          <input class="spawn-name" .value=${f.name} placeholder="Leave blank: the board picks one" autocomplete="off" maxlength="30"
             @input=${(e: Event) => this.setSpawn({ name: (e.target as HTMLInputElement).value, error: undefined })}></label>
         ${f.error ? html`<p class="spawn-result bad"><span class="msym">error</span>${f.error}</p>` : nothing}
         ${f.done !== undefined ? html`<p class="spawn-result"><span class="msym">check_circle</span><span>Started: it joins the board once it has registered.<span class="spawn-out">${f.done}</span></span></p>` : nothing}
@@ -1844,6 +1839,14 @@ class TopicBoard extends LitElement {
       return html`<label class="row"><input type="checkbox" .checked=${x.value === true}
         @change=${(e: Event) => set(x.key, (e.target as HTMLInputElement).checked)}> ${x.label}${x.restart ? html` <span class="muted">(restarts the board)</span>` : nothing}</label>${note ?? nothing}`;
     };
+    // A choice setting: its options as chips, the chosen one on.
+    const choice = (key: string, note?: unknown) => {
+      const x = st.settings.find((y) => y.key === key);
+      if (!x?.choices) return nothing;
+      return html`<div class="row">${x.label}</div>
+        <nav class="filter-bar setting-choice" role="radiogroup" aria-label=${x.label}>${x.choices.map(([v, label, tip]) => html`<button role="radio" aria-checked=${x.value === v}
+          class="chip ${x.value === v ? 'on' : ''}" data-tip=${tip} @click=${() => { x.value = v; this.requestUpdate(); void set(key, v); }}>${label}</button>`)}</nav>${note ?? nothing}`;
+    };
     const phone = st.connect;
     let qrBlock: unknown = nothing;
     if (phone?.lan && phone.urls.length) {
@@ -1889,6 +1892,9 @@ class TopicBoard extends LitElement {
       ${toggle('cardIcons')}
       ${toggle('teeth')}
       ${this.bugAgentPicker(set)}
+      <h3>New agents</h3>
+      ${choice('spawnMode', html`<p class="muted">How much Claude Code asks before acting, for every agent started from the board: the New agent
+        and fork buttons, and Decker.</p>`)}
       ${st.platform === 'darwin' ? html`<h3>Running</h3>
         <div class="row">${st.serviceInstalled
           ? html`Runs at login (launchd service). <button class="quiet-pill" @click=${() => service(false)}>Uninstall login service</button>`
@@ -2528,7 +2534,7 @@ class TopicBoard extends LitElement {
     .agents-screen .chip-act .msym { font-size: 20px; }
     .agents-screen .agent-warn { margin: 0 0 0 4px; flex: none; }
     .agents-screen > .side-filters > .chip:not(.agent-chip, .all), .agents-screen .filter-none { margin-top: 10px; }
-    .bug-to { margin-top: -4px; }
+    .bug-to, .setting-choice { margin-top: -4px; }
     .bug-to .note { opacity: .65; }
     .pick.fixed { cursor: default; padding: 0 10px; }
     .chip .project-badge { margin: 0; width: 18px; height: 18px; vertical-align: 0; }

@@ -299,16 +299,15 @@ console.log('started fake');
   // An agent started without a name is named by the board: Claude (here the stand-in) is given every name in use,
   // and a name already taken is asked for again, then a fixed list takes over.
   fs.writeFileSync(NAMES, 'alice\nZephyrine\n');
-  const named = await (await post('/api/user/spawn', { dir: path.join(projDir, 'alpha'), permissionMode: 'default' })).json();
+  const named = await (await post('/api/user/spawn', { dir: path.join(projDir, 'alpha') })).json();
   const namePrompts = fs.readFileSync(NAMES + '.log', 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   ok(named.name === 'Zephyrine' && lastSpawn().join(' ').includes('--name Zephyrine'), 'an unnamed agent is named by the board and started with --name');
   ok(namePrompts.length === 2 && /alice, bob/.test(namePrompts[0]) && namePrompts[1].includes('alice'), '…Claude was given every name in use, and asked again when it picked a taken one');
-  ok((await (await post('/api/user/spawn', { dir: path.join(projDir, 'alpha'), permissionMode: 'default' })).json()).name === 'Juniper', '…and with no usable answer, a free name from the fixed list');
-  // Decker's 'default' mode: the user's own (the form's last choice), bypassPermissions until the form is used.
-  ok((await post('/api/user/spawn', { dir: path.join(projDir, 'alpha'), permissionMode: 'default' })).status === 200 && lastSpawn().slice(-2).join(' ') === '--permission-mode bypassPermissions', "spawning in the user's default mode: bypassPermissions before the form has chosen one");
+  ok((await (await post('/api/user/spawn', { dir: path.join(projDir, 'alpha') })).json()).name === 'Juniper', '…and with no usable answer, a free name from the fixed list');
+  ok(lastSpawn().slice(-2).join(' ') === '--permission-mode bypassPermissions', "every spawn takes Settings → New agents' permission mode: Bypass by default");
   const sp = await post('/api/user/spawn', { dir: path.join(projDir, 'alpha'), name: 'Nova' });
   ok(sp.status === 200 && (await sp.json()).output === 'started fake', 'spawning runs the spawner and passes on what it said');
-  ok(JSON.stringify(lastSpawn()) === JSON.stringify(['--dir', path.join(projDir, 'alpha'), '--project', 'alpha', '--name', 'Nova']), '…with --dir, the project (the directory\'s name by default) and --name');
+  ok(JSON.stringify(lastSpawn()) === JSON.stringify(['--dir', path.join(projDir, 'alpha'), '--project', 'alpha', '--name', 'Nova', '--permission-mode', 'bypassPermissions']), '…with --dir, the project (the directory\'s name by default) and --name');
   ok((await state()).projects.alpha?.dir === path.join(projDir, 'alpha'), '…and the new project keeps its directory');
   const failed = await post('/api/user/spawn', { dir: path.join(projDir, 'beta'), project: 'Beta site', name: 'Fail' });
   ok(failed.status === 500 && (await failed.json()).error === 'no luck', "a spawner that fails: its stderr is the page's error");
@@ -319,14 +318,16 @@ console.log('started fake');
   const s2 = await state();
   ok(s2.agents.cora.cwd === path.join(projDir, 'beta') && s2.projects.gamma?.dir === path.join(projDir, 'beta'), "…kept on the agent, and its project takes it as its directory");
   ok((await post('/api/user/spawn', { fork: 'cora', name: 'Dax' })).status === 200, 'forking an agent');
-  ok(JSON.stringify(lastSpawn()) === JSON.stringify(['--dir', path.join(projDir, 'beta'), '--project', 'gamma', '--name', 'Dax', '--fork', 'sess-cora']), "…passes its directory, project and Claude session");
+  ok(JSON.stringify(lastSpawn()) === JSON.stringify(['--dir', path.join(projDir, 'beta'), '--project', 'gamma', '--name', 'Dax', '--fork', 'sess-cora', '--permission-mode', 'bypassPermissions']), "…passes its directory, project and Claude session");
   ok((await post('/api/user/spawn', { fork: 'alice' })).status === 400, "…but not one whose session id isn't known");
-  await post('/api/user/spawn', { dir: path.join(projDir, 'alpha'), permissionMode: 'acceptEdits' });
-  await post('/api/user/spawn', { dir: path.join(projDir, 'alpha'), permissionMode: 'default' });
-  ok(lastSpawn().slice(-2).join(' ') === '--permission-mode acceptEdits' && JSON.parse(fs.readFileSync(path.join(DATA, 'config.json'), 'utf8')).spawnMode === 'acceptEdits', "…after that, the form's last choice (kept in config.json)");
+  const setMode = (value) => post('/api/settings', { key: 'spawnMode', value });
+  ok((await setMode('plan')).status === 400, 'the permission mode setting takes only its choices');
+  await setMode('acceptEdits');
+  await post('/api/user/spawn', { dir: path.join(projDir, 'alpha'), permissionMode: 'auto' });
+  ok(lastSpawn().slice(-2).join(' ') === '--permission-mode acceptEdits' && JSON.parse(fs.readFileSync(path.join(DATA, 'config.json'), 'utf8')).spawnMode === 'acceptEdits', '…set, it is what spawns use (kept in config.json; a mode in the request is ignored)');
+  await setMode('');
   await post('/api/user/spawn', { dir: path.join(projDir, 'alpha') });
-  await post('/api/user/spawn', { dir: path.join(projDir, 'alpha'), permissionMode: 'default' });
-  ok(!lastSpawn().includes('--permission-mode'), "…which may be Claude Code's own default (no flag)");
+  ok(!lastSpawn().includes('--permission-mode'), "…and Ask is Claude Code's own default (no flag)");
   fs.writeFileSync(path.join(DATA, 'spawned.json'), JSON.stringify([{ tmux: 'cm-cora', attach: 'tmux attach -t cm-cora', session: 'sess-cora' }]));
   ok((await state()).agents.cora.attach === 'tmux attach -t cm-cora', "the spawner's registry gives the agent its attach command");
 

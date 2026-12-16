@@ -1557,7 +1557,7 @@ class TopicBoard extends LitElement {
         ${snoozed(c) ? html`<div class="snooze-bar" data-tip=${new Date(c.snooze!.until).toLocaleString()}>${snoozeLabel(c.snooze!)}</div>` : nothing}
         <div class="head" data-sec="head">
           <h2><span class="title-hit" @click=${(e: MouseEvent) => this.titleClick(c.id, e)}><span class="badges">${this.prioBadge(c)}${this.filtered() ? nothing : this.projectBadge(c)}${this.onlyAgent ? this.agentWarn(c.agent) : this.agentBadge(c.agent)}${(c.working || c.waiting || c.summarizing) && !gone
-            ? html`<span class="working-spin" data-tip=${c.working ? `Working: ${c.working}` : c.summarizing ? 'Summarizing' : 'Waiting for the agent'}>${refreshIcon}</span>` : nothing}</span><span class="title-text ${!c.title || c.title.length <= 18 ? 'short' : ''}">${c.title || html`<span class="untitled">Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></span></h2>
+            ? html`<span class="working-spin" data-tip=${c.waiting ? (c.summarizing ? 'Summarizing' : 'Waiting for the agent') : c.working ? `Working: ${c.working}` : 'Waiting for the agent'}>${refreshIcon}</span>` : nothing}</span><span class="title-text ${!c.title || c.title.length <= 18 ? 'short' : ''}">${c.title || html`<span class="untitled">Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></span></h2>
           <span class="slot">${corner}</span>
         </div>
         ${this.collapsed.has(c.id) ? nothing : this.cardBody(c, gone, proposing, surface)}
@@ -1578,7 +1578,9 @@ class TopicBoard extends LitElement {
         ${this.thread(c.thread)}
         ${c.ask && !c.ask.answered && surface ? html`<div class="ask" data-sec="ask"><a2ui-surface .surface=${surface}></a2ui-surface></div>` : nothing}
         ${c.waiting || c.working ? html`<p class="waiting" data-sec="waiting"><span class="working-spin small">${refreshIcon}</span>${
-          c.summarizing ? 'Summarizing…' : c.waiting ? 'Waiting for the agent…' : `Working: ${c.working}`}</p>` : nothing}
+          // what the user is waiting for: an unanswered ask (a summary, a message) first, else the agent's work. A summary
+          // already given while the agent works is kept current by its replies: that's not something to wait for.
+          c.waiting ? (c.summarizing ? 'Summarizing…' : 'Waiting for the agent…') : `Working: ${c.working}`}</p>` : nothing}
         ${proposing ? this.readyBanner(c, 'bottom') : nothing}
         ${c.needs && !gone && !proposing ? html`<div class="needs" data-sec="needs"><span class="needs-tag">Needs you</span><span class="needs-ask">${c.needs}</span></div>` : nothing}
         ${this.composer(c, gone)}`;

@@ -1235,7 +1235,7 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
         ${this.focusLines(e)}
         ${Mc(e)?A`<div class="snooze-bar" data-tip=${new Date(e.snooze.until).toLocaleString()}>${_$(e.snooze)}</div>`:E}
         <div class="head" data-sec="head">
-          <h2><span class="title-hit" @click=${l=>this.titleClick(e.id,l)}><span class="badges">${this.prioBadge(e)}${this.filtered()?E:this.projectBadge(e)}${this.onlyAgent?this.agentWarn(e.agent):this.agentBadge(e.agent)}${(e.working||e.waiting||e.summarizing)&&!n?A`<span class="working-spin" data-tip=${e.working?`Working: ${e.working}`:e.summarizing?"Summarizing":"Waiting for the agent"}>${Mm}</span>`:E}</span><span class="title-text ${!e.title||e.title.length<=18?"short":""}">${e.title||A`<span class="untitled">Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></span></h2>
+          <h2><span class="title-hit" @click=${l=>this.titleClick(e.id,l)}><span class="badges">${this.prioBadge(e)}${this.filtered()?E:this.projectBadge(e)}${this.onlyAgent?this.agentWarn(e.agent):this.agentBadge(e.agent)}${(e.working||e.waiting||e.summarizing)&&!n?A`<span class="working-spin" data-tip=${e.waiting?e.summarizing?"Summarizing":"Waiting for the agent":e.working?`Working: ${e.working}`:"Waiting for the agent"}>${Mm}</span>`:E}</span><span class="title-text ${!e.title||e.title.length<=18?"short":""}">${e.title||A`<span class="untitled">Choosing a title…</span>`}<span class="fold-mark" aria-hidden="true"></span></span></span></h2>
           <span class="slot">${c}</span>
         </div>
         ${this.collapsed.has(e.id)?E:this.cardBody(e,n,r,u)}
@@ -1246,7 +1246,7 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
         ${this.history(e)}
         ${this.thread(e.thread)}
         ${e.ask&&!e.ask.answered&&i?A`<div class="ask" data-sec="ask"><a2ui-surface .surface=${i}></a2ui-surface></div>`:E}
-        ${e.waiting||e.working?A`<p class="waiting" data-sec="waiting"><span class="working-spin small">${Mm}</span>${e.summarizing?"Summarizing\u2026":e.waiting?"Waiting for the agent\u2026":`Working: ${e.working}`}</p>`:E}
+        ${e.waiting||e.working?A`<p class="waiting" data-sec="waiting"><span class="working-spin small">${Mm}</span>${e.waiting?e.summarizing?"Summarizing\u2026":"Waiting for the agent\u2026":`Working: ${e.working}`}</p>`:E}
         ${r?this.readyBanner(e,"bottom"):E}
         ${e.needs&&!n&&!r?A`<div class="needs" data-sec="needs"><span class="needs-tag">Needs you</span><span class="needs-ask">${e.needs}</span></div>`:E}
         ${this.composer(e,n)}`}startBlock(){let e=this.onlyAgent??this.starterAgent;return e?this.agentState(e)==="gone"?"That agent is disconnected":null:"Pick an agent first"}canStart(){return this.startBlock()===null}flashPicker(){let e=this.shadowRoot?.querySelector("#card-starter .pick");ye("flash-picker"),e&&ld(e,!0)}deleteModal(){let e=this.confirmDelete;if(!e)return E;let n=this.state.cards.find(i=>i.id===e),r=()=>{this.confirmDelete=null};return A`<div class="modal-back" @click=${r}>

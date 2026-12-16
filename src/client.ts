@@ -948,6 +948,7 @@ class TopicBoard extends LitElement {
     this.heights = new Map(this.cardEls().map((el) => [el.id, el.getBoundingClientRect().height]));
     this.pads = new Map(this.cardEls().map((el) => [el.id, parseFloat(getComputedStyle(el).paddingTop)]));
   }
+  private instant = new Set<string>(); // cards whose next height change just happens (a card Decker unfolds)
   private quietRender = false; // a view switch: everything is new on screen, nothing should grow or flash
   // Reordering: every card that jumped to a new place (a priority changed, say) glides there from where it was
   // drawn, on a curve (out to the left on the way down, to the right on the way up), behind the card you're
@@ -998,6 +999,7 @@ class TopicBoard extends LitElement {
     if (!ANIMATE_HEIGHTS || !this.heights.size) return; // the first render just appears
     const now = performance.now();
     for (const el of this.cardEls()) {
+      if (this.instant.delete(el.id.slice(5))) { this.anims.delete(el); this.settle(el); continue; }
       if (this.anims.get(el)?.done) continue; // folding (see setCollapsed) or closing (a ghost): leave it to finish
       if (el.hasAttribute('data-ghost')) continue;
       // A brand-new card grows from nothing, except the one you just started from the new-topic box: that one
@@ -1385,7 +1387,11 @@ class TopicBoard extends LitElement {
     const mention = f && this.hadState && f.at !== this.focusAt;
     this.focusAt = f?.at;
     this.hadState = true;
-    if (mention) this.follow(f.card, f.intent === 'reply');
+    if (!mention) return;
+    // A folded card Decker mentions opens, at once (no height animation), on every screen, Follow or not: kept like
+    // any unfold. Not on a load: what was said before then doesn't undo a fold made since.
+    if (this.collapsed.has(f.card)) { this.instant.add(f.card); this.foldNow([{ id: f.card } as Card], null, false); rec('focus-unfold', { card: f.card }); }
+    this.follow(f.card, f.intent === 'reply');
   }
   // The lines beside the card Decker is talking about: on every device, whether or not Follow is on.
   focusLines(c: Card) {
@@ -1409,7 +1415,8 @@ class TopicBoard extends LitElement {
     const age = now - f.since;
     if (age >= FOCUS_IN_MS) return;
     // From 16px outside the card, 4px thick, to the resting place in the CSS (1.5px, just outside the card).
-    el.animate([{ left: '-21.5px', right: '-21.5px', borderLeftWidth: '4px', borderRightWidth: '4px' }], // to where the CSS puts them
+    const out = 'calc(-1.5px - var(--bar-gap) - var(--bar-w) - 18px)'; // 18px further out than they rest (the CSS)
+    el.animate([{ left: out, right: out, offset: 0 }], // the start (offset 0): it ends where the CSS rests them
       { duration: FOCUS_IN_MS, delay: -age, easing: EASE_LINEAR ? 'linear' : 'cubic-bezier(.2, .7, .3, 1)' });
     rec('focus-lines', { card: f.card, age });
   }
@@ -2608,13 +2615,17 @@ class TopicBoard extends LitElement {
     /* The eye button: no dimming, a dashed outline instead, so a busy card stays easy to read. */
     :is(main, .peek-main).undim > .card.busy:not(.proposed), :is(main, .peek-main).undim > .card.summarizing { background-color: var(--card-tint, var(--card)); border-color: var(--line); outline: 1.5px dashed var(--muted); outline-offset: 3px; }
     :is(main, .peek-main).undim > .card.busy:not(.proposed) > *, :is(main, .peek-main).undim > .card.summarizing > * { opacity: 1; }
-    /* Decker is talking about this card (focusLines): a line down each side, just outside the card (and outside the
-       eye's dashed outline, 3px off it; at phone width, inside it), the full height of the card. They close in from 16px out, 4px thick
-       (focusUpdated), and rest thin. White in the dark; in the light, white would vanish, so the ink (--fg). Never
-       dimmed with a busy card; fading out by colour (opacity is what dims a busy card's contents). */
-    .card > .focus-lines { position: absolute; top: -1.5px; bottom: -1.5px; left: -8.5px; right: -8.5px; pointer-events: none;
-      border: solid currentColor; border-width: 0 1.5px; color: light-dark(var(--fg), #fff); opacity: 1 !important; transition: color .6s; }
-    .card > .focus-lines.fading { color: transparent; }
+    /* Decker is talking about this card (focusLines): a bar down each side, the card's full height, a rounded
+       rectangle with the card's own corners (20px wide carries its 10px radius), in the card's own colour at full strength (never dimmed with a busy
+       card: opacity is what dims its contents; they fade out by colour). They rest --bar-gap off the card, outside
+       the scroll-lock teeth (which reach 10px out) and the eye's outline, and close in from further out (focusUpdated).
+       The span spans both bars; each bar is a pseudo-element. */
+    .card > .focus-lines { --bar-w: 20px; --bar-gap: 14px; position: absolute; top: -1.5px; bottom: -1.5px; pointer-events: none;
+      left: calc(-1.5px - var(--bar-gap) - var(--bar-w)); right: calc(-1.5px - var(--bar-gap) - var(--bar-w)); opacity: 1 !important; }
+    .card > .focus-lines::before, .card > .focus-lines::after { content: ''; position: absolute; top: 0; bottom: 0; width: var(--bar-w);
+      border-radius: 10px; background-color: var(--card-tint, var(--card)); transition: background-color .6s; }
+    .card > .focus-lines::before { left: 0; } .card > .focus-lines::after { right: 0; }
+    .card > .focus-lines.fading::before, .card > .focus-lines.fading::after { background-color: transparent; }
     /* Focused (hovered or typed in): a column of triangles down each side, pointing in. */
     .card { position: relative; }
     .card.selected { z-index: 3; } /* gliding cards pass behind the one you're on */
@@ -3004,7 +3015,7 @@ class TopicBoard extends LitElement {
       /* The room below the last card lets it scroll up the screen, but never so far that what's left of it
          is hidden under the top bar: at most nine tenths of the window below the bar (--bar-h, see barHeight), less
          main's 14px gap before #bottom-space. */
-      .card > .focus-lines { left: -4.5px; right: -4.5px; } /* 7px from the window's edge: in the 3px between the card and the eye's outline */
+      .card > .focus-lines { --bar-w: 4.5px; --bar-gap: 1px; } /* 7px to the window's edge: a slim pill in it (over the eye's outline) */
       :host { padding: 0 7px min(70vh, calc((100vh - var(--bar-h, 0px)) * .9 - 14px)); overflow-x: clip; } /* the teeth would poke past the window's edge */
       .bar { margin: 0 -7px; padding: 10px 7px; gap: 4px; }
       .bar h1 { margin-right: 4px; }

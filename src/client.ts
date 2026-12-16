@@ -2550,11 +2550,18 @@ class TopicBoard extends LitElement {
       class="chip agent-chip ${this.agentFilter === a.key ? 'on' : ''} ${a.status === 'disconnected' ? 'off' : ''}" style=${themeStyle(a)}
       data-tip=${a.status === 'disconnected' ? 'Disconnected: its listener stopped' : nothing}
       @click=${() => (this.agentFilter === a.key ? set(null, null) : set(a.project ?? null, a.key))}>${agentIcon(a)}<span class="chip-name">${a.name}</span></button>${newCardButton(a)}</span>`;
-    // The row's right end: the started-elsewhere mark, the context size, and ⋯ (compact, fork, terminal, kill: agentMenu).
-    const moreButton = (a: (typeof agents)[number]) => html`<button class="chip-act more-act ${this.agentMenu?.key === a.key ? 'open' : ''}"
-      aria-label=${`More for ${a.name}`} aria-haspopup="menu" aria-expanded=${this.agentMenu?.key === a.key} data-tip=${`Compact, fork${a.attach && desktop() ? ', terminal' : ''}${a.owned ? ', kill' : ''}…`}
-      @click=${(e: Event) => this.toggleAgentMenu(a.key, e.currentTarget as HTMLElement)}><span class="msym">more_horiz</span></button>`;
-    const agentEnd = (a: (typeof agents)[number]) => html`<span class="row-end">${outsideMark(a)}${ctx(a)}${moreButton(a)}</span>`;
+    // The row's right end: the started-elsewhere mark, then one slot that is both the context size and ⋯ (compact,
+    // fork, terminal, kill: agentMenu). The size shows until the mouse is over the row, when ⋯ takes its place (same
+    // slot, nothing moves); on touch, tapping the size opens the menu. With no size known: nothing until hovered (dim ⋯ on touch).
+    const moreButton = (a: (typeof agents)[number]) => {
+      const has = a.compact || a.context !== undefined || a.compactError;
+      const size = a.context !== undefined ? `${a.name}'s context: ${a.context.toLocaleString()} tokens. ` : '';
+      return html`<button class="more-act ${has ? 'has-ctx' : ''} ${this.agentMenu?.key === a.key ? 'open' : ''}"
+        aria-label=${`${size}More for ${a.name}`} aria-haspopup="menu" aria-expanded=${this.agentMenu?.key === a.key}
+        data-tip=${`${size}Compact, fork${a.attach && desktop() ? ', terminal' : ''}${a.owned ? ', kill' : ''}…`}
+        @click=${(e: Event) => this.toggleAgentMenu(a.key, e.currentTarget as HTMLElement)}><span class="slot-ctx">${ctx(a)}</span><span class="msym slot-dots">more_horiz</span></button>`;
+    };
+    const agentEnd = (a: (typeof agents)[number]) => html`<span class="row-end">${outsideMark(a)}${moreButton(a)}</span>`;
     const projectChip = (p: string) => html`<button class="chip ${this.projectFilter === p && !this.agentFilter ? 'on' : ''}"
       data-tip=${this.state.projects?.[p]?.dir ? this.tilde(this.state.projects[p].dir) : nothing}
       @click=${() => (this.projectFilter === p && !this.agentFilter ? set(null, null) : set(p, null))}>${this.projectMark(p)}<span class="chip-name">${p}</span></button>`;
@@ -2931,8 +2938,22 @@ class TopicBoard extends LitElement {
     /* An agent row's right end (filter list): started-elsewhere mark, context size, ⋯. */
     .row-end { margin-left: auto; padding-left: 6px; flex: none; display: inline-flex; align-items: center; gap: 4px; }
     .row-end .ctx { font-size: 12px; color: var(--muted); opacity: .75; font-variant-numeric: tabular-nums; }
-    .tree-row:hover .more-act, .more-act.open, .agent-item.on ~ .row-end .more-act { opacity: 1; }
-    .more-act.open { background: var(--chip); color: var(--fg); }
+    /* The size / ⋯ slot: both in one grid cell, right-aligned; which one shows is visibility only, so nothing moves. */
+    .more-act { display: inline-grid; justify-items: end; align-items: center; min-width: 32px; height: 24px; padding: 0 4px; margin: 0;
+      border: 0; border-radius: 12px; background: none; color: var(--muted); cursor: pointer; font: inherit; }
+    .more-act > * { grid-area: 1 / 1; }
+    .more-act .slot-dots { font-size: 17px; visibility: hidden; }
+    .more-act.open .slot-ctx, .tree-row:hover .more-act .slot-ctx { visibility: hidden; }
+    .more-act.open .slot-dots, .tree-row:hover .more-act .slot-dots { visibility: visible; }
+    .more-act:hover, .more-act.open { background: var(--chip); color: var(--fg); }
+    @media (hover: none) {
+      .tree-row:hover .more-act:not(.open) .slot-ctx { visibility: visible; } /* a tap leaves :hover stuck: keep the size */
+      .tree-row:hover .more-act.has-ctx:not(.open) .slot-dots { visibility: hidden; }
+      .more-act:not(.has-ctx) .slot-dots { visibility: visible; opacity: .55; }
+    }
+    .agents-screen .more-act { min-width: 42px; height: 34px; border-radius: 17px; padding: 0 8px; }
+    .agents-screen .more-act .slot-dots { font-size: 20px; }
+    .agents-screen .row-end .ctx { font-size: 13px; }
     .agent-menu { position: fixed; z-index: 40; list-style: none; margin: 0; padding: 4px; min-width: 190px;
       background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.25); font-size: 13px; }
     .agent-menu li { display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 8px; border-radius: 6px; cursor: pointer; white-space: nowrap; }

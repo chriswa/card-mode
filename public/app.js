@@ -1382,9 +1382,10 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
         @click=${()=>{this.newCardFor(b.key)}}><span class="msym">add</span></button>`,a=b=>b.owned?E:w`<span class="ctx outside" data-tip="Started outside Card Mode (can't be killed from here)"><span class="msym">login</span></span>`,c=b=>w`<span class="agent-item ${this.agentFilter===b.key?"on":""}"><button
       class="chip agent-chip ${this.agentFilter===b.key?"on":""} ${b.status==="disconnected"?"off":""}" style=${In(b)}
       data-tip=${b.status==="disconnected"?"Disconnected: its listener stopped":E}
-      @click=${()=>this.agentFilter===b.key?i(null,null):i(b.project??null,b.key)}>${Pr(b)}<span class="chip-name">${b.name}</span></button>${s(b)}</span>`,u=b=>w`<button class="chip-act more-act ${this.agentMenu?.key===b.key?"open":""}"
-      aria-label=${`More for ${b.name}`} aria-haspopup="menu" aria-expanded=${this.agentMenu?.key===b.key} data-tip=${`Compact, fork${b.attach&&Br()?", terminal":""}${b.owned?", kill":""}\u2026`}
-      @click=${x=>this.toggleAgentMenu(b.key,x.currentTarget)}><span class="msym">more_horiz</span></button>`,l=b=>w`<span class="row-end">${a(b)}${o(b)}${u(b)}</span>`,d=b=>w`<button class="chip ${this.projectFilter===b&&!this.agentFilter?"on":""}"
+      @click=${()=>this.agentFilter===b.key?i(null,null):i(b.project??null,b.key)}>${Pr(b)}<span class="chip-name">${b.name}</span></button>${s(b)}</span>`,u=b=>{let x=b.compact||b.context!==void 0||b.compactError,I=b.context!==void 0?`${b.name}'s context: ${b.context.toLocaleString()} tokens. `:"";return w`<button class="more-act ${x?"has-ctx":""} ${this.agentMenu?.key===b.key?"open":""}"
+        aria-label=${`${I}More for ${b.name}`} aria-haspopup="menu" aria-expanded=${this.agentMenu?.key===b.key}
+        data-tip=${`${I}Compact, fork${b.attach&&Br()?", terminal":""}${b.owned?", kill":""}\u2026`}
+        @click=${C=>this.toggleAgentMenu(b.key,C.currentTarget)}><span class="slot-ctx">${o(b)}</span><span class="msym slot-dots">more_horiz</span></button>`},l=b=>w`<span class="row-end">${a(b)}${u(b)}</span>`,d=b=>w`<button class="chip ${this.projectFilter===b&&!this.agentFilter?"on":""}"
       data-tip=${this.state.projects?.[b]?.dir?this.tilde(this.state.projects[b].dir):E}
       @click=${()=>this.projectFilter===b&&!this.agentFilter?i(null,null):i(b,null)}>${this.projectMark(b)}<span class="chip-name">${b}</span></button>`,f=b=>w`<span class="agent-item project-item">${d(b)}${A(b)}</span>`,h=b=>w`<span class="grip" aria-label=${`Drag to move ${b}`}><span class="msym">drag_handle</span></span>`,m=b=>w`<div class="pgroup-head"><span class="chip">${this.projectMark(b)}<span class="chip-name">${b}</span></span>${h(b)}</div>`,y=b=>w`<span class="agent-item"><span class="chip agent-chip ${b.status==="disconnected"?"off":""}" style=${In(b)}>${Pr(b)}<span class="chip-name">${b.name}</span></span></span>${h(b.name)}`,A=b=>ia||!this.state.projects?.[b]?.dir?E:this.quickSpawning.includes(b)?w`<button class="chip-act new-card-act off spawning" aria-label=${`Starting an agent in ${b}\u2026`} aria-disabled="true"
         data-tip=${`Starting an agent in ${b}\u2026`}><span class="msym">progress_activity</span></button>`:w`<button class="chip-act new-card-act" aria-label=${`Start a new agent in ${b}`} data-tip=${`Start a new agent in ${b}`}
@@ -1529,8 +1530,22 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
     /* An agent row's right end (filter list): started-elsewhere mark, context size, ⋯. */
     .row-end { margin-left: auto; padding-left: 6px; flex: none; display: inline-flex; align-items: center; gap: 4px; }
     .row-end .ctx { font-size: 12px; color: var(--muted); opacity: .75; font-variant-numeric: tabular-nums; }
-    .tree-row:hover .more-act, .more-act.open, .agent-item.on ~ .row-end .more-act { opacity: 1; }
-    .more-act.open { background: var(--chip); color: var(--fg); }
+    /* The size / ⋯ slot: both in one grid cell, right-aligned; which one shows is visibility only, so nothing moves. */
+    .more-act { display: inline-grid; justify-items: end; align-items: center; min-width: 32px; height: 24px; padding: 0 4px; margin: 0;
+      border: 0; border-radius: 12px; background: none; color: var(--muted); cursor: pointer; font: inherit; }
+    .more-act > * { grid-area: 1 / 1; }
+    .more-act .slot-dots { font-size: 17px; visibility: hidden; }
+    .more-act.open .slot-ctx, .tree-row:hover .more-act .slot-ctx { visibility: hidden; }
+    .more-act.open .slot-dots, .tree-row:hover .more-act .slot-dots { visibility: visible; }
+    .more-act:hover, .more-act.open { background: var(--chip); color: var(--fg); }
+    @media (hover: none) {
+      .tree-row:hover .more-act:not(.open) .slot-ctx { visibility: visible; } /* a tap leaves :hover stuck: keep the size */
+      .tree-row:hover .more-act.has-ctx:not(.open) .slot-dots { visibility: hidden; }
+      .more-act:not(.has-ctx) .slot-dots { visibility: visible; opacity: .55; }
+    }
+    .agents-screen .more-act { min-width: 42px; height: 34px; border-radius: 17px; padding: 0 8px; }
+    .agents-screen .more-act .slot-dots { font-size: 20px; }
+    .agents-screen .row-end .ctx { font-size: 13px; }
     .agent-menu { position: fixed; z-index: 40; list-style: none; margin: 0; padding: 4px; min-width: 190px;
       background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.25); font-size: 13px; }
     .agent-menu li { display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 8px; border-radius: 6px; cursor: pointer; white-space: nowrap; }

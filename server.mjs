@@ -105,6 +105,7 @@ function save() {
 }
 const id = (p) => `${p}${state.seq++}`;
 const now = () => new Date().toISOString();
+const agentKey = (name) => String(name || '').toLowerCase().replace(/[^a-z0-9-]/g, '');
 const card = (cid) => state.cards.find((c) => c.id === cid);
 
 // What the browser sees. `order` is the order the user is reading in; it changes only when the
@@ -123,7 +124,8 @@ function publicState() {
   const attachBy = spawnedAttach();
   for (const a of Object.values(agentsOut)) if (a.session && attachBy.has(a.session)) a.attach = attachBy.get(a.session);
   return { cards: state.cards.filter((c) => !c.dismissed), order: state.order, dismissed, agents: agentsOut, projects: state.projects ?? {}, home: os.homedir(),
-    settings: { cardIcons: config.cardIcons === true, teeth: config.teeth === true, bugAgent: settingValue('bugAgent') }, stamping: [...drawing] };
+    settings: { cardIcons: config.cardIcons === true, teeth: config.teeth === true, bugAgent: settingValue('bugAgent') }, stamping: [...drawing],
+    starting: [...starting.values()].map(({ key, name, project, at }) => ({ key, name, ...(project ? { project } : {}), at: new Date(at).toISOString() })) };
 }
 
 // ---------- live updates ----------
@@ -243,6 +245,11 @@ setInterval(() => { for (const res of streams) res.write('event: ping\ndata: \n\
 const live = new Map(); // agent key -> { polls, seen (ms), acted (ms), context (tokens), compact, compactError, asking }
 const STARTED = Date.now();
 const ASKING_LAPSE_MS = Number(process.env.BOARD_ASKING_LAPSE_MS || 90000);
+// Agents the board has just started (/api/user/spawn) that haven't registered yet: the page shows each as a
+// placeholder under its project at once. Gone when that key registers, or after STARTING_MS (the session never
+// joined). In memory only: after a board restart they're simply not shown (the agents still join).
+const starting = new Map(); // agent key -> { key, name, project, at (ms) }
+const STARTING_MS = Number(process.env.BOARD_STARTING_MS || 3 * 60000);
 const liveOf = (k) => live.get(k) ?? live.set(k, { polls: 0, seen: STARTED, acted: STARTED }).get(k);
 const asking = (k) => { const a = live.get(k)?.asking; return !!a && Date.now() - a.heard < ASKING_LAPSE_MS; };
 function agentStatus(k) {
@@ -302,6 +309,7 @@ setInterval(() => {
     if (l.compactError && t - l.compactError.at > 2 * 60000) { delete l.compactError; expired = true; }
     if (l.asking && t - l.asking.heard >= ASKING_LAPSE_MS) { note(`${k} stopped asking for permission (not heard for ${Math.round((t - l.asking.heard) / 1000)}s)`); delete l.asking; expired = true; }
   }
+  for (const [k, s] of starting) if (t - s.at > STARTING_MS) { note(`${k} never joined (started ${Math.round(STARTING_MS / 60000)} min ago); placeholder dropped`); starting.delete(k); expired = true; }
   staleWorking(t);
   const now = JSON.stringify(Object.keys(state.agents).map((k) => [k, agentStatus(k)]));
   if (now !== lastStatuses || expired) { lastStatuses = now; broadcast(); }
@@ -574,6 +582,7 @@ function namesInUse() {
   const used = new Set();
   for (const [k, a] of Object.entries(state.agents)) { used.add(k); if (a.name) used.add(String(a.name).toLowerCase()); }
   for (const c of state.cards) if (c.agent) used.add(String(c.agent).toLowerCase());
+  for (const k of starting.keys()) used.add(k);
   try { for (const e of JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'spawned.json'), 'utf8'))) if (e?.name) used.add(String(e.name).toLowerCase()); } catch {}
   return used;
 }
@@ -860,7 +869,11 @@ const server = http.createServer(async (req, res) => {
         note(`spawn ${r.ok ? 'started' : 'failed'}: ${args.join(' ')}${r.ok ? (r.output ? ` (${r.output.split('\n')[0]})` : '') : `: ${r.error}`}`);
         if (!r.ok) return json(res, 500, { error: r.error });
         // A new project's directory is the one it was started in.
-        if (project && !state.projects?.[project]?.dir) { state.projects ??= {}; state.projects[project] = { ...state.projects[project], name: project, dir }; changed(); }
+        if (project && !state.projects?.[project]?.dir) { state.projects ??= {}; state.projects[project] = { ...state.projects[project], name: project, dir }; save(); }
+        // Shown as a placeholder until it registers under this name (an agent already listed under it needs none).
+        const key = agentKey(name);
+        if (key && !state.agents[key]) starting.set(key, { key, name, project, at: Date.now() });
+        broadcast();
         return json(res, 200, { ok: true, output: r.output, name, permissionMode: mode ?? null });
       }
       if (parts[2] === 'restamp') { // draw this card's stamp again (the user clicked it)
@@ -980,7 +993,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/agent/register' && req.method === 'POST') {
       const b = await body(req);
-      const key = String(b.name || '').toLowerCase().replace(/[^a-z0-9-]/g, '');
+      const key = agentKey(b.name);
       if (!key) return json(res, 400, { error: 'name required' });
       // project: optional, what the agent is working on (a repo name); shown on its cards before the agent.
       let project = b.project === undefined ? state.agents[key]?.project : String(b.project || '') || undefined;
@@ -1019,6 +1032,7 @@ const server = http.createServer(async (req, res) => {
       // Registering is a sign of life: a new agent must not count as quiet since the board started (it would be
       // forgotten within seconds, before it has made a card or started listening).
       { const l = liveOf(key); l.seen = l.acted = Date.now(); delete l.left; }
+      starting.delete(key); // the placeholder the board showed for it, if it started it
       changed();
       return json(res, 200, { key });
     }

@@ -36,7 +36,8 @@ type Settings = { settings: { key: string; label: string; restart: boolean; kind
 type Page = 'agents' | 'cards' | 'dismissed'; // phone width: the pages you swipe between, left to right
 type State = { cards: Card[]; order: string[]; dismissed?: Card[]; agents?: Record<string, Agent>;
   projects?: Record<string, { name: string; icon?: string; dir?: string }>; home?: string;
-  settings?: { cardIcons: boolean; teeth?: boolean; bugAgent?: string | null }; stamping?: string[] };
+  settings?: { cardIcons: boolean; teeth?: boolean; bugAgent?: string | null }; stamping?: string[];
+  starting?: { key: string; name: string; project?: string; at: string }[] }; // agents the board just started, not yet registered
 
 // Each agent's colour theme: its messages' background, and its card outlines.
 const THEMES: Record<string, { bg: string; line: string }> = {
@@ -481,13 +482,14 @@ function afterReload(root: ShadowRoot) {
   }
   if (toastToo) toast('Reloaded with the latest changes');
 }
-// A short note at the top of the page (index.html's .toast), gone after 2 seconds.
-function toast(text: string) {
+// A short note at the top of the page (index.html's .toast), gone after 2 seconds (or ms).
+function toast(text: string, ms = 2000) {
   const t = document.createElement('div');
   t.className = 'toast';
   t.textContent = text;
+  t.style.animationDuration = `${ms}ms`;
   document.body.append(t);
-  setTimeout(() => t.remove(), 2000);
+  setTimeout(() => t.remove(), ms);
 }
 
 // Draw the eye to something (an empty reply box, the agent picker): one quick flash in the text colour
@@ -517,7 +519,7 @@ function fit(ta: HTMLTextAreaElement) {
 }
 
 class TopicBoard extends LitElement {
-  static properties = { state: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, confirmCompact: { state: true }, spawnForm: { state: true }, qrShown: { state: true }, qrVia: { state: true }, undim: { state: true }, locked: { state: true }, settingsOpen: { state: true }, agentsOpen: { state: true }, peek: { state: true } };
+  static properties = { state: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, confirmCompact: { state: true }, spawnForm: { state: true }, quickSpawning: { state: true }, qrShown: { state: true }, qrVia: { state: true }, undim: { state: true }, locked: { state: true }, settingsOpen: { state: true }, agentsOpen: { state: true }, peek: { state: true } };
   // `declare`, not initialized fields: a class field would shadow Lit's reactive accessor.
   declare state: State;
   declare shown: Map<string, number>; // how many folded messages each card is showing
@@ -577,6 +579,7 @@ class TopicBoard extends LitElement {
     this.confirmDelete = null;
     this.confirmCompact = null;
     this.spawnForm = null;
+    this.quickSpawning = [];
     this.qrShown = false;
     this.qrVia = 'tailscale';
     // A click outside every card takes the cursor out of any reply box (which held its card).
@@ -1511,20 +1514,36 @@ class TopicBoard extends LitElement {
     this.setSpawn({ dir: common, error: undefined });
     void this.lookDirs(common);
   }
-  async submitSpawn() {
-    const f = this.spawnForm;
-    if (!f || f.busy) return;
+  // What the form asks the server for, and asking it: the form's Start agent, and a project's + in the filter list.
+  async spawn(f: SpawnForm): Promise<{ ok: true; output: string; name?: string } | { ok: false; error: string }> {
     const project = this.state.projects?.[f.project];
     const body = f.fork ? { fork: f.fork, name: f.name.trim() || undefined }
       : project ? { dir: project.dir, project: project.name, name: f.name.trim() || undefined }
       : { dir: f.dir.trim(), project: f.projName.trim() || undefined, name: f.name.trim() || undefined };
-    this.setSpawn({ busy: true, error: undefined, done: undefined });
     rec('spawn', body);
     try {
       const r = await post('/api/user/spawn', body);
-      const j = await r.json().catch(() => ({})) as { error?: string; output?: string };
-      this.setSpawn(r.ok ? { busy: false, done: j.output || '' } : { busy: false, error: j.error || `The board said ${r.status}` });
-    } catch (err) { this.setSpawn({ busy: false, error: `Couldn't reach the board (${err instanceof Error ? err.message : err})` }); }
+      const j = await r.json().catch(() => ({})) as { error?: string; output?: string; name?: string };
+      return r.ok ? { ok: true, output: j.output || '', name: j.name } : { ok: false, error: j.error || `The board said ${r.status}` };
+    } catch (err) { return { ok: false, error: `Couldn't reach the board (${err instanceof Error ? err.message : err})` }; }
+  }
+  async submitSpawn() {
+    const f = this.spawnForm;
+    if (!f || f.busy) return;
+    this.setSpawn({ busy: true, error: undefined, done: undefined });
+    const r = await this.spawn(f);
+    this.setSpawn(r.ok ? { busy: false, done: r.output } : { busy: false, error: r.error });
+  }
+  // A project's + in the filter list: the form's Start agent with that project picked and no name (the board
+  // names it), without the form; how it went is a toast. One at a time per project (a double tap starts one).
+  declare quickSpawning: string[];
+  async quickSpawn(p: string) {
+    if (this.quickSpawning.includes(p) || !this.state.projects?.[p]?.dir) return;
+    this.quickSpawning = [...this.quickSpawning, p];
+    const r = await this.spawn({ project: p, dir: '', projName: '', name: '' });
+    this.quickSpawning = this.quickSpawning.filter((x) => x !== p);
+    toast(r.ok ? `Started ${r.name ?? 'a new agent'} in ${p}: it joins the board once it has registered`
+      : `Couldn't start an agent in ${p}: ${r.error}`, r.ok ? 4000 : 8000);
   }
   spawnModal() {
     const f = this.spawnForm;
@@ -2118,6 +2137,8 @@ class TopicBoard extends LitElement {
     const names = new Set<string>(Object.keys(this.state.projects ?? {}));
     const agents = Object.values(this.state.agents ?? {});
     for (const a of agents) if (a.project) names.add(a.project);
+    const starting = (this.state.starting ?? []).filter((s) => !this.state.agents?.[s.key]);
+    for (const s of starting) if (s.project) names.add(s.project);
     for (const c of this.state.cards) { const p = this.cardProject(c); if (p) names.add(p); }
     const set = (p: string | null, a: string | null) => this.setFilter(p, a);
     // The context figure after the name; while a compact is pending, that instead (until the new figure arrives).
@@ -2156,22 +2177,35 @@ class TopicBoard extends LitElement {
     const projectChip = (p: string) => html`<button class="chip ${this.projectFilter === p && !this.agentFilter ? 'on' : ''}"
       data-tip=${this.state.projects?.[p]?.dir ? this.tilde(this.state.projects[p].dir) : nothing}
       @click=${() => (this.projectFilter === p && !this.agentFilter ? set(null, null) : set(p, null))}>${this.projectMark(p)}<span class="chip-name">${p}</span></button>`;
+    const projectItem = (p: string) => html`<span class="agent-item project-item">${projectChip(p)}${projectNew(p)}</span>`;
+    // Start a new agent in this project (only one with a directory, as the New agent form offers).
+    const projectNew = (p: string) => only || !this.state.projects?.[p]?.dir ? nothing : this.quickSpawning.includes(p)
+      ? html`<button class="chip-act new-card-act off spawning" aria-label=${`Starting an agent in ${p}…`} aria-disabled="true"
+        data-tip=${`Starting an agent in ${p}…`}><span class="msym">progress_activity</span></button>`
+      : html`<button class="chip-act new-card-act" aria-label=${`Start a new agent in ${p}`} data-tip=${`Start a new agent in ${p}`}
+        @click=${(e: Event) => { e.stopPropagation(); void this.quickSpawn(p); }}><span class="msym">add</span></button>`;
     const allChip = html`<button class="chip all ${this.projectFilter || this.agentFilter ? '' : 'on'}" @click=${() => set(null, null)}>All projects</button>`;
-    return { projects: [...names].sort(), agents, loose: agents.filter((a) => !a.project), agentChip, projectChip, allChip };
+    // An agent the board has just started, until it registers: its name, dimmed, no colour yet, not a filter.
+    const startingChip = (s: (typeof starting)[number]) => html`<span class="agent-item"><span class="chip agent-chip starting"
+      data-tip="Starting…" aria-label=${`${s.name}: starting…`}><span class="initial"><span class="msym">progress_activity</span></span><span class="chip-name">${s.name}</span></span></span>`;
+    return { projects: [...names].sort(), agents, loose: agents.filter((a) => !a.project), starting, startingChip, agentChip, projectChip, projectItem, allChip };
   }
   // The filter as a list: "All projects", then each project on its own line with its agents one per line
   // indented below it; agents without a project under "No project". Desktop: in the sidebar, always shown.
   // Phone width: the Agents screen (screen = true), where there's room to say an agent is gone or not answering.
   sideFilters(screen = false) {
-    const { projects, agents, loose, agentChip, projectChip, allChip } = this.filterModel();
-    // Each agent on its own line under its project, joined to it by a drawn tree line (down the indent, then across).
-    const agentLines = (list: typeof agents) => (only ? [] : list).map((a, i, all) =>
-      html`<div class="tree-row ${i === all.length - 1 ? 'last' : ''}">${agentChip(a)}${screen ? this.agentWarn(a.key) : this.askMark(a)}</div>`);
+    const { projects, agents, loose, starting, startingChip, agentChip, projectItem, allChip } = this.filterModel();
+    // Each agent on its own line under its project, joined to it by a drawn tree line (down the indent, then across);
+    // agents still starting after them.
+    const agentLines = (list: typeof agents, coming: typeof starting) => only ? [] : [
+      ...list.map((a) => html`${agentChip(a)}${screen ? this.agentWarn(a.key) : this.askMark(a)}`), ...coming.map(startingChip),
+    ].map((row, i, all) => html`<div class="tree-row ${i === all.length - 1 ? 'last' : ''}">${row}</div>`);
+    const looseStarting = starting.filter((s) => !s.project);
     return html`<nav class="side-filters">
       ${only ? nothing : html`<button class="chip new-agent" data-tip="Start a new Claude Code session that joins the board" @click=${() => this.openSpawn()}><span class="msym">add</span>New agent</button>`}
       ${allChip}
-      ${projects.map((p) => html`${projectChip(p)}${agentLines(agents.filter((a) => a.project === p))}`)}
-      ${loose.length && !only ? html`<span class="filter-none">No project</span>${agentLines(loose)}` : nothing}
+      ${projects.map((p) => html`${projectItem(p)}${agentLines(agents.filter((a) => a.project === p), starting.filter((s) => s.project === p))}`)}
+      ${(loose.length || looseStarting.length) && !only ? html`<span class="filter-none">No project</span>${agentLines(loose, looseStarting)}` : nothing}
     </nav>`;
   }
 
@@ -2522,7 +2556,12 @@ class TopicBoard extends LitElement {
     .side-filters .tree-row.last::before { bottom: auto; height: calc(50% + 6px); border-bottom: 1.5px solid var(--tree-line); border-bottom-left-radius: 7px; width: 14px; }
     .side-filters .tree-row.last::after { display: none; }
     .side-filters .agent-chip.off { opacity: .5; }
-    .side-filters > .chip:not(.agent-chip, .all), .side-filters .filter-none { margin-top: 7px; }
+    /* An agent starting up (not registered yet): no colour of its own, dashed, dimmed, a spinner for its initial. */
+    .agent-chip.starting, .agent-chip.starting:hover { background: none; border: 1px dashed var(--muted); color: var(--muted); cursor: default; }
+    .agent-chip.starting .initial { background: none; color: var(--muted); display: inline-grid; place-items: center; }
+    .agent-chip.starting .initial .msym { font-size: 15px; animation: stamp-spin 1.2s linear infinite; }
+    .side-filters > .chip:not(.agent-chip, .all), .side-filters > .project-item, .side-filters .filter-none { margin-top: 7px; }
+    .chip-act.spawning .msym { opacity: 1; animation: stamp-spin 1.2s linear infinite; }
     .side-filters .filter-none { padding: 0 2px; height: 26px; }
     /* The Agents screen (phone width): the same list, with room for bigger chips and each agent's warning. */
     .agents-screen { padding-bottom: 24px; }
@@ -2533,7 +2572,7 @@ class TopicBoard extends LitElement {
     .agents-screen .chip-act { width: 34px; height: 34px; opacity: .85; }
     .agents-screen .chip-act .msym { font-size: 20px; }
     .agents-screen .agent-warn { margin: 0 0 0 4px; flex: none; }
-    .agents-screen > .side-filters > .chip:not(.agent-chip, .all), .agents-screen .filter-none { margin-top: 10px; }
+    .agents-screen > .side-filters > .chip:not(.agent-chip, .all), .agents-screen > .side-filters > .project-item, .agents-screen .filter-none { margin-top: 10px; }
     .bug-to, .setting-choice { margin-top: -4px; }
     .bug-to .note { opacity: .65; }
     .pick.fixed { cursor: default; padding: 0 10px; }

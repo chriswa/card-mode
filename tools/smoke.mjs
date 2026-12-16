@@ -316,6 +316,11 @@ console.log('started fake');
   ok(sp.status === 200 && (await sp.json()).output === 'started fake', 'spawning runs the spawner and passes on what it said');
   ok(JSON.stringify(lastSpawn()) === JSON.stringify(['--dir', path.join(projDir, 'alpha'), '--project', 'alpha', '--name', 'Nova', '--permission-mode', 'bypassPermissions']), '…with --dir, the project (the directory\'s name by default) and --name');
   ok((await state()).projects.alpha?.dir === path.join(projDir, 'alpha'), '…and the new project keeps its directory');
+  // Until a started agent registers, the page shows it as a placeholder under its project (state.starting).
+  const startingNova = (await state()).starting?.find((x) => x.key === 'nova');
+  ok(startingNova?.name === 'Nova' && startingNova.project === 'alpha' && !(await state()).agents.nova, 'a started agent is listed as starting, under its project, before it registers');
+  await post('/api/agent/register', { name: 'Nova', color: 'green', project: 'alpha', session: 'sess-nova' });
+  ok(!(await state()).starting.some((x) => x.key === 'nova') && (await state()).agents.nova, '…and is no longer once it has registered');
   const failed = await post('/api/user/spawn', { dir: path.join(projDir, 'beta'), project: 'Beta site', name: 'Fail' });
   ok(failed.status === 500 && (await failed.json()).error === 'no luck', "a spawner that fails: its stderr is the page's error");
   // An agent's directory, from its hooks module (the context report), fills its project's; forks start there.

@@ -106,6 +106,9 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   agent, `compactError` for 2 min, gives up after 10). The hooks module polls `GET /api/agent/compact`
   every 3s on a `$.clock.every` timer (idle agents have no turn to hook; held off mid-turn, since
   `$.session.compact()` rejects then), compacts, and reports back with the new size. Agents never hear of it.
+- **Starting agents** (`/api/user/spawn`: New agent form, a project's + in the filter list, forks, Decker): on
+  success the server lists the agent in `state.starting` (in memory, gone on register or after 3 min,
+  `BOARD_STARTING_MS`; not kept over a restart) and the filter list shows it as a dashed, colourless, unclickable placeholder.
 
 ## Page behaviour the owner cares about
 

@@ -30,8 +30,8 @@ spawn --dir <dir> [--project <name>] [--name <agent>] [--fork <claude-session-id
   (`claude --resume <id> --fork-session`) instead of a fresh one.
 - `--permission-mode`: Claude Code's permission mode for the session
   (`acceptEdits`, `auto`, `bypassPermissions`, …; `claude --permission-mode`). Absent: Claude
-  Code's default. The board's form remembers the last one picked; the board keeps it too
-  (`spawnMode` in config.json) as the mode for agents Decker starts (bypassPermissions until then).
+  Code's default. The board passes the one set in Settings → New agents → Permission mode
+  (`spawnMode` in config.json; Bypass by default, Ask means no flag).
 
 Exit 0 once the session has started: anything you print on stdout is shown on
 the page (the built-in prints how to attach). Exit non-zero on failure, with the

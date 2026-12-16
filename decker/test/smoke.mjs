@@ -63,14 +63,14 @@ try {
   say("what's new");
   ok(await until(() => out.includes('Decker: Looked: cards listed.')), 'a lookup runs silently and the answer follows');
 
-  // Starting an agent: in the user's default mode (bypassPermissions: the form was never used), named by the
+  // Starting an agent: in Settings' permission mode for new agents (Bypass by default), named by the
   // board, said aloud by name; the user's first message becomes a card with it once it joins.
   fs.mkdirSync(path.join(DATA, 'alpha'));
   board(null, 'project', 'alpha', '--dir', path.join(DATA, 'alpha'));
   say('start an agent in alpha');
   ok(await until(() => out.includes('Decker: Starting Zephyrine in alpha.')), 'start_agent: Decker says it is starting the agent, by the name the board gave it');
   const spawned = JSON.parse(fs.readFileSync(SPAWN_LOG, 'utf8').trim().split('\n')[0]);
-  ok(spawned.join(' ') === `--dir ${path.join(DATA, 'alpha')} --project alpha --name Zephyrine --permission-mode bypassPermissions`, "…the spawner got the project's directory, the name and the user's default mode");
+  ok(spawned.join(' ') === `--dir ${path.join(DATA, 'alpha')} --project alpha --name Zephyrine --permission-mode bypassPermissions`, "…the spawner got the project's directory, the name and the permission mode");
   const firstCard = async () => (JSON.parse(board(null, 'cards')).find((c) => c.agent === 'zephyrine'));
   ok(await until(() => { try { return execFileSync(process.execPath, [path.join(ROOT, 'tools/board.mjs'), 'cards'], { env, encoding: 'utf8' }).includes('"zephyrine"'); } catch { return false; } }), '…and once it joins, a card with it');
   const fc = await firstCard();

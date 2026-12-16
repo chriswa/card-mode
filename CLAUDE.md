@@ -23,8 +23,8 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   memory, `reset` after a restart; `decker/news.mjs` passes on a card only when it turns to wait on the user:
   finished, the most important news, or a question) and acting through `board user …`; speaks via Voice Operator's standard
   client interface, reached by "Operator, call Decker" (never takes the mic). It can start agents (`start_agent`
-  → `/api/user/spawn` with `permissionMode: 'default'`: the New agent form's last choice, `spawnMode` in
-  config.json, bypassPermissions until the form is used). The board names every agent it starts unnamed (Claude
+  → `/api/user/spawn`; every spawn, form, fork or Decker, takes Settings → New agents → Permission mode,
+  `spawnMode` in config.json, a `kind: 'choice'` setting, Bypass by default). The board names every agent it starts unnamed (Claude
   haiku, told all names in use, to sound like none of them; `BOARD_NAME_CMD` stubs it in tests), and
   `/api/agent/register` refuses (409) a connected agent's name to another Claude session. Tests in `decker/test/`.
 - Data: `~/.card-mode/` (`board.json`, `token`, `config.json`, `server.log`,

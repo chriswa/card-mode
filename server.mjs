@@ -34,15 +34,21 @@ const TOKEN = fs.readFileSync(TOKEN_FILE, 'utf8').trim();
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 const config = (() => { try { return JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')); } catch { return {}; } })();
 // The settings the Settings panel shows. `restart`: the server must restart to take it up. Settings are
-// on/off, except `kind: 'agent'`: an agent's key, or null for nobody.
+// on/off, except `kind: 'agent'`: an agent's key, or null for nobody; and `kind: 'choice'`: one of `choices`
+// ([value, label, tip]), `default` until set.
 const SETTINGS = {
   lan: { label: 'Reachable from my phone (local network)', restart: true },
   cardIcons: { label: 'Stamp each card with a small symbol (uses Claude)', restart: false },
   teeth: { label: 'Show scroll-lock teeth (beside what the board is holding still)', restart: false },
   bugAgent: { label: 'Send bug reports to', restart: false, kind: 'agent' },
+  spawnMode: { label: 'Permission mode', restart: false, kind: 'choice', default: 'bypassPermissions', // Claude Code's --permission-mode for every agent the board starts ('': its own default)
+    choices: [['', 'Ask', 'Claude Code asks before risky steps (its own default)'], ['acceptEdits', 'Accept edits', 'File edits without asking; commands still ask'],
+      ['auto', 'Auto', 'A classifier approves or refuses each step'], ['bypassPermissions', 'Bypass', 'Never asks (bypassPermissions)']] },
   decker: { label: 'Decker, the voice receptionist: tells you what comes in and reads cards aloud (needs Voice Operator)', restart: false },
 };
-const settingValue = (key) => SETTINGS[key].kind === 'agent' ? (typeof config[key] === 'string' ? config[key] : null) : config[key] === true;
+const isChoice = (key, v) => SETTINGS[key].choices.some(([c]) => c === v);
+const settingValue = (key) => SETTINGS[key].kind === 'agent' ? (typeof config[key] === 'string' ? config[key] : null)
+  : SETTINGS[key].kind === 'choice' ? (isChoice(key, config[key]) ? config[key] : SETTINGS[key].default) : config[key] === true;
 const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude-plugin', 'plugin.json'), 'utf8')).version;
 // Running as the login service (launchd sets this in the service's environment).
 const AS_SERVICE = process.env.CARD_MODE_SERVICE === '1';
@@ -786,7 +792,8 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/settings' && req.method === 'POST') {
       const b = await body(req);
       if (!Object.hasOwn(SETTINGS, b.key)) return json(res, 400, { error: 'unknown setting' });
-      if (SETTINGS[b.key].kind === 'agent' ? b.value !== null && typeof b.value !== 'string' : typeof b.value !== 'boolean') return json(res, 400, { error: 'bad value' });
+      const kind = SETTINGS[b.key].kind;
+      if (kind === 'agent' ? b.value !== null && typeof b.value !== 'string' : kind === 'choice' ? !isChoice(b.key, b.value) : typeof b.value !== 'boolean') return json(res, 400, { error: 'bad value' });
       if (b.value === null) delete config[b.key]; else config[b.key] = b.value;
       note(`setting ${b.key} = ${JSON.stringify(b.value)} (from the page)`);
       fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 1) + '\n');
@@ -846,17 +853,12 @@ const server = http.createServer(async (req, res) => {
           if (!fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return json(res, 400, { error: `no such directory: ${dir}` });
           project ||= path.basename(dir);
         }
-        const MODES = ['acceptEdits', 'auto', 'bypassPermissions', 'manual', 'dontAsk', 'plan'];
-        // Claude Code's --permission-mode; absent: its default. 'default' (Decker) is the user's own default: the form's
-        // last choice (config.json `spawnMode`, '' for Claude Code's), bypassPermissions until the form has been used.
-        const asked = b.permissionMode === 'default' ? (typeof config.spawnMode === 'string' ? config.spawnMode : 'bypassPermissions') : b.permissionMode;
-        const mode = MODES.includes(asked) ? asked : undefined;
+        const mode = settingValue('spawnMode') || undefined; // Settings → New agents' permission mode, for every spawn ('': Claude Code's own)
         if (!name) name = await pickName(); // never left to the agent: the board knows every name in use
         const args = ['--dir', dir, ...(project ? ['--project', project] : []), ...(name ? ['--name', name] : []), ...(fork ? ['--fork', fork] : []), ...(mode ? ['--permission-mode', mode] : [])];
         const r = await runSpawner(args, dir);
         note(`spawn ${r.ok ? 'started' : 'failed'}: ${args.join(' ')}${r.ok ? (r.output ? ` (${r.output.split('\n')[0]})` : '') : `: ${r.error}`}`);
         if (!r.ok) return json(res, 500, { error: r.error });
-        if (b.permissionMode !== 'default' && config.spawnMode !== (mode ?? '')) { config.spawnMode = mode ?? ''; fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 1) + '\n'); }
         // A new project's directory is the one it was started in.
         if (project && !state.projects?.[project]?.dir) { state.projects ??= {}; state.projects[project] = { ...state.projects[project], name: project, dir }; changed(); }
         return json(res, 200, { ok: true, output: r.output, name, permissionMode: mode ?? null });

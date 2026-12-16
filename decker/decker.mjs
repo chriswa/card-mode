@@ -411,10 +411,10 @@ export class Decker {
       case 'set_priority': await this.board.post(`/api/user/setPriority/${t.card}`, { priority: t.priority }); return `set ${t.card} to P${t.priority}`;
       case 'summarize': await this.board.post(`/api/user/summarize/${t.card}`); return `asked ${cardAgent(t.card)} to summarize ${t.card}`;
       case 'start_agent': {
-        // In the user's default permission mode (the board's New agent form's last choice); named by the board
-        // unless the user gave a name.
+        // In the permission mode Settings gives new agents (the board applies it); named by the board unless the
+        // user gave a name.
         const project = t.project ?? path.basename(path.resolve(String(t.dir).replace(/^~(?=$|\/)/, os.homedir())));
-        const body = { permissionMode: 'default', project, dir: t.project ? state.projects[t.project].dir : t.dir, ...(t.name ? { name: t.name } : {}) };
+        const body = { project, dir: t.project ? state.projects[t.project].dir : t.dir, ...(t.name ? { name: t.name } : {}) };
         const r = await this.board.post('/api/user/spawn', body);
         const name = r.name ?? t.name, key = keyOf(name);
         this.expectAgent(key, { name, project, text: t.text ? String(t.text) : undefined });

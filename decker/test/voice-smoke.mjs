@@ -49,7 +49,7 @@ try {
   await sleep(1500); // let it finish playing
 
   // A transcript: the user's words, without the trigger word.
-  vo.say('Decker, tell alice go with b');
+  vo.say(`Decker, tell alice go with b on ${c1}`);
   ok(await until(() => vo.speeches.some((b) => spoken(b) === 'Told Alice.')), 'a transcript reaches Decker and it answers');
   ok(JSON.parse(board(null, 'user', 'read', c1)).thread.at(-1)?.text === 'Go with B', '…and the reply lands on the card');
 

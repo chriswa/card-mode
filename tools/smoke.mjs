@@ -85,6 +85,36 @@ try {
   const aliceSees = board('alice', 'inbox');
   ok(aliceSees.includes('to Alice') && !aliceSees.includes('to Bob'), 'Alice only hears about her cards');
   ok(board('bob', 'inbox').includes('to Bob'), 'Bob hears about his');
+
+  // Decker's focus (/api/user/focus): the card it's talking about, broadcast to every page, in memory.
+  ok((await state()).deckerFocus === undefined, 'no focus until Decker mentions a card');
+  ok((await post('/api/user/focus', { card: 'c99999' })).status === 404, 'focusing a card that does not exist is refused');
+  {
+    const ctl = new AbortController();
+    const stream = (await fetch(`${base}/api/events?t=${token()}`, { signal: ctl.signal })).body.getReader();
+    let seen = '';
+    const heard = (async () => { for (;;) { const { value, done } = await stream.read(); if (done) return false; seen += Buffer.from(value).toString();
+      if (seen.split('\n').some((l) => l.startsWith('data: ') && JSON.parse(l.slice(6)).deckerFocus?.card === a1)) return true; } })();
+    await new Promise((r) => setTimeout(r, 100));
+    ok((await post('/api/user/focus', { card: a1 })).status === 200, 'Decker focuses a card');
+    ok(await Promise.race([heard, new Promise((r) => setTimeout(() => r(false), 2000))]), '…and the live feed carries it to every page');
+    ctl.abort();
+  }
+  const f1 = (await state()).deckerFocus;
+  ok(f1?.card === a1 && !isNaN(Date.parse(f1.at)) && f1.age >= 0 && f1.sinceAge >= f1.age && Object.keys(f1).sort().join() === 'age,at,card,intent,sinceAge', '…with when, as ages (no clock to skew)');
+  await new Promise((r) => setTimeout(r, 60));
+  await post('/api/user/focus', { card: a1 });
+  const f2 = (await state()).deckerFocus;
+  ok(f2.at > f1.at && f2.sinceAge >= 60 && f2.age < 60, 'a repeat mention refreshes the time but keeps when it began (the lines close in once)');
+  await post('/api/user/focus', { card: b1 });
+  const f3 = (await state()).deckerFocus;
+  ok(f3.card === b1 && f3.sinceAge === f3.age && f3.intent === 'mention', 'another card takes the focus, from scratch (a mention unless said)');
+  ok((await post('/api/user/focus', { card: b1, intent: 'reply' })).status === 200 && (await state()).deckerFocus.intent === 'reply', 'a focus says why: reply (Decker is about to reply on it)');
+  ok((await post('/api/user/focus', { card: b1, intent: 'sing' })).status === 400, '…one of mention, reply, dismiss');
+  ok(!board('alice', 'inbox').includes('focus') && !board('bob', 'inbox').includes('focus'), 'agents are not told');
+  ok((await state()).settings.follow === false, 'Follow is off by default');
+  ok((await post('/api/settings', { key: 'follow', value: true })).status === 200 && (await state()).settings.follow === true, 'Follow is one setting, shared by every page');
+  await post('/api/settings', { key: 'follow', value: false });
   ok((await post('/api/user/new', { text: 'nobody' })).status === 400, 'a new topic needs an agent');
   const n = await (await post('/api/user/new', { text: 'for Bob', agent: 'bob' })).json();
   ok((await card(n.id)).title === '' && (await card(n.id)).agent === 'bob', 'a new topic starts untitled, with its agent');

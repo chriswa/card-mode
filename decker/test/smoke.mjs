@@ -23,13 +23,16 @@ if (name !== 'Ghost') require('child_process').spawn('/bin/sh', ['-c', 'sleep 0.
   { detached: true, stdio: 'ignore', env: { ...process.env, BOARD_AGENT: '' } }).unref();
 console.log('started fake');
 `, { mode: 0o755 });
-const env = { ...process.env, BOARD_PORT: String(PORT), BOARD_DATA: DATA, CLAUDE_SESSION_ID: '', CLAUDE_CODE_SESSION_ID: '', BOARD_NAME_CMD: path.join(DATA, 'namer'), BOARD_SNOOZE_CHECK_MS: '300' };
+const env = { ...process.env, BOARD_PORT: String(PORT), BOARD_DATA: DATA, CLAUDE_SESSION_ID: '', CLAUDE_CODE_SESSION_ID: '', BOARD_NAME_CMD: path.join(DATA, 'namer'), BOARD_SNOOZE_CHECK_MS: '300', DECKER_FOCUS_BEAT_MS: '50' };
 let failures = 0;
 const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); if (!cond) failures++; };
 const board = (agent, ...args) => execFileSync(process.execPath, [path.join(ROOT, 'tools/board.mjs'), ...args], { env: { ...env, BOARD_AGENT: agent ?? '' }, encoding: 'utf8' }).trim();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const prompts = () => { try { return fs.readFileSync(LOG, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l).prompt); } catch { return []; } };
 const until = async (cond, ms = 8000) => { for (let t = 0; t < ms && !cond(); t += 50) await sleep(50); return cond(); };
+const untilAsync = async (cond, ms = 8000) => { for (let t = 0; t < ms; t += 50) { if (await cond()) return true; await sleep(50); } return cond(); };
+// The card Decker last mentioned, as the board shows every page (/api/user/focus).
+const focused = async () => (await (await fetch(`http://127.0.0.1:${PORT}/api/state`, { headers: { 'x-card-mode-token': fs.readFileSync(path.join(DATA, 'token'), 'utf8').trim() } })).json()).deckerFocus?.card;
 
 const server = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], { env, stdio: 'ignore' });
 let decker;
@@ -52,6 +55,7 @@ try {
   const first = prompts()[0] ?? '';
   ok(first.includes('EVENTS:') && first.includes(c1) && first.includes('has not said anything'), '…the model was given the card, unprompted');
   ok(!prompts().some((p) => p.includes('NOT YET HEARD')) , '…and once heard through, it is not listed as unheard');
+  ok(await untilAsync(async () => (await focused()) === c1), '…and the card it spoke of is focused on the board (every page draws its lines)');
 
   // The user answers by voice: a reply on the card, as the user.
   say(`tell alice go with b on ${c1}`);
@@ -59,6 +63,8 @@ try {
   const c = JSON.parse(board(null, 'user', 'read', c1));
   ok(c.thread.at(-1)?.by === 'user' && c.thread.at(-1)?.text === 'Go with B', '…and lands on the card as the user’s reply');
   ok(board('alice', 'inbox').includes('Go with B'), '…which the agent hears');
+  { const s = await (await fetch(`http://127.0.0.1:${PORT}/api/state`, { headers: { 'x-card-mode-token': fs.readFileSync(path.join(DATA, 'token'), 'utf8').trim() } })).json();
+    ok(s.deckerFocus?.card === c1 && s.deckerFocus.intent === 'reply', '…the card focused first, for a reply (following screens are on it as the message lands)'); }
 
   // Lookups are silent: the model gets the results and answers.
   say("what's new");
@@ -76,6 +82,7 @@ try {
   ok(await until(() => { try { return execFileSync(process.execPath, [path.join(ROOT, 'tools/board.mjs'), 'cards'], { env, encoding: 'utf8' }).includes('"zephyrine"'); } catch { return false; } }), '…and once it joins, a card with it');
   const fc = await firstCard();
   ok(fc?.thread?.[0]?.text === 'Look at the logs' || fc?.body === 'Look at the logs', "…carrying the user's first message");
+  ok(await untilAsync(async () => (await focused()) === fc?.id), '…which Decker focuses as soon as it is made');
   say('start ghost');
   ok(await until(() => out.includes('Decker: Starting Ghost in alpha.')), 'a name the user gives is used');
   ok(await until(() => prompts().some((p) => p.includes('Ghost, the agent you started in alpha, has not joined the board')), 6000), '…and an agent that never joins: after the timeout, the model is told');

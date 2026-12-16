@@ -24,6 +24,7 @@ import { textSpeaker } from './text-speaker.mjs';
 
 const PROMPT_HASH = crypto.createHash('sha256').update(SYSTEM_PROMPT).digest('hex').slice(0, 16);
 const MAX_STEPS = 5;
+const FOCUS_BEAT_MS = Number(process.env.DECKER_FOCUS_BEAT_MS ?? 700); // focus, then reply or dismiss (see act)
 const RECAP = 10; // exchanges carried into a new session
 const LOOKUPS = new Set(['list_cards', 'read_card', 'list_agents', 'recall', 'current_time', 'next_card']);
 const ACTIONS = new Set(['reply', 'new_topic', 'dismiss', 'accept', 'set_priority', 'summarize', 'start_agent', 'skip', 'snooze', 'ask_agent']);
@@ -199,6 +200,7 @@ export class Decker {
     if (!text) { this.notes.push(`${name} (${key}), the agent you started in ${project}, joined the board.`); return; }
     try {
       const r = await this.board.post('/api/user/new', { agent: key, text });
+      this.focusCard(r.id);
       this.notes.push(`DONE: ${name} (${key}), the agent you started in ${project}, joined the board; card ${r.id} carries the user's first message to it.`);
     } catch (e) {
       this.news.push({ level: 'urgent', agent: key, at: Date.now() - this.settleMs, seq: ++this.seq,
@@ -445,7 +447,17 @@ export class Decker {
     try { await before; return await this.sayParts(parts, upTo); } finally { finished(); }
   }
 
+  // Decker mentions a card (speaks of it, reads it, acts on it, starts it): the board draws lines beside it on every
+  // screen, and screens following Decker jump to it (/api/user/focus). Never in the way: a failure is only logged.
+  focusCard(card, intent = 'mention') {
+    if (!card) return Promise.resolve();
+    return this.board.post('/api/user/focus', { card, intent }).catch((e) => this.files.log({ kind: 'focus-failed', card, error: e.message }));
+  }
+
   async sayParts(parts, upTo) {
+    // Voice Operator doesn't say when each part starts, so the first card spoken of is focused as the reply goes
+    // to speech (Decker talks about one card at a time).
+    this.focusCard(parts.find((p) => p.card)?.card);
     if (this.voice) parts = parts.map((p) => ({ ...p, voice: this.voice })); // one voice: Decker's
     const speech = this.speaker.speak(parts);
     this.speech = speech;
@@ -493,6 +505,7 @@ export class Decker {
       }
       case 'read_card': {
         const c = cards.find((x) => x.id === t.card);
+        if (c) this.focusCard(c.id);
         const p = c.pendingEdit;
         let thread = c.thread;
         if (t.since) { const i = thread.findIndex((m) => m.id === t.since); if (i >= 0) thread = thread.slice(i + 1); }
@@ -520,12 +533,22 @@ export class Decker {
     }
   }
 
-  async act(t, { state }) {
+  // A reply or a dismiss: the card is focused first and the change waits a beat (FOCUS_BEAT_MS), so following
+  // screens are on it when it changes: the user sees the message land (the card growing up from its reply box)
+  // or the card fly away. Other actions on a card focus it as they're done.
+  async act(t, ctx) {
+    const before = (t.tool === 'reply' || t.tool === 'dismiss') && t.card;
+    if (before) { await this.focusCard(t.card, t.tool); await new Promise((r) => setTimeout(r, FOCUS_BEAT_MS)); }
+    const r = await this.actOn(t, ctx);
+    if (t.card && !before && t.tool !== 'new_topic' && t.tool !== 'start_agent') this.focusCard(t.card);
+    return r;
+  }
+  async actOn(t, { state }) {
     const name = (k) => state.agents[k]?.name ?? k;
     const cardAgent = (id) => name(state.cards.find((c) => c.id === id)?.agent);
     switch (t.tool) {
       case 'reply': await this.board.post(`/api/user/reply/${t.card}`, { text: t.text, dismiss: !!t.dismiss }); return `replied on ${t.card} (to ${cardAgent(t.card)})${t.dismiss ? ' and dismissed it' : ''}`;
-      case 'new_topic': { const r = await this.board.post('/api/user/new', { agent: t.agent, text: t.text, dismiss: !!t.dismiss }); return `started card ${r.id} with ${name(t.agent)}`; }
+      case 'new_topic': { const r = await this.board.post('/api/user/new', { agent: t.agent, text: t.text, dismiss: !!t.dismiss }); if (!t.dismiss) this.focusCard(r.id); return `started card ${r.id} with ${name(t.agent)}`; }
       case 'dismiss': await this.board.post(`/api/user/dismiss/${t.card}`); return `dismissed ${t.card}`;
       case 'accept': await this.board.post(`/api/user/takeEdit/${t.card}`); await this.board.post(`/api/user/takePriority/${t.card}`); return `accepted the update on ${t.card}`;
       case 'set_priority': await this.board.post(`/api/user/setPriority/${t.card}`, { priority: t.priority }); return `set ${t.card} to P${t.priority}`;

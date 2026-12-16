@@ -44,6 +44,7 @@ const SETTINGS = {
   spawnMode: { label: 'Permission mode', restart: false, kind: 'choice', default: 'bypassPermissions', // Claude Code's --permission-mode for every agent the board starts ('': its own default)
     choices: [['', 'Ask', 'Claude Code asks before risky steps (its own default)'], ['acceptEdits', 'Accept edits', 'File edits without asking; commands still ask'],
       ['auto', 'Auto', 'A classifier approves or refuses each step'], ['bypassPermissions', 'Bypass', 'Never asks (bypassPermissions)']] },
+  follow: { label: 'Follow Decker: jump to the card it is talking about (the walking-person button)', restart: false },
   decker: { label: 'Decker, the voice receptionist: tells you what comes in and reads cards aloud (needs Voice Operator)', restart: false },
 };
 const isChoice = (key, v) => SETTINGS[key].choices.some(([c]) => c === v);
@@ -124,7 +125,10 @@ function publicState() {
   const attachBy = spawnedAttach();
   for (const a of Object.values(agentsOut)) if (a.session && attachBy.has(a.session)) a.attach = attachBy.get(a.session);
   return { cards: state.cards.filter((c) => !c.dismissed), order: state.order, dismissed, agents: agentsOut, projects: state.projects ?? {}, home: os.homedir(),
-    settings: { cardIcons: config.cardIcons === true, teeth: config.teeth === true, bugAgent: settingValue('bugAgent') }, stamping: [...drawing],
+    settings: { cardIcons: config.cardIcons === true, teeth: config.teeth === true, bugAgent: settingValue('bugAgent'), decker: config.decker === true, follow: config.follow === true },
+    stamping: [...drawing],
+    ...(deckerFocus && Date.now() - deckerFocus.at < FOCUS_MS ? { deckerFocus: { card: deckerFocus.card, at: new Date(deckerFocus.at).toISOString(),
+      age: Date.now() - deckerFocus.at, sinceAge: Date.now() - deckerFocus.since, intent: deckerFocus.intent } } : {}),
     starting: [...starting.values()].map(({ key, name, project, at }) => ({ key, name, ...(project ? { project } : {}), at: new Date(at).toISOString() })) };
 }
 
@@ -256,6 +260,15 @@ const ASKING_LAPSE_MS = Number(process.env.BOARD_ASKING_LAPSE_MS || 90000);
 // joined). In memory only: after a board restart they're simply not shown (the agents still join).
 const starting = new Map(); // agent key -> { key, name, project, at (ms) }
 const STARTING_MS = Number(process.env.BOARD_STARTING_MS || 3 * 60000);
+// The card Decker is talking about (/api/user/focus, each card it speaks of or acts on): every page draws closing-in
+// lines beside it, and pages with Follow on (setting `follow`) jump to it. In memory only. `since`: when this card
+// became the focus (a repeat reference keeps it, so the lines don't close in again); `at`: the latest reference.
+// Shown for FOCUS_MS after `at`; the page counts down from `age` (no clock skew between machines). `intent`: why
+// (mention; reply or dismiss: Decker is about to, so a following page shows the card first, for a reply with its
+// reply box at the bottom of the screen so the message is seen arriving).
+let deckerFocus = null; // { card, since (ms), at (ms), intent }
+const FOCUS_INTENTS = ['mention', 'reply', 'dismiss'];
+const FOCUS_MS = 5 * 60000;
 const liveOf = (k) => live.get(k) ?? live.set(k, { polls: 0, seen: STARTED, acted: STARTED }).get(k);
 const asking = (k) => { const a = live.get(k)?.asking; return !!a && Date.now() - a.heard < ASKING_LAPSE_MS; };
 function agentStatus(k) {
@@ -912,6 +925,18 @@ const server = http.createServer(async (req, res) => {
         if (agentStatus(k) === 'disconnected') return json(res, 400, { error: 'that agent is disconnected' });
         if (!l.compact) { l.compact = { id: id('x'), at: Date.now(), phase: 'queued' }; delete l.compactError; note(`compact asked for ${k}`); broadcast(); }
         return json(res, 200, { id: l.compact.id });
+      }
+      // Decker is talking about this card (it spoke of it or acted on it): see deckerFocus.
+      if (parts[2] === 'focus') {
+        const cid = String(b.card ?? '');
+        if (!card(cid)) return json(res, 404, { error: 'unknown card' });
+        const intent = b.intent ?? 'mention';
+        if (!FOCUS_INTENTS.includes(intent)) return json(res, 400, { error: `intent is one of ${FOCUS_INTENTS.join(', ')}` });
+        const t = Date.now();
+        const same = deckerFocus?.card === cid && t - deckerFocus.at < FOCUS_MS;
+        deckerFocus = { card: cid, since: same ? deckerFocus.since : t, at: t, intent };
+        broadcast();
+        return json(res, 200, {});
       }
       if (parts[2] === 'take-new') {
         const fresh = state.cards.filter((c) => !c.dismissed && !state.order.includes(c.id)).map((c) => c.id);

@@ -5,6 +5,7 @@
 //
 //   spawn.mjs --dir <dir> [--project <name>] [--name <agent>] [--fork <claude-session-id>] [--permission-mode <mode>]
 //   spawn.mjs revive        after a reboot: bring back the sessions it started (claude --resume)
+//   spawn.mjs kill --session <claude-session-id>   end a session it started, and forget it (not revived)
 //
 // Its registry, <board data>/spawned.json (BOARD_DATA, else ~/.card-mode), keeps one entry per session it
 // started: { tmux, attach, dir, project, name, session, boot, created, forkOf }. `session` is the Claude
@@ -165,6 +166,22 @@ if (cmd === 'revive') {
     }
   }
   writeRegistry(keep);
+  process.exit(0);
+}
+
+if (cmd === 'kill') {
+  // The board's Kill button: end the tmux session holding this Claude session and drop it from the registry, so
+  // a reboot doesn't bring it back. Already gone: just forgotten.
+  const [k] = args(process.argv.slice(3));
+  if (typeof k.session !== 'string' || !k.session) fail('usage: spawn kill --session <claude-session-id>');
+  const list = readRegistry(), e = list.find((x) => x.session === k.session);
+  if (!e) fail(`no session ${k.session} among the ones this spawner started`);
+  if (hasSession(e.tmux)) {
+    try { tmux('kill-session', '-t', `=${e.tmux}`); }
+    catch (err) { fail(`tmux could not kill ${e.tmux}: ${String(err.stderr || err.message).trim()}`); }
+  }
+  writeRegistry(readRegistry().filter((x) => x.session !== k.session));
+  console.log(`killed ${e.tmux}`);
   process.exit(0);
 }
 

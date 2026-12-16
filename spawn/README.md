@@ -65,12 +65,25 @@ stay open. If you start it from inside another Claude Code session, drop the
 `CLAUDE*` / `ANTHROPIC*` / `AI_AGENT` variables first
 (`CLAUDE_CODE_CHILD_SESSION` stops a nested interactive session from working).
 
+### Killing a session
+
+```
+spawn kill --session <claude-session-id>
+```
+
+The board's **kill** button (offered only for agents in `spawned.json`, below: the ones the
+board started) runs this. End the session holding that Claude session and forget it, so it
+doesn't come back after a reboot; exit 0 once it's gone (already gone counts), non-zero with the
+reason on stderr otherwise. A spawner that doesn't support it should fail (any non-zero exit): the
+page shows the error. The board then treats the agent as gone at once, like `board leave`.
+
 Optional extras the board picks up if you provide them:
 
 - **The attach button.** Write `$BOARD_DATA/spawned.json` (default
   `~/.card-mode/spawned.json`): a JSON array of `{ "session": "<claude session
   id>", "attach": "<command>" }`. An agent whose Claude session id matches gets
-  a button (desktop) that copies `attach`. Passing `claude --session-id
+  a button (desktop) that copies `attach`, is marked as started by Card Mode, and can be
+  killed from the board (above; `attach` is optional for that). Passing `claude --session-id
   <uuid>` lets you know the id from the start.
 - **Coming back after a reboot** is the spawner's job; the board only revives
   for the built-in one (below).
@@ -101,6 +114,7 @@ computer has rebooted since comes back with `claude --resume <session id>` in
 its directory (or starts afresh under the same id if it never got as far as a
 transcript), and the plugin's reconnect gets it listening again. An entry
 whose session is gone without a reboot was closed on purpose (you quit Claude,
-or killed the tmux session) and is forgotten.
+or killed the tmux session) and is forgotten. `spawn.mjs kill --session <id>` (the board's
+kill button) kills the tmux session and drops its entry at once.
 
 Needs tmux (`brew install tmux`).

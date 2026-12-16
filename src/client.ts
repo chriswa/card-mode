@@ -549,7 +549,7 @@ function fit(ta: HTMLTextAreaElement) {
 }
 
 class TopicBoard extends LitElement {
-  static properties = { state: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, confirmCompact: { state: true }, confirmKill: { state: true }, reorder: { state: true }, spawnForm: { state: true }, quickSpawning: { state: true }, qrShown: { state: true }, qrVia: { state: true }, undim: { state: true }, locked: { state: true }, settingsOpen: { state: true }, agentsOpen: { state: true }, peek: { state: true } };
+  static properties = { state: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, confirmCompact: { state: true }, confirmKill: { state: true }, reorder: { state: true }, agentMenu: { state: true }, spawnForm: { state: true }, quickSpawning: { state: true }, qrShown: { state: true }, qrVia: { state: true }, undim: { state: true }, locked: { state: true }, settingsOpen: { state: true }, agentsOpen: { state: true }, peek: { state: true } };
   // `declare`, not initialized fields: a class field would shadow Lit's reactive accessor.
   declare state: State;
   declare shown: Map<string, number>; // how many folded messages each card is showing
@@ -610,6 +610,7 @@ class TopicBoard extends LitElement {
     this.confirmCompact = null;
     this.confirmKill = null;
     this.reorder = false;
+    this.agentMenu = null;
     this.spawnForm = null;
     this.quickSpawning = [];
     this.qrShown = false;
@@ -690,8 +691,14 @@ class TopicBoard extends LitElement {
     const root = this.shadowRoot!;
     const outside = (e: Event) => { if (this.pickerOpen && !e.composedPath().some((n) => n instanceof HTMLElement && n.classList.contains('picker'))) this.pickerOpen = false; };
     addEventListener('pointerdown', outside); // the window, not the shadow root: a tap on bare page outside the board counts too
+    // The ⋯ menu likewise (its own button toggles it), and scrolling or resizing moves it off its button: closed.
+    addEventListener('pointerdown', (e) => { if (this.agentMenu && !e.composedPath().some((n) => n instanceof HTMLElement && n.matches('.agent-menu, .more-act'))) this.agentMenu = null; });
+    const unmenu = () => { if (this.agentMenu) this.agentMenu = null; };
+    root.addEventListener('scroll', unmenu, { capture: true, passive: true });
+    addEventListener('scroll', unmenu, { passive: true });
+    addEventListener('resize', unmenu, { passive: true });
     root.addEventListener('focusin', outside);
-    addEventListener('keydown', (e) => { if (e.key === 'Escape') { this.pickerOpen = false; this.confirmDelete = null; this.confirmCompact = null; this.confirmKill = null; if (!this.spawnForm?.busy) this.spawnForm = null; } });
+    addEventListener('keydown', (e) => { if (e.key === 'Escape') { this.pickerOpen = false; this.confirmDelete = null; this.confirmCompact = null; this.confirmKill = null; this.agentMenu = null; if (!this.spawnForm?.busy) this.spawnForm = null; } });
     // The general rule: with nothing locked or being typed in, the hold follows the pointer. Cards and
     // sections do that through hovering; a closing gap (a dismissed card's ghost) has no hover of its own,
     // so moving over it re-aims the hold at the gap's point under the pointer, and moving off it hands the
@@ -1349,6 +1356,7 @@ class TopicBoard extends LitElement {
       ${this.deleteModal()}
       ${this.compactModal()}
       ${this.killModal()}
+      ${this.agentMenuView()}
       ${this.spawnModal()}
       <header class="bar ${APP ? 'app' : ''}">
         <h1 class="board-title"><img class="logo" src="/favicon.svg" alt=""><span class="title-name">${APP?.board || 'Card Mode'}</span></h1>
@@ -1676,6 +1684,37 @@ class TopicBoard extends LitElement {
             </div>`}
       </div></div>`;
   }
+  // An agent row's ⋯ menu (the filter list): compact, fork, copy the terminal command (desktop), kill (only agents the
+  // board started). Fixed, beside the button, above it when there's no room below; a click outside, Escape, scrolling
+  // or picking an item closes it.
+  declare agentMenu: { key: string; right: number; top?: number; bottom?: number } | null;
+  toggleAgentMenu(key: string, btn: HTMLElement) {
+    if (this.agentMenu?.key === key) { this.agentMenu = null; return; }
+    const r = btn.getBoundingClientRect();
+    const below = r.bottom + 190 < innerHeight;
+    this.agentMenu = { key, right: Math.max(8, innerWidth - r.right), ...(below ? { top: r.bottom + 4 } : { bottom: innerHeight - r.top + 4 }) };
+    rec('agent-menu', { agent: key });
+  }
+  agentMenuView() {
+    const m = this.agentMenu, a = this.state.agents?.[m?.key ?? ''];
+    if (!m || !a) return nothing;
+    const close = () => { this.agentMenu = null; };
+    const gone = a.status === 'disconnected';
+    const forkWhy = !a.session ? `Its Claude session id isn't known`
+      : !(a.cwd ?? this.state.projects?.[a.project ?? '']?.dir) ? `Its directory isn't known yet` : null;
+    const items: { icon: string; label: string; why?: string | null; act: () => void }[] = [
+      { icon: 'compress', label: a.compact ? 'Compacting…' : 'Compact context…', why: gone ? `${a.name} is disconnected` : a.compact ? 'Already under way' : null,
+        act: () => { this.confirmCompact = a.key; } },
+      { icon: 'fork_right', label: 'Fork…', why: forkWhy, act: () => this.openSpawn(a.key) },
+      ...(a.attach && desktop() ? [{ icon: 'terminal', label: 'Copy terminal command', why: null,
+        act: () => void navigator.clipboard.writeText(a.attach!).then(() => toast(`Copied: ${a.attach}`), () => toast(a.attach!)) }] : []),
+      ...(a.owned ? [{ icon: 'power_settings_new', label: 'Kill…', why: null, act: () => { this.confirmKill = a.key; } }] : []),
+    ];
+    return html`<ul class="agent-menu" role="menu" aria-label=${`${a.name}`} style=${`right:${m.right}px;${m.top !== undefined ? `top:${m.top}px` : `bottom:${m.bottom}px`}`}>
+      ${items.map((it) => html`<li role="menuitem" aria-disabled=${!!it.why} class=${it.why ? 'off' : ''} data-tip=${it.why ?? nothing}
+        @click=${() => { if (it.why) return; close(); rec('agent-menu', { agent: a.key, pick: it.icon }); it.act(); }}><span class="msym">${it.icon}</span>${it.label}</li>`)}
+    </ul>`;
+  }
   // Killing an agent the board started (the kill button on its filter chip, offered only for those): the spawner
   // ends its session for good (not revived after a reboot); its open cards are then a gone agent's.
   declare confirmKill: string | null;
@@ -1866,7 +1905,7 @@ class TopicBoard extends LitElement {
     if (sel && !sel.isCollapsed) return false;
     for (const n of e.composedPath()) {
       if (!(n instanceof HTMLElement)) continue;
-      if (n.matches('textarea, input, select, [contenteditable], .prio-pad, .menu, .modal-back, pre, table, header.bar, .grip') || n.tagName.startsWith('A2UI-')) return false;
+      if (n.matches('textarea, input, select, [contenteditable], .prio-pad, .menu, .agent-menu, .more-act, .modal-back, pre, table, header.bar, .grip') || n.tagName.startsWith('A2UI-')) return false;
       if (n.scrollWidth > n.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(n).overflowX)) return false;
     }
     return true;
@@ -1949,6 +1988,7 @@ class TopicBoard extends LitElement {
   setReorder(on: boolean) {
     if (this.fdrag?.on) void this.filterDrop(true);
     this.fdrag = null;
+    this.agentMenu = null;
     this.reorder = on;
     rec('reorder', { on });
   }
@@ -2497,41 +2537,24 @@ class TopicBoard extends LitElement {
     const ctx = (a: (typeof agents)[number]) => a.compact
       ? html`<span class="ctx compacting" data-tip=${a.compact === 'queued' ? `Compacting… (waiting for ${a.name}'s session to be between turns)` : `Compacting… (${a.name}'s session is on it)`}><span class="msym">progress_activity</span></span>`
       : html`${a.context === undefined ? nothing
-        : html`<span class="ctx" data-tip=${`${a.name}'s context: ${a.context.toLocaleString()} tokens`}>(${Math.round(a.context / 1000)}k)</span>`}${a.compactError
+        : html`<span class="ctx" data-tip=${`${a.name}'s context: ${a.context.toLocaleString()} tokens`}>${Math.round(a.context / 1000)}k</span>`}${a.compactError
         ? html`<span class="ctx compact-failed" data-tip=${`Compact failed: ${a.compactError}`}><span class="msym">error</span></span>` : nothing}`;
-    // Each connected agent's chip has a compact button at its end: a button of its own beside the chip, so the
-    // chip's click still filters. Shown on hover or focus, or with the agent picked (always on touch screens).
-    // New card for this agent: picks it in New Card and puts the cursor there, ready to type.
+    // New card for this agent: picks it in New Card and puts the cursor there, ready to type. Shown beside the chip.
     const newCardButton = (a: (typeof agents)[number]) => a.status === 'disconnected' ? nothing
       : html`<button class="chip-act new-card-act" aria-label=${`New card for ${a.name}`} data-tip=${`New card for ${a.name}`}
         @click=${() => void this.newCardFor(a.key)}><span class="msym">add</span></button>`;
-    const compactButton = (a: (typeof agents)[number]) => a.status === 'disconnected' ? nothing
-      : html`<button class="chip-act" aria-label=${`Compact ${a.name}'s context`}
-        data-tip=${a.compact ? 'Compacting…' : `Compact ${a.name}'s context…`}
-        @click=${() => { this.confirmCompact = a.key; }}><span class="msym">compress</span></button>`;
-    // Fork: a new agent from a copy of this one's conversation, in its directory (needs its session id and directory).
-    const forkButton = (a: (typeof agents)[number]) => {
-      const why = !a.session ? `Can't fork ${a.name}: its Claude session id isn't known`
-        : !(a.cwd ?? this.state.projects?.[a.project ?? '']?.dir) ? `Can't fork ${a.name}: its directory isn't known yet` : null;
-      return html`<button class="chip-act ${why ? 'off' : ''}" aria-label=${`Fork ${a.name}`} aria-disabled=${!!why}
-        data-tip=${why ?? `Fork ${a.name}: a new agent from a copy of its conversation…`}
-        @click=${() => { if (!why) this.openSpawn(a.key); }}><span class="msym">fork_right</span></button>`;
-    };
-    // Desktop: copy the command that reaches the terminal of an agent the board started (for its permission prompts).
-    const attachButton = (a: (typeof agents)[number]) => !a.attach || !desktop() ? nothing
-      : html`<button class="chip-act" aria-label=${`Copy ${a.attach}`} data-tip=${`Copy "${a.attach}": paste it in a terminal to reach ${a.name}'s session`}
-        @click=${() => void navigator.clipboard.writeText(a.attach!).then(() => toast(`Copied: ${a.attach}`), () => toast(a.attach!))}><span class="msym">terminal</span></button>`;
-    // Kill: only for an agent the board started (owned); its session ends for good.
-    const killButton = (a: (typeof agents)[number]) => !a.owned ? nothing
-      : html`<button class="chip-act" aria-label=${`Kill ${a.name}`} data-tip=${`Kill ${a.name}: end its session…`}
-        @click=${() => { this.confirmKill = a.key; }}><span class="msym">power_settings_new</span></button>`;
     // Started outside Card Mode (not in the spawner's registry): a quiet mark, as the board can't kill it.
     const outsideMark = (a: (typeof agents)[number]) => a.owned ? nothing
       : html`<span class="ctx outside" data-tip="Started outside Card Mode (can't be killed from here)"><span class="msym">login</span></span>`;
     const agentChip = (a: (typeof agents)[number]) => html`<span class="agent-item ${this.agentFilter === a.key ? 'on' : ''}"><button
       class="chip agent-chip ${this.agentFilter === a.key ? 'on' : ''} ${a.status === 'disconnected' ? 'off' : ''}" style=${themeStyle(a)}
       data-tip=${a.status === 'disconnected' ? 'Disconnected: its listener stopped' : nothing}
-      @click=${() => (this.agentFilter === a.key ? set(null, null) : set(a.project ?? null, a.key))}>${agentIcon(a)}<span class="chip-name">${a.name}</span>${ctx(a)}${outsideMark(a)}</button>${newCardButton(a)}${compactButton(a)}${forkButton(a)}${attachButton(a)}${killButton(a)}</span>`;
+      @click=${() => (this.agentFilter === a.key ? set(null, null) : set(a.project ?? null, a.key))}>${agentIcon(a)}<span class="chip-name">${a.name}</span></button>${newCardButton(a)}</span>`;
+    // The row's right end: the started-elsewhere mark, the context size, and ⋯ (compact, fork, terminal, kill: agentMenu).
+    const moreButton = (a: (typeof agents)[number]) => html`<button class="chip-act more-act ${this.agentMenu?.key === a.key ? 'open' : ''}"
+      aria-label=${`More for ${a.name}`} aria-haspopup="menu" aria-expanded=${this.agentMenu?.key === a.key} data-tip=${`Compact, fork${a.attach && desktop() ? ', terminal' : ''}${a.owned ? ', kill' : ''}…`}
+      @click=${(e: Event) => this.toggleAgentMenu(a.key, e.currentTarget as HTMLElement)}><span class="msym">more_horiz</span></button>`;
+    const agentEnd = (a: (typeof agents)[number]) => html`<span class="row-end">${outsideMark(a)}${ctx(a)}${moreButton(a)}</span>`;
     const projectChip = (p: string) => html`<button class="chip ${this.projectFilter === p && !this.agentFilter ? 'on' : ''}"
       data-tip=${this.state.projects?.[p]?.dir ? this.tilde(this.state.projects[p].dir) : nothing}
       @click=${() => (this.projectFilter === p && !this.agentFilter ? set(null, null) : set(p, null))}>${this.projectMark(p)}<span class="chip-name">${p}</span></button>`;
@@ -2554,20 +2577,20 @@ class TopicBoard extends LitElement {
     const order = this.state.filterOrder;
     const agentsIn = (p: string | null) => byOrder(agents.filter((a) => (a.project ?? null) === p), (a) => a.key,
       order && Object.hasOwn(order.agents, p ?? '') ? order.agents[p ?? ''] : undefined);
-    return { projects: byOrder([...names].sort(), (p) => p, order?.projects), agents, agentsIn, loose: agentsIn(null), starting, startingChip, agentChip, projectChip, projectItem, allChip, projectRow, agentRow };
+    return { projects: byOrder([...names].sort(), (p) => p, order?.projects), agents, agentsIn, loose: agentsIn(null), starting, startingChip, agentChip, agentEnd, projectChip, projectItem, allChip, projectRow, agentRow };
   }
   // The filter as a list: "All projects", then each project on its own line with its agents one per line
   // indented below it; agents without a project under "No project". Desktop: in the sidebar, always shown.
   // Phone width: the Agents screen (screen = true), where there's room to say an agent is gone or not answering.
   sideFilters(screen = false) {
-    const { projects, agentsIn, loose, starting, startingChip, agentChip, projectItem, allChip, projectRow, agentRow } = this.filterModel();
+    const { projects, agentsIn, loose, starting, startingChip, agentChip, agentEnd, projectItem, allChip, projectRow, agentRow } = this.filterModel();
     const re = this.reorder;
     // Each agent on its own line under its project, joined to it by a drawn tree line (down the indent, then across);
     // agents still starting after them. In reorder mode each project (with its agents) and each agent drags into place
     // (filterDown); keyed, so a drop moves the very rows that were dragged.
     const agentLines = (group: string, list: ReturnType<typeof agentsIn>, coming: typeof starting) => only ? nothing : html`${repeat(list, (a) => a.key,
       (a, i) => html`<div class="tree-row ${i === list.length - 1 && !coming.length ? 'last' : ''}" data-key=${a.key} data-group=${group}>${re ? agentRow(a)
-        : html`${agentChip(a)}${screen ? this.agentWarn(a.key) : this.askMark(a)}`}</div>`)}${coming.map(
+        : html`${agentChip(a)}${screen ? this.agentWarn(a.key) : this.askMark(a)}${agentEnd(a)}`}</div>`)}${coming.map(
       (s, i) => html`<div class="tree-row ${i === coming.length - 1 ? 'last' : ''}">${startingChip(s)}</div>`)}`;
     const looseStarting = starting.filter((s) => !s.project);
     const toggle = html`<button class="chip-act reorder-toggle ${re ? 'on' : ''}" aria-pressed=${re} aria-label=${re ? 'Done reordering' : 'Reorder projects and agents'}
@@ -2905,7 +2928,19 @@ class TopicBoard extends LitElement {
     .agent-chip:hover { background: color-mix(in srgb, var(--agent-line) 40%, var(--agent-bg)); border-color: var(--agent-line); }
     .agent-chip.on, .agent-chip.on:hover { background: var(--fg); color: var(--bg); border-color: var(--fg); }
     .chip img { width: 18px; height: 18px; }
-    .chip .ctx { margin-left: -2px; color: var(--muted); opacity: .75; font-variant-numeric: tabular-nums; }
+    /* An agent row's right end (filter list): started-elsewhere mark, context size, ⋯. */
+    .row-end { margin-left: auto; padding-left: 6px; flex: none; display: inline-flex; align-items: center; gap: 4px; }
+    .row-end .ctx { font-size: 12px; color: var(--muted); opacity: .75; font-variant-numeric: tabular-nums; }
+    .tree-row:hover .more-act, .more-act.open, .agent-item.on ~ .row-end .more-act { opacity: 1; }
+    .more-act.open { background: var(--chip); color: var(--fg); }
+    .agent-menu { position: fixed; z-index: 40; list-style: none; margin: 0; padding: 4px; min-width: 190px;
+      background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.25); font-size: 13px; }
+    .agent-menu li { display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 8px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+    .agent-menu li:hover { background: var(--chip); }
+    .agent-menu li .msym { font-size: 18px; color: var(--muted); }
+    .agent-menu li.off { opacity: .45; cursor: default; }
+    .agent-menu li.off:hover { background: none; }
+    @media (hover: none) { .agent-menu li { padding: 10px 12px 10px 10px; font-size: 15px; } }
     /* An agent's chip and its compact button (on hover/focus/picked, always on touch screens). */
     .agent-item { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; min-width: 0; }
     .chip-act { flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted);
@@ -2914,12 +2949,12 @@ class TopicBoard extends LitElement {
     .agent-item:hover .chip-act, .agent-item.on .chip-act, .chip-act:focus-visible { opacity: 1; }
     .chip-act:hover { background: var(--chip); color: var(--fg); }
     .chip-act.new-card-act { opacity: 1; } /* always shown, not only on hover */
-    .chip .ctx.compacting { display: inline-grid; place-items: center; opacity: 1; }
-    .chip .ctx.compact-failed { display: inline-grid; place-items: center; }
-    .chip .ctx.compact-failed .msym { font-size: 15px; }
-    .chip .ctx.outside { display: inline-grid; place-items: center; opacity: .55; }
-    .chip .ctx.outside .msym { font-size: 14px; }
-    .chip .ctx.compacting .msym { font-size: 15px; animation: stamp-spin 1.2s linear infinite; }
+    .row-end .ctx.compacting { display: inline-grid; place-items: center; opacity: 1; }
+    .row-end .ctx.compact-failed { display: inline-grid; place-items: center; }
+    .row-end .ctx.compact-failed .msym { font-size: 15px; }
+    .row-end .ctx.outside { display: inline-grid; place-items: center; opacity: .55; }
+    .row-end .ctx.outside .msym { font-size: 14px; }
+    .row-end .ctx.compacting .msym { font-size: 15px; animation: stamp-spin 1.2s linear infinite; }
     @media (hover: none) { .chip-act { opacity: .85; } }
     .filter-bar + .filter-bar { margin-top: 6px; }
     .filter-none { height: 30px; display: flex; align-items: center; padding: 0 10px; font-size: 13px; color: var(--muted); }
@@ -2930,7 +2965,8 @@ class TopicBoard extends LitElement {
     .side-filters .chip { max-width: 100%; box-sizing: border-box; flex: none; }
     /* A project with its agents: dragged as one (filterDown). Its own column, spaced as the list is. */
     .side-filters .all-row { width: 100%; display: flex; align-items: center; gap: 2px; }
-    .side-filters .reorder-toggle { margin-left: auto; margin-right: 5px; opacity: .55; } /* centred over the grips below */
+    .side-filters .reorder-toggle { margin-left: auto; opacity: .55; } /* over the ⋯ buttons below */
+    .side-filters.reordering .reorder-toggle { margin-right: 5px; } /* centred over the (wider) grips */
     .side-filters .reorder-toggle:hover, .side-filters .reorder-toggle.on { opacity: 1; }
     .side-filters .reorder-toggle.on { background: var(--fg); color: var(--bg); border-radius: 50%; }
     /* Reorder mode: bare chips, a grip at each row's right end; nothing filters. */

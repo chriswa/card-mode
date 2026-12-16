@@ -168,7 +168,8 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   speaks of, reads, acts on or creates (a reply/dismiss: focus first, then a beat, `DECKER_FOCUS_BEAT_MS`); the server
   keeps it in memory and sends ages (no clock skew). Every page opens it if folded (at once, kept) and draws closing-in bars
   beside it in the card's colour (5 min, `?focusms=` slows them); the walking-person button (right of the eye, while Decker is on) is one shared setting: pages jump to the card
-  instantly (centred, or top at top; a tall card for a reply: bottom at bottom, its reply box held, `followHold`).
+  instantly (centred, or top at top; a tall card for a reply: bottom at bottom). Every focus also holds the card
+  (`focusHold`: its title row, or for a reply its reply box) until the user moves the mouse, touches, scrolls or types.
 - **Bug button** (top bar): the page keeps a 3-second flight recorder (`rec()` in
   client.ts: pointer, clicks, named keys only, focus, scroll, renders, anchors,
   holds, animations, state updates). The button posts it with a snapshot to

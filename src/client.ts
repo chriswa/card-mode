@@ -65,6 +65,15 @@ function setTeeth(card: HTMLElement, part?: HTMLElement | null) {
 
 // When you last scrolled the page yourself (wheel, touch, scrolling keys): see hold().
 let lastUserScroll = -Infinity;
+// When you last did anything at all (moved the mouse, touched, scrolled, clicked, typed): it ends the hold on the card
+// Decker focused (focusAnchor). A pointermove counts only if the pointer really moved: the browser sends one, at the
+// same place, after the page scrolls under a still mouse.
+let lastUserInput = -Infinity;
+{
+  let px = -1, py = -1;
+  addEventListener('pointermove', (e) => { if (Math.abs(e.clientX - px) + Math.abs(e.clientY - py) > 2) { if (px >= 0) lastUserInput = performance.now(); px = e.clientX; py = e.clientY; } }, { passive: true, capture: true });
+  for (const ev of ['pointerdown', 'wheel', 'touchstart', 'keydown'] as const) addEventListener(ev, () => { lastUserInput = performance.now(); }, { passive: true, capture: true });
+}
 for (const ev of ['wheel', 'touchmove'] as const) addEventListener(ev, () => { lastUserScroll = performance.now(); }, { passive: true, capture: true });
 addEventListener('keydown', (e) => {
   if (['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown', ' '].includes(e.key) && (e.target as HTMLElement | null)?.tagName !== 'TEXTAREA') lastUserScroll = performance.now();
@@ -763,7 +772,7 @@ class TopicBoard extends LitElement {
     this.heldAtY = scrollY;
     if (this.ghostHold && this.leaving.has(this.ghostHold.id)) { this.anchor = this.ghostHold; return; }
     this.ghostHold = undefined;
-    const followed = this.followAnchor();
+    const followed = this.focusAnchor();
     if (followed) { this.anchor = followed; rec('anchor', { follow: true, ...followed }); return; }
     const el = this.selected && !this.leaving.has(this.selected) ? this.shadowRoot?.getElementById(`card-${this.selected}`) : null;
     if (!el) {
@@ -1391,6 +1400,11 @@ class TopicBoard extends LitElement {
     // A folded card Decker mentions opens, at once (no height animation), on every screen, Follow or not: kept like
     // any unfold. Not on a load: what was said before then doesn't undo a fold made since.
     if (this.collapsed.has(f.card)) { this.instant.add(f.card); this.foldNow([{ id: f.card } as Card], null, false); rec('focus-unfold', { card: f.card }); }
+    // Held still from now on (focusAnchor), from this very render: if it's on screen, or Follow is about to jump to it.
+    const el = this.shadowRoot?.querySelector<HTMLElement>(`main > #card-${CSS.escape(f.card)}:not([data-ghost])`);
+    const r = el?.getBoundingClientRect();
+    const seen = !!r && r.bottom > this.topInset() && r.top < innerHeight;
+    if (seen || this.state.settings?.follow) this.focusHold = { id: f.card, edge: f.intent === 'reply' ? 'bottom' : 'top', since: performance.now() };
     this.follow(f.card, f.intent === 'reply');
   }
   // The lines beside the card Decker is talking about: on every device, whether or not Follow is on.
@@ -1423,7 +1437,7 @@ class TopicBoard extends LitElement {
   // Follow (the walking-person button, one setting for every device): Decker mentioned a card, so jump to it.
   // Not while you type, nor over Settings. From the Dismissed or Agents page, back to the cards for a card that's
   // on the board (a card on the Dismissed page is followed only while you're there). A card a filter hides, or
-  // one that's gone, isn't followed: the filter stays yours. A folded card stays folded.
+  // one that's gone, isn't followed: the filter stays yours. A folded card was opened (takeFocus).
   private follow(id: string, reply = false) {
     if (!this.state.settings?.follow) return;
     const skip = (why: string) => rec('follow', { card: id, skipped: why });
@@ -1436,27 +1450,28 @@ class TopicBoard extends LitElement {
     this.pendingFollow = { id, reply }; // once this state is drawn (updated)
   }
   private pendingFollow?: { id: string; reply: boolean };
-  // Decker is about to reply on the card followed to: its reply box's bottom is held (as typing holds it), so the
-  // message lands above it and the card grows upward. Until you scroll, click or type, or for a minute; a card you
-  // hover still holds what's under the mouse unless it's this one.
-  private followHold?: { id: string; since: number };
-  private followAnchor(): typeof this.anchor {
-    const fh = this.followHold;
+  // The scroll lock on the card Decker focused (on screen, or jumped to): whatever changes above it or in it, its
+  // top stays put (its title row: what's added below grows downward), or for a reply its reply box's bottom (as
+  // typing holds it: the message lands above and the card grows upward). It wins over what the mouse rests on, and
+  // ends the moment you move the mouse, touch, scroll, click or type (lastUserInput), or when the card goes.
+  private focusHold?: { id: string; edge: 'top' | 'bottom'; since: number };
+  private focusAnchor(): typeof this.anchor {
+    const fh = this.focusHold;
     if (!fh) return undefined;
-    if (lastUserScroll > fh.since || performance.now() - fh.since > 60000 || !this.state.cards.some((c) => c.id === fh.id)) { this.followHold = undefined; return undefined; }
-    if (this.locked_ || this.typing() || (this.selected && this.selected !== fh.id) || this.leaving.has(fh.id)) return undefined;
-    const el = this.shadowRoot?.getElementById(`card-${fh.id}`);
+    if (lastUserInput > fh.since || !this.state.cards.some((c) => c.id === fh.id)) { this.focusHold = undefined; rec('focus-hold', { card: fh.id, end: true }); return undefined; }
+    if (this.locked_ || this.typing() || this.leaving.has(fh.id)) return undefined;
+    const el = this.shadowRoot?.querySelector<HTMLElement>(`main > #card-${CSS.escape(fh.id)}:not([data-ghost])`);
     if (!el) return undefined;
-    const part = el.querySelector<HTMLElement>('[data-sec="reply"]');
-    return { id: fh.id, key: part ? 'reply' : undefined, edge: 'bottom', at: (part ?? el).getBoundingClientRect().bottom - this.flyDy(fh.id) };
+    const part = el.querySelector<HTMLElement>(`[data-sec="${fh.edge === 'bottom' ? 'reply' : 'head'}"]`);
+    const r = (part ?? el).getBoundingClientRect();
+    return { id: fh.id, key: part?.dataset.sec, edge: fh.edge, at: (fh.edge === 'bottom' ? r.bottom : r.top) - this.flyDy(fh.id) };
   }
   // Instantly (no smooth scroll): the card centred in what you can see (below the phone's top bar), or its top at
   // the top when it's taller than that. A card mid-animation counts at the height it's going to. Then the hold
   // starts over from there, so animations under way keep this card still rather than pulling the page back.
   // For a reply (Decker is about to send one), a tall card goes the other way: its bottom (the reply box) at the
-  // bottom of what you can see, and that's held while the message lands (followHold).
+  // bottom of what you can see. Either way the card is held there (focusHold) until you move.
   private followJump(id: string, reply = false) {
-    this.followHold = undefined;
     const el = this.shadowRoot?.querySelector<HTMLElement>(`main > #card-${CSS.escape(id)}:not([data-ghost])`);
     if (!el) { rec('follow', { card: id, skipped: 'not shown' }); return; }
     const inset = this.topInset(), room = innerHeight - inset, r = el.getBoundingClientRect();
@@ -1466,11 +1481,8 @@ class TopicBoard extends LitElement {
     scrollTo({ top: y, behavior: 'instant' });
     // Everything moved on screen by the jump, not by the change being drawn: nothing glides for it (glide compares).
     for (const [k, v] of this.tops) this.tops.set(k, v - (scrollY - from));
-    if (reply) { this.followHold = { id, since: performance.now() }; this.anchor = this.followAnchor(); }
-    else {
-      const head = el.querySelector<HTMLElement>('[data-sec="head"]');
-      this.anchor = { id, key: head ? 'head' : undefined, edge: 'top', at: (head ?? el).getBoundingClientRect().top };
-    }
+    this.focusHold = { id, edge: reply ? 'bottom' : 'top', since: performance.now() };
+    this.anchor = this.focusAnchor();
     this.heldAtY = scrollY;
     rec('follow', { card: id, reply, from: Math.round(from), y: Math.round(scrollY), h: Math.round(h), tall: h > room });
   }
@@ -1923,7 +1935,7 @@ class TopicBoard extends LitElement {
   }
 
   clickLock(cardId: string, e: PointerEvent) {
-    this.followHold = undefined; // a click of yours ends holding the card Decker is replying on
+    this.focusHold = undefined; // a click of yours ends holding the card Decker focused
     if ((e.target as Element).closest?.('.title-hit')) return; // folding isn't looking at it
     // A click holds a card in place only while the teeth show you where the hold is (Settings); without
     // them a lock you can't see is just confusing. Hovering and typing still hold.
@@ -2616,16 +2628,18 @@ class TopicBoard extends LitElement {
     :is(main, .peek-main).undim > .card.busy:not(.proposed), :is(main, .peek-main).undim > .card.summarizing { background-color: var(--card-tint, var(--card)); border-color: var(--line); outline: 1.5px dashed var(--muted); outline-offset: 3px; }
     :is(main, .peek-main).undim > .card.busy:not(.proposed) > *, :is(main, .peek-main).undim > .card.summarizing > * { opacity: 1; }
     /* Decker is talking about this card (focusLines): a bar down each side, the card's full height, a rounded
-       rectangle with the card's own corners (20px wide carries its 10px radius), in the card's own colour at full strength (never dimmed with a busy
+       rectangle with the card's own corners (20px wide carries its 10px radius), in the card's own colour and border at full strength (never dimmed with a busy
        card: opacity is what dims its contents; they fade out by colour). They rest --bar-gap off the card, outside
        the scroll-lock teeth (which reach 10px out) and the eye's outline, and close in from further out (focusUpdated).
        The span spans both bars; each bar is a pseudo-element. */
     .card > .focus-lines { --bar-w: 20px; --bar-gap: 14px; position: absolute; top: -1.5px; bottom: -1.5px; pointer-events: none;
       left: calc(-1.5px - var(--bar-gap) - var(--bar-w)); right: calc(-1.5px - var(--bar-gap) - var(--bar-w)); opacity: 1 !important; }
     .card > .focus-lines::before, .card > .focus-lines::after { content: ''; position: absolute; top: 0; bottom: 0; width: var(--bar-w);
-      border-radius: 10px; background-color: var(--card-tint, var(--card)); transition: background-color .6s; }
+      border-radius: 10px; box-sizing: border-box; border: 1.5px solid var(--line); background-color: var(--card-tint, var(--card));
+      transition: background-color .6s, border-color .6s; }
+    .card.turn > .focus-lines::before, .card.turn > .focus-lines::after { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); } /* the card's own border */
     .card > .focus-lines::before { left: 0; } .card > .focus-lines::after { right: 0; }
-    .card > .focus-lines.fading::before, .card > .focus-lines.fading::after { background-color: transparent; }
+    .card > .focus-lines.fading::before, .card > .focus-lines.fading::after { background-color: transparent; border-color: transparent; }
     /* Focused (hovered or typed in): a column of triangles down each side, pointing in. */
     .card { position: relative; }
     .card.selected { z-index: 3; } /* gliding cards pass behind the one you're on */

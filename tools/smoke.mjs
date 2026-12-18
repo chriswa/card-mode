@@ -27,7 +27,7 @@ process.stdout.write(fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '');
 // Decker runs unless muted; muted here (it gets its own board at the end), and never near the real Voice Operator.
 fs.writeFileSync(path.join(DATA, 'config.json'), JSON.stringify({ deckerMuted: true }));
 const NO_VOICEOP = { VOICEOP_DISCOVERY: path.join(DATA, 'no-voice-operator.json'), DECKER_MODEL_CMD: '/usr/bin/false' };
-const env = { ...process.env, ...NO_VOICEOP, BOARD_PORT: String(PORT), BOARD_DATA: DATA, CLAUDE_SESSION_ID: '', CLAUDE_CODE_SESSION_ID: '', BOARD_ASKING_LAPSE_MS: '1500', BOARD_SNOOZE_CHECK_MS: '300', BOARD_NAME_CMD: path.join(DATA, 'namer'), BOARD_ICON_CMD: path.join(DATA, 'iconer') }; // several test agents from one session: no renames
+const env = { ...process.env, ...NO_VOICEOP, BOARD_PORT: String(PORT), BOARD_DATA: DATA, CLAUDE_SESSION_ID: '', CLAUDE_CODE_SESSION_ID: '', BOARD_ASKING_LAPSE_MS: '1500', BOARD_AUTO_COMPACT_BACKOFF_MS: '1200', BOARD_SNOOZE_CHECK_MS: '300', BOARD_NAME_CMD: path.join(DATA, 'namer'), BOARD_ICON_CMD: path.join(DATA, 'iconer') }; // several test agents from one session: no renames
 const base = `http://127.0.0.1:${PORT}`;
 let failures = 0;
 const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); if (!cond) failures++; };
@@ -262,6 +262,63 @@ try {
   await post('/api/user/compact/alice', { cancel: true });
   ok((await pollCompact('alice')) === null && !('compact' in (await state()).agents.alice), 'a queued compact can be cancelled');
   ok((await (await post('/api/agent/compact', { agent: 'alice', id: third.id, done: true })).json()).stale === true, "a cancelled request's late report changes nothing");
+
+  // Per-agent settings (AGENT_SETTINGS): one table drives the agent's Settings… and Settings → New agents' defaults
+  { const st = await (await fetch(base + '/api/settings', authed())).json();
+    const ace = st.agentDefaults?.find((x) => x.key === 'autoCompactEarly');
+    ok(ace && ace.value === 0 && ace.choices[0][0] === 0 && ace.choices.some(([v]) => v === 100000) && ace.choices.length === 10 && ace.help,
+      'Settings lists every agent setting as a New agents default (Auto-compact early: off, 900k…100k)');
+    const table = (await state()).agentSettings;
+    ok(table?.length === st.agentDefaults.length && table[0].key === 'autoCompactEarly' && !('value' in table[0]), '…and the page state carries the same table, for the per-agent modal'); }
+  ok((await state()).agents.alice.settings?.autoCompactEarly === 0, 'an agent took the defaults as they were when it joined (off)');
+  ok((await post('/api/settings', { agentDefault: 'autoCompactEarly', value: 123 })).status === 400, 'a default that is not one of the choices is refused');
+  ok((await post('/api/settings', { agentDefault: 'nope', value: 0 })).status === 400, '…and an unknown agent setting');
+  ok((await post('/api/settings', { agentDefault: 'autoCompactEarly', value: 500000 })).status === 200, 'the user sets a default for new agents');
+  ok(JSON.parse(fs.readFileSync(path.join(DATA, 'config.json'), 'utf8')).agentDefaults?.autoCompactEarly === 500000, '…kept in config.json');
+  ok((await (await fetch(base + '/api/settings', authed())).json()).agentDefaults.find((x) => x.key === 'autoCompactEarly').value === 500000, '…and shown as the default');
+  board('newbie', 'register', '--name', 'Newbie');
+  ok((await state()).agents.newbie.settings?.autoCompactEarly === 500000, 'a new agent takes the defaults when it first registers');
+  ok((await state()).agents.alice.settings.autoCompactEarly === 0, '…an agent already there is untouched');
+  await post('/api/settings', { agentDefault: 'autoCompactEarly', value: 0 });
+  board('newbie', 'register', '--name', 'Newbie');
+  ok((await state()).agents.newbie.settings?.autoCompactEarly === 500000, 'changing the default later never touches an agent that has joined, even when it registers again');
+  ok((await fetch(base + '/api/user/agentSettings/newbie', { method: 'POST', body: '{"key":"autoCompactEarly","value":0}' })).status === 401, "setting an agent's own value needs the token");
+  ok((await post('/api/user/agentSettings/nobody', { key: 'autoCompactEarly', value: 0 })).status === 404, '…and a known agent');
+  ok((await post('/api/user/agentSettings/newbie', { key: 'autoCompactEarly', value: 'big' })).status === 400, '…and one of the choices');
+  ok((await post('/api/user/agentSettings/newbie', { key: 'nope', value: 0 })).status === 400, '…and a known setting');
+  ok((await post('/api/user/agentSettings/alice', { key: 'autoCompactEarly', value: 200000 })).status === 200, "the user sets one agent's own value");
+  ok((await state()).agents.alice.settings?.autoCompactEarly === 200000 && (await state()).agents.newbie.settings.autoCompactEarly === 500000, '…only that agent changes');
+  ok(JSON.parse(fs.readFileSync(path.join(DATA, 'board.json'), 'utf8')).agents.alice.settings?.autoCompactEarly === 200000, '…kept in board.json (survives a restart)');
+
+  // Auto-compact early: decided when the hooks module reports the size after a turn; the same compact path as the button
+  { const report = async (tokens) => (await post('/api/agent/context', { agent: 'alice', tokens })).json();
+    let r = await report(150000);
+    ok(r.autoCompactEarly === 200000 && r.compactQueued === false && (await pollCompact('alice')) === null, "the context report hands the agent's side its threshold; under it, nothing queued");
+    r = await report(210000);
+    const auto = await pollCompact('alice');
+    ok(r.compactQueued === true && auto?.id && (await state()).agents.alice.compact === 'queued', 'past it: a compact is queued, the response says so (the hooks module takes it at once)');
+    ok((await report(220000)).compactQueued === true && (await pollCompact('alice')).id === auto.id, '…and a second report queues no second one');
+    await post('/api/agent/compact', { agent: 'alice', id: auto.id, phase: 'started' });
+    ok((await state()).agents.alice.compact === 'compacting', '…started: shown as compacting, like the button');
+    await post('/api/agent/compact', { agent: 'alice', id: auto.id, done: true, tokens: 205000 });
+    ok((await state()).agents.alice.context === 205000 && (await pollCompact('alice')) === null, 'a compact that leaves it above the threshold is not asked for again at once');
+    ok((await report(230000)).compactQueued === false, '…nor on the next turn (no loop)');
+    await report(40000);
+    r = await report(250000);
+    ok(r.compactQueued === true, 'once it has dropped under and risen past again, it compacts again');
+    const second = await pollCompact('alice');
+    await post('/api/agent/compact', { agent: 'alice', id: second.id, error: 'boom' });
+    ok((await state()).agents.alice.compactError === 'boom', 'an auto compact that fails shows its error, as the button\'s does');
+    ok((await report(260000)).compactQueued === false, '…and backs off: not asked for again right away');
+    await new Promise((res) => setTimeout(res, 1300));
+    r = await report(260000);
+    ok(r.compactQueued === true, '…but is, after the back-off');
+    await post('/api/user/compact/alice', { cancel: true });
+    ok((await report(270000)).compactQueued === false, 'one the user called off is not asked for again until it drops under');
+    await post('/api/user/agentSettings/alice', { key: 'autoCompactEarly', value: 0 });
+    ok((await report(900000)).autoCompactEarly === 0 && (await pollCompact('alice')) === null, 'off: never auto-compacted');
+    const log = fs.readFileSync(path.join(DATA, 'events.log'), 'utf8');
+    ok(/auto-compact asked for alice: 210k tokens, past its 200k/.test(log) && /auto-compact for alice done \(205000 tokens\)/.test(log) && /auto-compact for alice failed: boom/.test(log), 'events.log notes auto-compactions'); }
 
   // A newly registered agent isn't forgotten before it has made a card or listened (the board may have been up for hours).
   board('fresh', 'register', '--name', 'Fresh');

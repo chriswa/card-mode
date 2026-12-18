@@ -54,6 +54,21 @@ delete config.decker; delete config.follow;
 const isChoice = (key, v) => SETTINGS[key].choices.some(([c]) => c === v);
 const settingValue = (key) => SETTINGS[key].kind === 'agent' ? (typeof config[key] === 'string' ? config[key] : null)
   : SETTINGS[key].kind === 'choice' ? (isChoice(key, config[key]) ? config[key] : SETTINGS[key].default) : config[key] === true;
+// Per-agent settings. Each entry is BOTH a row in an agent's own Settings… (its ⋯ menu in the filter list) and a
+// default under Settings → New agents (config.json `agentDefaults`), copied into an agent when it first registers;
+// changing a default never touches agents already on the board. Adding an entry here is all it takes: no second
+// place to edit. Like a `kind: 'choice'` setting: `choices` ([value, label, tip]), `default` until set, and `help`
+// (shown under it). Values are kept on the agent in board.json (`settings`).
+const AGENT_SETTINGS = {
+  autoCompactEarly: { label: 'Auto-compact early', kind: 'choice', default: 0,
+    choices: [[0, 'Off — Claude Code decides', 'Only Claude Code\'s own auto-compact'],
+      ...[9, 8, 7, 6, 5, 4, 3, 2, 1].map((n) => [n * 100000, `${n * 100}k`, `Compact once its context passes ${n * 100}k tokens`])],
+    help: 'Card Mode compacts this agent once its context passes the number (checked after each turn); Claude Code\'s own auto-compact still applies at its usual point.' },
+};
+const isAgentChoice = (key, v) => Object.hasOwn(AGENT_SETTINGS, key) && AGENT_SETTINGS[key].choices.some(([c]) => c === v);
+const agentDefault = (key) => (isAgentChoice(key, config.agentDefaults?.[key]) ? config.agentDefaults[key] : AGENT_SETTINGS[key].default);
+const agentDefaults = () => Object.fromEntries(Object.keys(AGENT_SETTINGS).map((key) => [key, agentDefault(key)]));
+const agentSettingsTable = (value) => Object.entries(AGENT_SETTINGS).map(([key, s]) => ({ key, ...s, ...(value ? { value: value(key) } : {}) }));
 const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude-plugin', 'plugin.json'), 'utf8')).version;
 // Running as the login service (launchd sets this in the service's environment).
 const AS_SERVICE = process.env.CARD_MODE_SERVICE === '1';
@@ -112,6 +127,8 @@ const id = (p) => `${p}${state.seq++}`;
 const now = () => new Date().toISOString();
 const agentKey = (name) => String(name || '').toLowerCase().replace(/[^a-z0-9-]/g, '');
 const card = (cid) => state.cards.find((c) => c.id === cid);
+// An agent's own value of a per-agent setting (AGENT_SETTINGS); agents from before it have the table's default.
+const agentSetting = (k, key) => { const v = state.agents[k]?.settings?.[key]; return isAgentChoice(key, v) ? v : AGENT_SETTINGS[key].default; };
 
 // What the browser sees. `order` is the order the user is reading in; it changes only when the
 // user takes "new cards" or "reorder".
@@ -132,6 +149,7 @@ function publicState() {
   return { cards: state.cards.filter((c) => !c.dismissed), order: state.order, dismissed, agents: agentsOut, projects: state.projects ?? {}, filterOrder: state.filterOrder ?? { projects: [], agents: {} }, home: os.homedir(),
     settings: { cardIcons: config.cardIcons === true, teeth: config.teeth === true, bugAgent: settingValue('bugAgent'), deckerMuted: config.deckerMuted === true, followOff: config.followOff === true },
     deckerAway: deckerAway(),
+    agentSettings: agentSettingsTable(),
     stamping: [...drawing],
     projectIcons: [...iconing],
     ...(deckerFocus && Date.now() - deckerFocus.at < FOCUS_MS ? { deckerFocus: { card: deckerFocus.card, at: new Date(deckerFocus.at).toISOString(),
@@ -277,6 +295,32 @@ let deckerFocus = null; // { card, since (ms), at (ms), intent }
 const FOCUS_INTENTS = ['mention', 'reply', 'dismiss'];
 const FOCUS_MS = 5 * 60000;
 const liveOf = (k) => live.get(k) ?? live.set(k, { polls: 0, seen: STARTED, acted: STARTED }).get(k);
+// A compact for agent k, queued until its session's hooks module takes it (GET /api/agent/compact): the compact
+// button's (/api/user/compact) and Auto-compact early's alike. `auto`: Auto-compact early asked.
+function queueCompact(k, why, auto = false) {
+  const l = liveOf(k);
+  l.compact = { id: id('x'), at: Date.now(), phase: 'queued', ...(auto ? { auto: true } : {}) };
+  delete l.compactError;
+  note(why);
+  broadcast();
+}
+// Auto-compact early (the agent's `autoCompactEarly`): decided when the session reports its size after each main
+// turn (/api/agent/context; the hooks module then takes it at once, between turns). Loop guards, in memory:
+// `autoSpent` once it has asked, until a report at or under the threshold (a compact that leaves it above, or one
+// the user called off, isn't asked for again); a failed or abandoned auto compact backs off for AUTO_BACKOFF_MS.
+const AUTO_BACKOFF_MS = Number(process.env.BOARD_AUTO_COMPACT_BACKOFF_MS || 10 * 60000);
+function autoCompact(k, tokens) {
+  const limit = agentSetting(k, 'autoCompactEarly'), l = liveOf(k);
+  if (!limit || tokens <= limit) { delete l.autoSpent; return; }
+  if (l.autoSpent || l.compact || Date.now() < (l.autoBackoff ?? 0)) return;
+  l.autoSpent = true;
+  queueCompact(k, `auto-compact asked for ${k}: ${Math.round(tokens / 1000)}k tokens, past its ${limit / 1000}k`, true);
+}
+// A compact ended without compacting (an error, or given up on): an auto one backs off before asking again.
+function compactFailed(l) {
+  if (l.compact?.auto) { l.autoBackoff = Date.now() + AUTO_BACKOFF_MS; delete l.autoSpent; }
+  delete l.compact;
+}
 const asking = (k) => { const a = live.get(k)?.asking; return !!a && Date.now() - a.heard < ASKING_LAPSE_MS; };
 function agentStatus(k) {
   const l = liveOf(k), t = Date.now();
@@ -337,7 +381,7 @@ setInterval(() => {
     if (l.compact && t - l.compact.at > 10 * 60000) {
       l.compactError = { text: l.compact.phase === 'queued' ? 'its session never picked the request up' : 'its session never said how it went', at: t };
       note(`compact for ${k} gave up: ${l.compactError.text}`);
-      delete l.compact; expired = true;
+      compactFailed(l); expired = true;
     }
     if (l.compactError && t - l.compactError.at > 2 * 60000) { delete l.compactError; expired = true; }
     if (l.asking && t - l.asking.heard >= ASKING_LAPSE_MS) { note(`${k} stopped asking for permission (not heard for ${Math.round((t - l.asking.heard) / 1000)}s)`); delete l.asking; expired = true; }
@@ -962,10 +1006,21 @@ const server = http.createServer(async (req, res) => {
     // The Settings panel.
     if (url.pathname === '/api/settings' && req.method === 'GET') {
       return json(res, 200, { settings: Object.entries(SETTINGS).map(([key, s]) => ({ key, ...s, value: settingValue(key) })),
+        agentDefaults: agentSettingsTable(agentDefault),
         service: AS_SERVICE, serviceInstalled: fs.existsSync(PLIST), platform: process.platform });
     }
     if (url.pathname === '/api/settings' && req.method === 'POST') {
       const b = await body(req);
+      // `agentDefault`: a per-agent setting's default for agents that join from now on (AGENT_SETTINGS).
+      if (b.agentDefault !== undefined) {
+        if (!Object.hasOwn(AGENT_SETTINGS, b.agentDefault)) return json(res, 400, { error: 'unknown agent setting' });
+        if (!isAgentChoice(b.agentDefault, b.value)) return json(res, 400, { error: 'bad value' });
+        config.agentDefaults = { ...config.agentDefaults, [b.agentDefault]: b.value };
+        note(`new agents' ${b.agentDefault} = ${JSON.stringify(b.value)} (from the page)`);
+        fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 1) + '\n');
+        json(res, 200, {});
+        return changed();
+      }
       if (!Object.hasOwn(SETTINGS, b.key)) return json(res, 400, { error: 'unknown setting' });
       const kind = SETTINGS[b.key].kind;
       if (kind === 'agent' ? b.value !== null && typeof b.value !== 'string' : kind === 'choice' ? !isChoice(b.key, b.value) : typeof b.value !== 'boolean') return json(res, 400, { error: 'bad value' });
@@ -1065,6 +1120,19 @@ const server = http.createServer(async (req, res) => {
         changed();
         return json(res, 200, {});
       }
+      // One of an agent's own settings (AGENT_SETTINGS), from its Settings… in the ⋯ menu.
+      if (parts[2] === 'agentSettings') {
+        const k = parts[3];
+        if (!k || !Object.hasOwn(state.agents, k)) return json(res, 404, { error: 'unknown agent' });
+        if (!Object.hasOwn(AGENT_SETTINGS, b.key)) return json(res, 400, { error: 'unknown agent setting' });
+        if (!isAgentChoice(b.key, b.value)) return json(res, 400, { error: 'bad value' });
+        state.agents[k].settings = { ...state.agents[k].settings, [b.key]: b.value };
+        const l = liveOf(k);
+        if (b.key === 'autoCompactEarly') { delete l.autoSpent; delete l.autoBackoff; } // a new threshold starts afresh
+        note(`${k}'s ${b.key} = ${JSON.stringify(b.value)} (from the page)`);
+        changed();
+        return json(res, 200, {});
+      }
       // Compact an agent's session (like typing /compact there): queued here until the session's hooks module,
       // which polls between turns, takes it (/api/agent/compact). `cancel` drops one not yet taken.
       if (parts[2] === 'compact') {
@@ -1076,7 +1144,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 200, {});
         }
         if (agentStatus(k) === 'disconnected') return json(res, 400, { error: 'that agent is disconnected' });
-        if (!l.compact) { l.compact = { id: id('x'), at: Date.now(), phase: 'queued' }; delete l.compactError; note(`compact asked for ${k}`); broadcast(); }
+        if (!l.compact) queueCompact(k, `compact asked for ${k}`);
         return json(res, 200, { id: l.compact.id });
       }
       // Kill an agent the board started (its session is in the spawner's registry): the spawner ends the session
@@ -1269,12 +1337,15 @@ const server = http.createServer(async (req, res) => {
         if (state.agents[from].context && !state.agents[key]) state.agents[key] = { context: state.agents[from].context };
         if (b.project === undefined && !project) project = state.agents[from].project;
         if (state.agents[from].cwd && !state.agents[key]?.cwd) state.agents[key] = { ...state.agents[key], cwd: state.agents[from].cwd };
+        if (state.agents[from].settings && !state.agents[key]?.settings) state.agents[key] = { ...state.agents[key], settings: state.agents[from].settings };
         note(`renamed agent ${from} to ${key}`);
         delete state.agents[from];
       }
       const prev = state.agents[key];
       state.agents[key] = { key, name: b.name, color: b.color || 'blue', icon: !!b.icon || movedIcon || !!prev?.icon,
-        ...(project ? { project } : {}), ...(prev?.context ? { context: prev.context } : {}), ...(prev?.cwd ? { cwd: prev.cwd } : {}), ...((session ?? prev?.session) ? { session: session ?? prev.session } : {}) }; // a re-register without one keeps the known session (Fork needs it)
+        ...(project ? { project } : {}), ...(prev?.context ? { context: prev.context } : {}), ...(prev?.cwd ? { cwd: prev.cwd } : {}), ...((session ?? prev?.session) ? { session: session ?? prev.session } : {}), // a re-register without one keeps the known session (Fork needs it)
+        // Its own settings: kept (a rename's too); a new agent takes Settings → New agents' defaults as they are now.
+        ...(prev?.settings ? { settings: prev.settings } : prev || from ? {} : { settings: agentDefaults() }) };
       // Registering is a sign of life: a new agent must not count as quiet since the board started (it would be
       // forgotten within seconds, before it has made a card or started listening).
       { const l = liveOf(key); l.seen = l.acted = Date.now(); delete l.left; }
@@ -1317,10 +1388,10 @@ const server = http.createServer(async (req, res) => {
       if (!l.compact || l.compact.id !== b.id) return json(res, 200, { stale: true }); // cancelled, or given up on
       if (b.phase === 'started') l.compact.phase = 'compacting';
       else {
-        delete l.compact;
-        if (b.error) { l.compactError = { text: String(b.error).slice(0, 300), at: Date.now() }; note(`compact for ${b.agent} failed: ${l.compactError.text}`); }
-        else note(`compact for ${b.agent} done${Number.isFinite(b.tokens) ? ` (${Math.round(b.tokens)} tokens)` : ''}`);
-        if (Number.isFinite(b.tokens) && b.tokens >= 0) { l.context = Math.round(b.tokens); state.agents[b.agent].context = l.context; save(); }
+        const auto = l.compact.auto ? 'auto-' : '';
+        if (b.error) { l.compactError = { text: String(b.error).slice(0, 300), at: Date.now() }; note(`${auto}compact for ${b.agent} failed: ${l.compactError.text}`); compactFailed(l); }
+        else { delete l.compact; note(`${auto}compact for ${b.agent} done${Number.isFinite(b.tokens) ? ` (${Math.round(b.tokens)} tokens)` : ''}`); }
+        if (Number.isFinite(b.tokens) && b.tokens >= 0) { l.context = Math.round(b.tokens); state.agents[b.agent].context = l.context; save(); autoCompact(b.agent, l.context); }
       }
       broadcast();
       return json(res, 200, {});
@@ -1342,7 +1413,9 @@ const server = http.createServer(async (req, res) => {
       if (b.cwd !== undefined && a.cwd !== b.cwd) { a.cwd = b.cwd; dirty = true; }
       if (a.cwd && a.project && !state.projects?.[a.project]?.dir) { state.projects ??= {}; state.projects[a.project] = { ...state.projects[a.project], name: a.project, dir: a.cwd }; dirty = true; }
       if (dirty) { save(); broadcast(); }
-      return json(res, 200, {});
+      if (hasTokens) autoCompact(b.agent, l.context);
+      // The agent's threshold (0: off), and whether a compact waits for it: the hooks module then takes it at once.
+      return json(res, 200, { autoCompactEarly: agentSetting(b.agent, 'autoCompactEarly'), compactQueued: !!l.compact });
     }
     // The agent's session is showing a prompt in its terminal that waits for the user (`asking: true`, with the
     // tool and a one-line summary), or no longer is (`asking: false`). From the hooks module, not the agent.
@@ -1427,7 +1500,7 @@ const server = http.createServer(async (req, res) => {
         const key = typeof b.agent === 'string' ? b.agent.toLowerCase().replace(/[^a-z0-9-]/g, '') : '';
         if (!key || !b.name) return json(res, 404, { error: 'unknown agent' });
         state.agents[key] = { key, name: String(b.name), color: b.color ? String(b.color) : 'blue', icon: fs.existsSync(path.join(ICONS, `${key}.png`)),
-          ...(b.project ? { project: String(b.project) } : {}) };
+          ...(b.project ? { project: String(b.project) } : {}), settings: agentDefaults() };
         k = key; recreated = true;
       }
       if (session) state.agents[k].session = session;

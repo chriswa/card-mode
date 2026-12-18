@@ -28,6 +28,9 @@ const FOCUS_BEAT_MS = Number(process.env.DECKER_FOCUS_BEAT_MS ?? 700); // focus,
 const RECAP = 10; // exchanges carried into a new session
 const LOOKUPS = new Set(['list_cards', 'read_card', 'list_agents', 'recall', 'current_time', 'next_card']);
 const ACTIONS = new Set(['reply', 'new_topic', 'dismiss', 'accept', 'set_priority', 'summarize', 'start_agent', 'skip', 'snooze', 'ask_agent']);
+// Names the model reaches for instead of the real ones (it has guessed these, and one wrong name sinks the whole reply).
+const ALIASES = { new_card: 'new_topic', start_card: 'new_topic', create_card: 'new_topic', start_topic: 'new_topic', create_topic: 'new_topic', new_card_for: 'new_topic',
+  reply_card: 'reply', reply_to_card: 'reply', answer_card: 'reply', answer: 'reply', respond: 'reply' };
 // Actions that move the card forward: done on the card being talked about (or with none being talked about), Decker
 // confirms and goes straight on to the next one in the queue.
 const PROGRESS = new Set(['reply', 'dismiss', 'skip', 'snooze', 'summarize']);
@@ -642,7 +645,9 @@ export function parseReply(text) {
   try { j = JSON.parse(s.slice(a, b + 1)); } catch (e) { return { error: `not JSON: ${e.message}` }; }
   const tools = j.tools ?? [], say = j.say ?? [];
   if (!Array.isArray(tools) || !Array.isArray(say)) return { error: '"tools" and "say" must be lists' };
+  for (const t of tools) if (t && typeof t.tool !== 'string' && typeof t.name === 'string' && (LOOKUPS.has(t.name) || ACTIONS.has(t.name) || ALIASES[t.name])) { t.tool = t.name; delete t.name; }
   if (tools.some((t) => !t || typeof t.tool !== 'string')) return { error: 'every tool needs a "tool" name' };
+  for (const t of tools) if (ALIASES[t.tool]) t.tool = ALIASES[t.tool];
   if (say.some((p) => !p || typeof p.text !== 'string')) return { error: 'every "say" part needs "text"' };
   return { tools, say };
 }
@@ -691,7 +696,7 @@ export function check({ tools, say }, { state, cards }) {
   const anyCard = (id) => cards.some((c) => c.id === id);
   const near = (id) => { const open = state.cards.map((c) => c.id); return open.length ? ` (open cards: ${open.slice(0, 12).join(', ')})` : ''; };
   for (const t of tools) {
-    if (!LOOKUPS.has(t.tool) && !ACTIONS.has(t.tool)) { bad.push(`there is no tool "${t.tool}"`); continue; }
+    if (!LOOKUPS.has(t.tool) && !ACTIONS.has(t.tool)) { bad.push(`there is no tool "${t.tool}" (the tools are: ${[...LOOKUPS, ...ACTIONS].join(', ')}; a new card is new_topic with "agent" and "text")`); continue; }
     if (['read_card', 'reply', 'dismiss', 'accept', 'set_priority', 'summarize'].includes(t.tool) && !anyCard(t.card)) bad.push(`no card "${t.card}"${near()}`);
     if (t.tool === 'new_topic' && !agent(t.agent)) bad.push(`no agent "${t.agent}" (agents: ${Object.keys(state.agents).join(', ')})`);
     if ((t.tool === 'reply' || t.tool === 'new_topic') && !String(t.text ?? '').trim()) bad.push(`${t.tool} needs "text"`);

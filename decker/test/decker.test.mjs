@@ -33,6 +33,13 @@ test('heardOf: cut at an offset, the word in progress marked', () => {
   assert.equal(heardOf(parts, 0).heard, '*INTERRUPTED*');
 });
 
+test('guessed tool names: aliases map to the real tools, unknown ones list the real names', () => {
+  const r = parseReply('{"tools":[{"tool":"start_card","agent":"a","text":"x"},{"tool":"reply_to_card","card":"c1","text":"y"},{"name":"list_cards"}],"say":[]}');
+  assert.deepEqual(r.tools.map((t) => t.tool), ['new_topic', 'reply', 'list_cards']);
+  const bad = check(parseReply('{"tools":[{"tool":"tell"}],"say":[]}'), { state: { agents: {}, cards: [] }, cards: [] });
+  assert.match(bad[0], /new_topic with "agent" and "text"/);
+});
+
 test('parseReply and check', () => {
   assert.ok(parseReply('nope').error);
   assert.ok(parseReply('{"tools": 3}').error);

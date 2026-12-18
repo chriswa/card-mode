@@ -727,6 +727,12 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
   const num = (k, d) => (process.env[k] !== undefined ? Number(process.env[k]) : d);
   const say = (msg) => console.log(`${new Date().toISOString()} ${msg}`);
   let speaker, VOICE;
+  // Started by the board: it shows why Decker can't be heard (its bar buttons grey out). "Can be heard" only once a
+  // fresh hands-free check agrees (pollNow, set below), so the page never flashes it between two reasons, as when
+  // Voice Operator connects with hands-free off.
+  let pollNow = async () => {};
+  const send = (reasons) => { if (process.connected) process.send({ away: reasons }, () => {}); };
+  const tellBoard = (reasons) => (reasons.length ? send(reasons) : pollNow().then(() => send([...decker.awayWhy.values()])));
   if (!text) {
     // One Decker per board: a second one (the board restarted and started another) leaves at once.
     const pidFile = path.join(files.dir, 'decker.pid');
@@ -746,8 +752,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
   const decker = new Decker({ board, files, voice: VOICE, model: makeModel({ dir: files.dir }), speaker: speaker ?? textSpeaker(),
     settleMs: num('DECKER_SETTLE_MS', 2000), quietMs: num('DECKER_QUIET_MS', 5000), reaskMs: num('DECKER_REASK_MS', 10 * 60000), startTimeoutMs: num('DECKER_START_TIMEOUT_MS', 180000), stackMs: num('DECKER_STACK_MS', 30 * 60000),
     onError: (e) => (text ? console.error(`decker: ${e.message}`) : say(`error: ${e.message}`)),
-    // Started by the board: it shows why Decker can't be heard (its bar buttons grey out).
-    onAway: (reasons) => { if (process.connected) process.send({ away: reasons }, () => {}); } });
+    onAway: (reasons) => tellBoard(reasons) });
   const cursor = files.cursor();
   // The cards' stances are kept with the place in the feed, so news missed while Decker was away still counts.
   if (cursor?.stances) for (const [k, v] of cursor.stances) decker.seen.set(k, v);
@@ -781,15 +786,15 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
     // restarting) is the hands-free connection's business, and an older Voice Operator without the field is ignored.
     const pollMs = num('DECKER_HANDS_FREE_POLL_MS', 3000);
     let handsFreeOff;
-    const poll = async () => {
+    pollNow = async () => {
       const sessions = (await request('/v1/status', { timeoutMs: 2000 }))?.body?.hands_free?.sessions;
       if (Array.isArray(sessions) && (sessions.length === 0) !== handsFreeOff) {
         handsFreeOff = sessions.length === 0;
         say(`hands-free ${handsFreeOff ? 'off: nobody listening' : 'on'}`);
         decker.setAway(handsFreeOff ? 'hands-free is off' : null, 'handsFree');
       }
-      setTimeout(poll, pollMs).unref?.();
     };
+    const poll = async () => { await pollNow(); setTimeout(poll, pollMs).unref?.(); };
     poll();
     say('Decker started: say "Operator, call Decker", or "Decker, …"');
   }

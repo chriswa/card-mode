@@ -595,6 +595,20 @@ console.log('started fake');
     await set2('deckerMuted', true);
     ok((await st2()).deckerAway === null, 'muted: no away reason (nothing to hear)');
     ok(await until(() => !fs.existsSync(path.join(D2, 'decker', 'decker.pid'))), '…and Decker is stopped');
+    // Every broadcast from unmuting on says Decker can't be heard (here it never can): none passes through "audible"
+    // before Decker reports, which would flash the bar's buttons bright.
+    const seen = [], ac = new AbortController();
+    const events = await fetch(`${b2}/api/events?t=${t2()}`, { signal: ac.signal });
+    (async () => { let buf = ''; try { for await (const chunk of events.body) { buf += Buffer.from(chunk).toString();
+      for (let i; (i = buf.indexOf('\n\n')) >= 0; buf = buf.slice(i + 2)) { const d = buf.slice(0, i).split('\n').find((l) => l.startsWith('data: ')); if (d) { try { const j = JSON.parse(d.slice(6)); if (j.settings) seen.push(j); } catch {} } } } } catch {} })();
+    await until(async () => seen.length > 0);
+    const from = seen.length;
+    await set2('deckerMuted', false);
+    ok(await until(async () => seen.slice(from).some((x) => x.deckerAway === "Voice Operator isn't running")), 'unmuted: Decker starts again and reports');
+    const after = seen.slice(from).filter((x) => x.settings.deckerMuted === false);
+    ok(after.length > 0 && after[0].deckerAway && after.every((x) => x.deckerAway), `…and the unmute broadcast already says it can't be heard ("${after[0]?.deckerAway}"), as does every one after`);
+    ac.abort();
+    await set2('deckerMuted', true);
     const cfg = JSON.parse(fs.readFileSync(path.join(D2, 'config.json'), 'utf8'));
     ok(cfg.deckerMuted === true && !('decker' in cfg) && !('follow' in cfg), 'the old keys leave the config file at its next write');
   } finally {

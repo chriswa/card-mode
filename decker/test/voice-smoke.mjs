@@ -121,6 +121,23 @@ try {
   await setting('deckerMuted', true);
   ok(await until(() => { try { process.kill(pid, 0); return false; } catch { return true; } }), 'muted: Decker stops');
   ok(fs.readFileSync(path.join(DATA, 'events.log'), 'utf8').includes('decker stopped (muted)'), '…and events.log says so');
+
+  // Unmuted with hands-free off: Voice Operator connects (speaker on) before the hands-free check, yet the page is
+  // never told Decker can be heard in between (the bar's buttons would flash bright).
+  vo.handsFree = [];
+  const seen = [], ac = new AbortController();
+  const events = await fetch(`http://127.0.0.1:${PORT}/api/events?t=${token()}`, { signal: ac.signal });
+  (async () => { let buf = ''; try { for await (const chunk of events.body) { buf += Buffer.from(chunk).toString();
+    for (let i; (i = buf.indexOf('\n\n')) >= 0; buf = buf.slice(i + 2)) { const d = buf.slice(0, i).split('\n').find((l) => l.startsWith('data: ')); if (d) { try { const j = JSON.parse(d.slice(6)); if (j.settings) seen.push(j); } catch {} } } } } catch {} })();
+  await until(() => seen.length > 0);
+  const from = seen.length, hellos = vo.hellos.length;
+  await setting('deckerMuted', false);
+  ok(await until(() => vo.hellos.length > hellos) && await awayIs('hands-free is off everywhere'), 'unmuted with hands-free off: Decker reconnects and says hands-free is off');
+  await sleep(500);
+  const unmuted = seen.slice(from).filter((x) => x.settings.deckerMuted === false);
+  ok(unmuted.length > 0 && unmuted.every((x) => x.deckerAway), `…never "can be heard" on the way (${unmuted.map((x) => JSON.stringify(x.deckerAway)).join(' → ')})`);
+  ac.abort();
+  await setting('deckerMuted', true);
 } finally {
   await setting('deckerMuted', true).catch(() => {});
   server.kill();

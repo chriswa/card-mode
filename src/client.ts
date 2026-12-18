@@ -1552,7 +1552,9 @@ class TopicBoard extends LitElement {
   private toggleSetting(key: 'followOff' | 'deckerMuted') {
     const on = !this.state.settings?.[key];
     rec(`${key}-toggle`, { on });
-    this.state = { ...this.state, settings: { cardIcons: false, ...this.state.settings, [key]: on } }; // at once; the server confirms
+    // At once; the server confirms. Unmuted, Decker isn't heard until it says so (else Follow flashes bright first).
+    this.state = { ...this.state, settings: { cardIcons: false, ...this.state.settings, [key]: on },
+      ...(key === 'deckerMuted' && !on ? { deckerAway: "it's starting" } : {}) };
     void fetch('/api/settings', { method: 'POST', headers: { 'content-type': 'application/json', 'x-card-mode-token': TOKEN }, body: JSON.stringify({ key, value: on }) });
   }
 
@@ -2879,7 +2881,7 @@ class TopicBoard extends LitElement {
     /* The logo is the Agents button (phone width; inert on desktop). Inverted, it's a solid silhouette of itself. */
     .logo-btn { flex: none; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; margin: -3px 0 -3px -3px;
       padding: 0; border: 0; border-radius: 7px; background: none; color: var(--fg); cursor: pointer; }
-    .logo-btn:hover { background: var(--card); }
+    @media (hover: hover) and (pointer: fine) { .logo-btn:hover { background: var(--card); } }
     .logo-solid { display: none; width: 26px; height: 26px; background: currentColor; -webkit-mask: url(/favicon.svg) center / contain no-repeat; mask: url(/favicon.svg) center / contain no-repeat; }
     .logo-btn.inverted { background: var(--fg); color: var(--bg); }
     .logo-btn.inverted .logo { display: none; }
@@ -2939,11 +2941,13 @@ class TopicBoard extends LitElement {
     .card[data-bite].selected.sticky::after { animation: bite-right .14s ease-in; }
     @keyframes bite-left { from { transform: translateX(-2.5px); } }
     @keyframes bite-right { from { transform: translateX(2.5px); } }
+    /* Hover looks only where there's a real pointer: on a touch screen a tap leaves :hover stuck. Every :hover rule
+       is wrapped in (hover: hover) and (pointer: fine). */
     /* Collapse all / expand all, in the top bar. */
     .fold-all { display: flex; gap: 2px; }
     .fold-all-btn { width: 32px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; cursor: pointer;
       color: var(--muted); display: flex; align-items: center; justify-content: center; }
-    .fold-all-btn:hover { color: var(--fg); background: var(--card); }
+    @media (hover: hover) and (pointer: fine) { .fold-all-btn:hover { color: var(--fg); background: var(--card); } }
     .fold-all-btn svg { width: 20px; height: 20px; }
     .fold-all-btn svg.bullhorn { width: 23px; height: 23px; }
     .fold-all-btn.gear .msym, .fold-all-btn .msym.bug, .fold-all-btn .msym.walk { font-size: 24px; }
@@ -2961,12 +2965,13 @@ class TopicBoard extends LitElement {
     .filter-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
     .chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 15px; font-size: 13px;
       border: 1px solid var(--line); background: none; color: var(--fg); cursor: pointer; }
-    .chip:hover { border-color: var(--muted); }
+    @media (hover: hover) and (pointer: fine) { .chip:hover { border-color: var(--muted); } }
     .chip.on { background: var(--fg); color: var(--bg); border-color: var(--fg); }
     /* An agent's chip wears its colour; chosen, it inverts like any chosen chip (text colour fill, page-colour text). */
     .agent-chip { background: var(--agent-bg); border-color: var(--agent-line); }
-    .agent-chip:hover { background: color-mix(in srgb, var(--agent-line) 40%, var(--agent-bg)); border-color: var(--agent-line); }
-    .agent-chip.on, .agent-chip.on:hover { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+    @media (hover: hover) and (pointer: fine) { .agent-chip:hover { background: color-mix(in srgb, var(--agent-line) 40%, var(--agent-bg)); border-color: var(--agent-line); } }
+    .agent-chip.on { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+    @media (hover: hover) and (pointer: fine) { .agent-chip.on:hover { background: var(--fg); color: var(--bg); border-color: var(--fg); } }
     .chip img { width: 18px; height: 18px; }
     /* An agent row's right end (filter list): started-elsewhere mark, context size, ⋯. */
     .row-end { margin-left: auto; padding-left: 6px; flex: none; display: inline-flex; align-items: center; gap: 4px; }
@@ -2978,12 +2983,13 @@ class TopicBoard extends LitElement {
     .more-act .slot-ctx { padding-right: 4px; }
     /* ⋯ is its own fixed round button at the slot's right edge, whatever width the size it covers. */
     .more-act .slot-dots { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 17px; visibility: hidden; }
-    .more-act.open .slot-ctx, .tree-row:hover .more-act .slot-ctx { visibility: hidden; }
-    .more-act.open .slot-dots, .tree-row:hover .more-act .slot-dots { visibility: visible; }
-    .more-act:hover .slot-dots, .more-act.open .slot-dots { background: var(--chip); color: var(--fg); }
-    @media (hover: none) {
-      .tree-row:hover .more-act:not(.open) .slot-ctx { visibility: visible; } /* a tap leaves :hover stuck: keep the size */
-      .tree-row:hover .more-act.has-ctx:not(.open) .slot-dots { visibility: hidden; }
+    .more-act.open .slot-ctx { visibility: hidden; }
+    @media (hover: hover) and (pointer: fine) { .tree-row:hover .more-act .slot-ctx { visibility: hidden; } }
+    .more-act.open .slot-dots { visibility: visible; }
+    @media (hover: hover) and (pointer: fine) { .tree-row:hover .more-act .slot-dots { visibility: visible; } }
+    .more-act.open .slot-dots { background: var(--chip); color: var(--fg); }
+    @media (hover: hover) and (pointer: fine) { .more-act:hover .slot-dots { background: var(--chip); color: var(--fg); } }
+    @media not all and (hover: hover) and (pointer: fine) {
       .more-act:not(.has-ctx) .slot-dots { visibility: visible; opacity: .55; }
     }
     .agents-screen .more-act { min-width: 42px; height: 34px; }
@@ -2993,18 +2999,19 @@ class TopicBoard extends LitElement {
     .agent-menu { position: fixed; z-index: 40; list-style: none; margin: 0; padding: 4px; min-width: 190px;
       background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.25); font-size: 13px; }
     .agent-menu li { display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 8px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
-    .agent-menu li:hover { background: var(--chip); }
+    @media (hover: hover) and (pointer: fine) { .agent-menu li:hover { background: var(--chip); } }
     .agent-menu li .msym { font-size: 18px; color: var(--muted); }
     .agent-menu li.off { opacity: .45; cursor: default; }
-    .agent-menu li.off:hover { background: none; }
+    @media (hover: hover) and (pointer: fine) { .agent-menu li.off:hover { background: none; } }
     @media (hover: none) { .agent-menu li { padding: 10px 12px 10px 10px; font-size: 15px; } }
     /* An agent's chip and its compact button (on hover/focus/picked, always on touch screens). */
     .agent-item { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; min-width: 0; }
     .chip-act { flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted);
       display: inline-grid; place-items: center; cursor: pointer; opacity: 0; }
     .chip-act .msym { font-size: 17px; }
-    .agent-item:hover .chip-act, .agent-item.on .chip-act, .chip-act:focus-visible { opacity: 1; }
-    .chip-act:hover { background: var(--chip); color: var(--fg); }
+    .agent-item.on .chip-act, .chip-act:focus-visible { opacity: 1; }
+    @media (hover: hover) and (pointer: fine) { .agent-item:hover .chip-act { opacity: 1; } }
+    @media (hover: hover) and (pointer: fine) { .chip-act:hover { background: var(--chip); color: var(--fg); } }
     .chip-act.new-card-act { opacity: 1; } /* always shown, not only on hover */
     .row-end .ctx.compacting { display: inline-grid; place-items: center; opacity: 1; }
     .row-end .ctx.compact-failed { display: inline-grid; place-items: center; }
@@ -3027,14 +3034,15 @@ class TopicBoard extends LitElement {
     .side-filters .all-row { width: 100%; display: flex; align-items: center; gap: 2px; }
     .side-filters .reorder-toggle { margin-left: auto; opacity: .55; } /* over the ⋯ buttons below */
     .side-filters.reordering .reorder-toggle { margin-right: 5px; } /* centred over the (wider) grips */
-    .side-filters .reorder-toggle:hover, .side-filters .reorder-toggle.on { opacity: 1; }
+    .side-filters .reorder-toggle.on { opacity: 1; }
+    @media (hover: hover) and (pointer: fine) { .side-filters .reorder-toggle:hover { opacity: 1; } }
     .side-filters .reorder-toggle.on { background: var(--fg); color: var(--bg); border-radius: 50%; }
     /* Reorder mode: bare chips, a grip at each row's right end; nothing filters. */
     .side-filters.reordering { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
     .side-filters.reordering .chip.all { opacity: .45; pointer-events: none; }
     .side-filters.reordering .chip:not(.new-agent) { cursor: grab; }
-    .side-filters.reordering .chip:hover { border-color: var(--line); }
-    .side-filters.reordering .agent-chip:hover { background: var(--agent-bg); border-color: var(--agent-line); }
+    @media (hover: hover) and (pointer: fine) { .side-filters.reordering .chip:hover { border-color: var(--line); } }
+    @media (hover: hover) and (pointer: fine) { .side-filters.reordering .agent-chip:hover { background: var(--agent-bg); border-color: var(--agent-line); } }
     .side-filters .pgroup-head { width: 100%; display: flex; align-items: center; }
     .side-filters .grip { margin-left: auto; flex: none; width: 34px; height: 30px; display: grid; place-items: center; color: var(--muted); cursor: grab; touch-action: none; }
     .agents-screen .side-filters .grip { width: 44px; height: 36px; }
@@ -3056,7 +3064,8 @@ class TopicBoard extends LitElement {
     .side-filters .tree-row.last::after { display: none; }
     .side-filters .agent-chip.off { opacity: .5; }
     /* An agent starting up (not registered yet): no colour of its own, dashed, dimmed, a spinner for its initial. */
-    .agent-chip.starting, .agent-chip.starting:hover { background: none; border: 1px dashed var(--muted); color: var(--muted); cursor: default; }
+    .agent-chip.starting { background: none; border: 1px dashed var(--muted); color: var(--muted); cursor: default; }
+    @media (hover: hover) and (pointer: fine) { .agent-chip.starting:hover { background: none; border: 1px dashed var(--muted); color: var(--muted); cursor: default; } }
     .agent-chip.starting .initial { background: none; color: var(--muted); display: inline-grid; place-items: center; }
     .agent-chip.starting .initial .msym { font-size: 15px; animation: stamp-spin 1.2s linear infinite; }
     .side-filters > .chip:not(.agent-chip, .all), .side-filters > .pgroup { margin-top: 7px; }
@@ -3106,7 +3115,7 @@ class TopicBoard extends LitElement {
     /* A card's stamp (setting cardIcons): top-right, in one ink whatever colours the SVG has. */
     .stamp-btn { flex: none; display: flex; align-items: center; justify-content: center; padding: 0;
       border: 0; border-radius: 6px; background: none; cursor: pointer; color: var(--muted); }
-    .stamp-btn:hover .stamp { background: var(--fg); }
+    @media (hover: hover) and (pointer: fine) { .stamp-btn:hover .stamp { background: var(--fg); } }
     .stamp-spin.still { animation: none; }
     .stamp-spin { display: flex; width: 20px; height: 20px; animation: stamp-spin 2.4s linear infinite; }
     @keyframes stamp-spin { to { transform: rotate(360deg); } }
@@ -3195,7 +3204,7 @@ class TopicBoard extends LitElement {
     .spawn-pick { border: 1px solid var(--line); background: none; color: var(--fg); border-radius: 999px; padding: 4px 10px; font: inherit; font-size: 13px; cursor: pointer; }
     .spawn-pick.on { background: var(--fg); color: var(--bg); border-color: var(--fg); }
     .spawn-sugg { border: 1px solid var(--line); background: none; color: var(--fg); border-radius: 999px; padding: 1px 8px; font: inherit; font-size: 12px; cursor: pointer; }
-    .spawn-sugg:hover { border-color: var(--muted); }
+    @media (hover: hover) and (pointer: fine) { .spawn-sugg:hover { border-color: var(--muted); } }
     .spawn-result { display: flex; align-items: flex-start; gap: 6px; font-size: 13px !important; overflow-wrap: anywhere; }
     .spawn-result .msym { margin-top: 1px; }
     .spawn-out { display: block; margin-top: 2px; color: var(--muted); font: 12px ui-monospace, Menlo, monospace; white-space: pre-wrap; }
@@ -3258,10 +3267,10 @@ class TopicBoard extends LitElement {
       background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.3); }
     .menu li { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 6px; cursor: pointer; background: var(--agent-bg); }
     .menu li + li { margin-top: 2px; }
-    .menu li:hover { background: color-mix(in srgb, var(--agent-line) 40%, var(--agent-bg)); }
-    .menu li.off:hover { background: var(--agent-bg); }
+    @media (hover: hover) and (pointer: fine) { .menu li:hover { background: color-mix(in srgb, var(--agent-line) 40%, var(--agent-bg)); } }
+    @media (hover: hover) and (pointer: fine) { .menu li.off:hover { background: var(--agent-bg); } }
     .menu li.none { color: var(--muted); background: none; }
-    .menu li.none:hover { background: var(--chip); }
+    @media (hover: hover) and (pointer: fine) { .menu li.none:hover { background: var(--chip); } }
     .starter-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
     .starter-head h2 { font-size: 15px; margin: 0; }
     .menu .project-badge, .pick .project-badge { margin: 0; width: 20px; height: 20px; }
@@ -3291,7 +3300,7 @@ class TopicBoard extends LitElement {
     .card { --btn-tonal: light-dark(color-mix(in srgb, var(--card-tint, var(--card)) 88%, #000), color-mix(in srgb, var(--card-tint, var(--card)) 62%, #000));
       --btn-tonal-hover: light-dark(color-mix(in srgb, var(--card-tint, var(--card)) 80%, #000), color-mix(in srgb, var(--card-tint, var(--card)) 80%, #fff)); }
     .corner { border: 0; background: var(--btn-tonal, var(--chip)); color: var(--fg); }
-    .corner:not(.danger):not(.update):hover, .reply button.quiet:not(.off):hover { background: var(--btn-tonal-hover, var(--chip)); }
+    @media (hover: hover) and (pointer: fine) { .corner:not(.danger):not(.update):hover, .reply button.quiet:not(.off):hover { background: var(--btn-tonal-hover, var(--chip)); } }
     .corner.update { border: 1px solid var(--accent); color: var(--accent); }
     .head { min-height: 32px; }
     /* Ready to dismiss: a hatched strip across the whole card, like a ticket stub — not a message. */
@@ -3347,7 +3356,7 @@ class TopicBoard extends LitElement {
        its label came out in body colour; give it the link colour, as a link. */
     .body-ui, .ask { --a2ui-color-primary: var(--accent); }
     .a2ui-button.a2ui-button-borderless { --_a2ui-text-color: var(--accent); }
-    .a2ui-button.a2ui-button-borderless:hover { text-decoration: underline; }
+    @media (hover: hover) and (pointer: fine) { .a2ui-button.a2ui-button-borderless:hover { text-decoration: underline; } }
     .ask { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }
     .waiting { font-size: 13px; color: var(--muted); margin: 6px 0; }
     .dots::before { content: '●'; animation: pulse 1.2s infinite; }
@@ -3416,7 +3425,7 @@ class TopicBoard extends LitElement {
       .filter-name .agent-badge img, .filter-name .agent-badge .initial { flex: none; }
       .filter-x { flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted);
         display: grid; place-items: center; cursor: pointer; }
-      .filter-x:hover { background: var(--card); color: var(--fg); }
+      @media (hover: hover) and (pointer: fine) { .filter-x:hover { background: var(--card); color: var(--fg); } }
       .filter-x .msym { font-size: 20px; }
       /* The Dismissed page says so: its name in the bar (in place of the board's), and every card on it has a
          thick dashed border (not the thin dashed busy-card outline). */

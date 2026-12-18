@@ -40,7 +40,12 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   its prompt, the owner's choice; it returns at once and the answer (or a time-out after 3 min, its process group killed)
   comes back as Decker's own news (`THE HELPER ANSWERS`); `DECKER_HELPER_CMD` stubs it. `add_project` posts
   `/api/user/addProject` with `strict`: the folder must look like a project and not be one already (the page's button
-  doesn't check). Expired snoozes are cleared by a server timer so the wake shows in the feed. Tests in `decker/test/`.
+  doesn't check). Expired snoozes are cleared by a server timer so the wake shows in the feed. Every tool the model can call is
+  one entry in `decker/tools.mjs` (fields, help, short line, aliases, check, run): the prompt's tool section, the
+  post-compaction REMINDER, `help` and usage errors come from it, so add tools there. Stopping Decker is a handshake
+  (`{prepareStop}` → it finishes its turn and speech, saves `decker/restart.json`, `{readyToStop}`; the next one replays
+  it): **agents deploying Decker changes must run `board decker restart`, never kill its process** (`board restart`
+  does the handshake too). Tests in `decker/test/`.
 - Data: `~/.card-mode/` (`board.json`, `token`, `config.json`, `server.log`,
   `events.log` (the board's own hard-to-see decisions: bug button shown/hidden and why,
   agents forgotten, settings changed; local time from `date +%z`), `icons`). `BOARD_DATA` / `BOARD_PORT` override.

@@ -355,6 +355,7 @@ const drafts = new Map<string, string>();
 type SpawnForm = { fork: string; name: string; busy?: boolean; error?: string; done?: string };
 // The Add project form: the explorer's path box as typed, the picked row (-1: none), the name (`named`: typed, else
 // the folder's), what the icon should show.
+type RenameForm = { key: string; name: string; busy?: boolean; error?: string };
 type AddProjectForm = { path: string; sel: number; name: string; named: boolean; icon: string; busy?: boolean; error?: string };
 type DirList = { path: string; shown: string; parent: string | null; dirs: string[]; error?: string }; // /api/dirs
 type PageMoment = { drafts: Record<string, string>; y: number; focus: { key: string; start: number; end: number } | null;
@@ -363,6 +364,7 @@ type PageMoment = { drafts: Record<string, string>; y: number; focus: { key: str
   compact?: string | null; // the compact confirmation open for this agent
   kill?: string | null; // the kill confirmation open for this agent
   agentSettings?: string | null; // this agent's Settings… open
+  rename?: RenameForm | null; // an agent's Rename… open, as typed so far
   reorder?: boolean; // the filter list in reorder mode
   spawn?: SpawnForm | null; // the fork form open, as filled in so far
   addProject?: AddProjectForm | null }; // the Add project form open, as filled in so far
@@ -377,7 +379,7 @@ function saveMoment() {
   const moment: PageMoment = { drafts: Object.fromEntries([...drafts].filter(([, v]) => v)), y: scrollY, focus, locked: b.locked_ ?? null,
     settings: b.settingsOpen ? { y: scrollY, boardY: b.boardY, qr: !!(b as unknown as { qrShown: boolean }).qrShown } : null, // Settings open (a board restart reloads the page): reopen it
     pages: { agents: b.agentsOpen, y: { ...b.pageY, [b.page()]: b.settingsOpen ? b.boardY : scrollY } },
-    compact: b.confirmCompact, kill: b.confirmKill, agentSettings: b.agentSettingsFor, reorder: b.reorder || undefined, spawn: (b as unknown as { spawnForm: SpawnForm | null }).spawnForm,
+    compact: b.confirmCompact, kill: b.confirmKill, agentSettings: b.agentSettingsFor, rename: (b as unknown as { renameForm: RenameForm | null }).renameForm, reorder: b.reorder || undefined, spawn: (b as unknown as { spawnForm: SpawnForm | null }).spawnForm,
     addProject: (b as unknown as { addProject: AddProjectForm | null }).addProject };
   try { sessionStorage.setItem('moment', JSON.stringify(moment)); } catch {}
 }
@@ -503,6 +505,7 @@ function afterReload(root: ShadowRoot) {
   if (saved.compact && board) (board as unknown as { confirmCompact: string | null }).confirmCompact = saved.compact;
   if (saved.kill && board) (board as unknown as { confirmKill: string | null }).confirmKill = saved.kill;
   if (saved.agentSettings && board) (board as unknown as { agentSettingsFor: string | null }).agentSettingsFor = saved.agentSettings;
+  if (saved.rename && board) (board as unknown as { renameForm: RenameForm | null }).renameForm = { ...saved.rename, busy: false };
   if (saved.reorder && board) (board as unknown as { reorder: boolean }).reorder = true;
   if (saved.spawn?.fork && board) (board as unknown as { spawnForm: SpawnForm | null }).spawnForm = { ...saved.spawn, busy: false };
   if (saved.addProject && board) { const b = board as unknown as { addProject: AddProjectForm | null; loadDirs(p: string): Promise<void>; apSplit(p: string): { base: string } };
@@ -552,7 +555,7 @@ function fit(ta: HTMLTextAreaElement) {
 }
 
 class TopicBoard extends LitElement {
-  static properties = { state: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, confirmCompact: { state: true }, confirmKill: { state: true }, agentSettingsFor: { state: true }, reorder: { state: true }, agentMenu: { state: true }, spawnForm: { state: true }, addProject: { state: true }, quickSpawning: { state: true }, qrShown: { state: true }, qrVia: { state: true }, undim: { state: true }, locked: { state: true }, settingsOpen: { state: true }, agentsOpen: { state: true }, peek: { state: true } };
+  static properties = { state: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, confirmCompact: { state: true }, confirmKill: { state: true }, agentSettingsFor: { state: true }, renameForm: { state: true }, reorder: { state: true }, agentMenu: { state: true }, spawnForm: { state: true }, addProject: { state: true }, quickSpawning: { state: true }, qrShown: { state: true }, qrVia: { state: true }, undim: { state: true }, locked: { state: true }, settingsOpen: { state: true }, agentsOpen: { state: true }, peek: { state: true } };
   // `declare`, not initialized fields: a class field would shadow Lit's reactive accessor.
   declare state: State;
   declare shown: Map<string, number>; // how many folded messages each card is showing
@@ -613,6 +616,7 @@ class TopicBoard extends LitElement {
     this.confirmCompact = null;
     this.confirmKill = null;
     this.agentSettingsFor = null;
+    this.renameForm = null;
     this.reorder = false;
     this.agentMenu = null;
     this.spawnForm = null;
@@ -703,7 +707,7 @@ class TopicBoard extends LitElement {
     addEventListener('scroll', unmenu, { passive: true });
     addEventListener('resize', unmenu, { passive: true });
     root.addEventListener('focusin', outside);
-    addEventListener('keydown', (e) => { if (e.key === 'Escape') { this.pickerOpen = false; this.confirmDelete = null; this.confirmCompact = null; this.confirmKill = null; this.agentSettingsFor = null; this.agentMenu = null; if (!this.spawnForm?.busy) this.spawnForm = null; if (!this.addProject?.busy) this.addProject = null; } });
+    addEventListener('keydown', (e) => { if (e.key === 'Escape') { this.pickerOpen = false; this.confirmDelete = null; this.confirmCompact = null; this.confirmKill = null; this.agentSettingsFor = null; if (!this.renameForm?.busy) this.renameForm = null; this.agentMenu = null; if (!this.spawnForm?.busy) this.spawnForm = null; if (!this.addProject?.busy) this.addProject = null; } });
     // The general rule: with nothing locked or being typed in, the hold follows the pointer. Cards and
     // sections do that through hovering; a closing gap (a dismissed card's ghost) has no hover of its own,
     // so moving over it re-aims the hold at the gap's point under the pointer, and moving off it hands the
@@ -1362,6 +1366,7 @@ class TopicBoard extends LitElement {
       ${this.compactModal()}
       ${this.killModal()}
       ${this.agentSettingsModal()}
+      ${this.renameModal()}
       ${this.agentMenuView()}
       ${this.spawnModal()}
       ${this.addProjectModal()}
@@ -1732,6 +1737,7 @@ class TopicBoard extends LitElement {
       { icon: 'compress', label: a.compact ? 'Compacting…' : 'Compact context…', why: gone ? `${a.name} is disconnected` : a.compact ? 'Already under way' : null,
         act: () => { this.confirmCompact = a.key; } },
       { icon: 'fork_right', label: 'Fork…', why: forkWhy, act: () => this.openSpawn(a.key) },
+      { icon: 'edit', label: 'Rename…', why: null, act: () => this.openRename(a.key) },
       { icon: 'tune', label: 'Settings…', why: null, act: () => { this.agentSettingsFor = a.key; } },
       ...(a.attach && desktop() ? [{ icon: 'terminal', label: 'Copy terminal command', why: null,
         act: () => void navigator.clipboard.writeText(a.attach!).then(() => toast(`Copied: ${a.attach}`), () => toast(a.attach!)) }] : []),
@@ -1769,6 +1775,63 @@ class TopicBoard extends LitElement {
         <div class="settings">${this.agentSettingRows(rows, (k, v) => void set(k, v))}</div>
         <div class="modal-buttons"><button class="quiet-pill" @click=${close}>Done</button></div>
       </div></div>`;
+  }
+  // Renaming an agent (Rename… in its ⋯ menu): the board moves its cards, icon and settings to the new name. The
+  // agent isn't asked: it's told, and its old key keeps working for its session. This browser's filter and new-card
+  // agent follow it to the new key.
+  declare renameForm: RenameForm | null;
+  openRename(key: string) {
+    const a = this.state.agents?.[key];
+    if (!a) return;
+    this.renameForm = { key, name: a.name };
+    rec('rename-open', { agent: key });
+    void this.updateComplete.then(() => { const i = this.shadowRoot?.querySelector<HTMLInputElement>('.rename-name'); i?.focus(); i?.select(); });
+  }
+  renameProblem(f: RenameForm) {
+    const name = f.name.trim(), key = name.toLowerCase().replace(/[^a-z0-9-]/g, '');
+    if (!name) return 'Type a name';
+    if (!/^[A-Za-z][A-Za-z0-9 _-]{0,29}$/.test(name)) return 'A name is letters, digits, spaces, - or _ (up to 30), starting with a letter';
+    const other = Object.values(this.state.agents ?? {}).find((x) => x.key !== f.key && (x.key === key || x.name.toLowerCase() === name.toLowerCase()));
+    return other ? `${other.name} is already another agent's name` : null;
+  }
+  async submitRename() {
+    const f = this.renameForm, a = this.state.agents?.[f?.key ?? ''];
+    if (!f || !a || f.busy || this.renameProblem(f)) return;
+    const name = f.name.trim();
+    if (name === a.name) { this.renameForm = null; return; }
+    this.renameForm = { ...f, busy: true, error: undefined };
+    rec('rename', { agent: f.key, name });
+    try {
+      const r = await post(`/api/user/renameAgent/${f.key}`, { name });
+      const j = await r.json().catch(() => ({})) as { key?: string; error?: string };
+      if (!r.ok || !j.key) { this.renameForm = { ...f, busy: false, error: j.error || `The board said ${r.status}` }; return; }
+      const to = j.key;
+      if (this.agentFilter === f.key) { this.agentFilter = to; try { localStorage.setItem('agentFilter', to); } catch {} }
+      if (this.starterAgent === f.key) { this.starterAgent = to; try { localStorage.setItem('starterAgent', to); } catch {} }
+      this.renameForm = null;
+    } catch (err) { this.renameForm = { ...f, busy: false, error: `Couldn't reach the board (${err instanceof Error ? err.message : err})` }; }
+  }
+  renameModal() {
+    const f = this.renameForm, a = this.state.agents?.[f?.key ?? ''];
+    const close = () => { if (!f?.busy) this.renameForm = null; };
+    if (!f) return nothing;
+    if (!a) { if (!f.busy) queueMicrotask(close); return nothing; }
+    const problem = this.renameProblem(f), error = f.error ?? (f.name.trim() ? problem : null);
+    const canGo = !f.busy && !problem;
+    return html`<div class="modal-back" @click=${close}>
+      <form class="modal spawn rename" role="dialog" aria-modal="true" aria-label=${`Rename ${a.name}`} @click=${(e: Event) => e.stopPropagation()}
+        @submit=${(e: Event) => { e.preventDefault(); void this.submitRename(); }}>
+        <h3>Rename ${a.name}</h3>
+        <label class="spawn-row"><span>Name</span>
+          <input class="rename-name" .value=${f.name} autocomplete="off" data-1p-ignore spellcheck="false" maxlength="30"
+            @input=${(e: Event) => { this.renameForm = { ...f, name: (e.target as HTMLInputElement).value, error: undefined }; }}></label>
+        ${error ? html`<p class="spawn-result bad"><span class="msym">error</span>${error}</p>` : nothing}
+        <p class="muted">${a.name} is told its new name; its old one keeps working for this session.</p>
+        <div class="modal-buttons">
+          <button type="button" class="quiet-pill" @click=${close}>Cancel</button>
+          <button type="submit" class="modal-go ${canGo ? '' : 'off'}" aria-disabled=${!canGo}>${f.busy ? 'Renaming…' : 'Save'}</button>
+        </div>
+      </form></div>`;
   }
   // Killing an agent the board started (the kill button on its filter chip, offered only for those): the spawner
   // ends its session for good (not revived after a reboot); its open cards are then a gone agent's.

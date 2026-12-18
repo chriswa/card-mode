@@ -114,6 +114,7 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   `mcp__*__request_access`, for their whole call; MCP elicitations). Repeated every 30s, lapses after 90s
   unheard. Status `asking` beats disconnected/unresponsive; the page draws a magenta hand by the agent and
   tints the phone's logo (the Agents button). Watched only: never answers or delays the prompt.
+- **Rename from the board** (⋯ → Rename…, `/api/user/renameAgent/<key>`, `board user rename`): moves everything as a self-rename does (`moveAgent`) and leaves the old key as an alias (`state.aliases`, `resolveAgent`) so the agent's session keeps working unaware, with a `renamed` event in its inbox; its session re-registering under the old name keeps the user's name.
 - **Compact from the board**: the button at an agent chip's end (modal confirm) posts
   `/api/user/compact/<agent>`; the server queues it in memory (`compact: queued|compacting` on the
   agent, `compactError` for 2 min, gives up after 10). The hooks module polls `GET /api/agent/compact`

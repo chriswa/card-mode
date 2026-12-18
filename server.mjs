@@ -663,7 +663,7 @@ function askClaude(prompt, tag, cmd) {
 
 // ---------- naming new agents ----------
 // An agent the board starts without a name gets one here, so names stay unique without the agent looking: Claude
-// picks one word that sounds like no name the board knows (Decker says them aloud): every agent in every project,
+// picks one word that sounds like no name the board knows (Decker says them aloud), opening like the project's name if it can: every agent in every project,
 // the spawner's sessions (spawned.json) and agents named on cards (so a recently forgotten one isn't reused).
 // Checked; asked once more; then the first free one of a fixed list. BOARD_NAME_CMD stands in for Claude (tests).
 const FALLBACK_NAMES = ['Juniper', 'Marlow', 'Tobias', 'Odessa', 'Kestrel', 'Ignatius', 'Delphine', 'Barnaby', 'Saffron', 'Lazarus', 'Winona', 'Fitzgerald'];
@@ -675,14 +675,17 @@ function namesInUse() {
   try { for (const e of JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'spawned.json'), 'utf8'))) if (e?.name) used.add(String(e.name).toLowerCase()); } catch {}
   return used;
 }
-async function pickName() {
+// `project`: the new agent's project (or its folder's name): the name should open with the same sound, so you can tell
+// from the name where it works (radio → Raiden).
+async function pickName(project = '') {
   const used = namesInUse();
   const free = (n) => /^[A-Z][a-z]{2,13}$/.test(n) && !used.has(n.toLowerCase());
   const tried = [];
   for (let i = 0; i < 2; i++) {
-    const prompt = 'Name a new AI coding agent. A voice assistant says these names aloud, so the new one must be easy to tell ' +
-      'apart by ear from every name already in use: not the same, and not sounding like, rhyming with or starting with ' +
-      `the same sound as any of these: ${[...used].sort().join(', ') || '(none yet)'}${tried.length ? `, ${tried.join(', ')}` : ''}. ` +
+    const prompt = 'Name a new AI coding agent. A voice assistant says these names aloud, so the new one must be different ' +
+      'from every name already in use and easy to tell apart from them by ear (not the same, not rhyming with one, not ' +
+      `one sound away): ${[...used].sort().join(', ') || '(none yet)'}${tried.length ? `, ${tried.join(', ')}` : ''}. ` +
+      (project ? `It works on the project "${project}": if you can, pick a name that starts with the same sound as the project's name (a project "radio" might get Raiden). ` : '') +
       'One word, two or three syllables, a person-like name of either gender, easy to say and spell. Reply with only the name.';
     const reply = await askClaude(prompt, 'card-mode-name', process.env.BOARD_NAME_CMD);
     const word = String(reply ?? '').trim().replace(/^["'*`]+|["'*`.!]+$/g, '');
@@ -1100,7 +1103,7 @@ const server = http.createServer(async (req, res) => {
           project ||= path.basename(dir);
         }
         const mode = settingValue('spawnMode') || undefined; // Settings → New agents' permission mode, for every spawn ('': Claude Code's own)
-        if (!name) name = await pickName(); // never left to the agent: the board knows every name in use
+        if (!name) name = await pickName(project || path.basename(dir || '')); // never left to the agent: the board knows every name in use
         const args = ['--dir', dir, ...(project ? ['--project', project] : []), ...(name ? ['--name', name] : []), ...(fork ? ['--fork', fork] : []), ...(mode ? ['--permission-mode', mode] : [])];
         const r = await runSpawner(args, dir);
         note(`spawn ${r.ok ? 'started' : 'failed'}: ${args.join(' ')}${r.ok ? (r.output ? ` (${r.output.split('\n')[0]})` : '') : `: ${r.error}`}`);

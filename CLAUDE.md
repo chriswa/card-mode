@@ -45,7 +45,12 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   post-compaction REMINDER, `help` and usage errors come from it, so add tools there. Stopping Decker is a handshake
   (`{prepareStop}` → it finishes its turn and speech, saves `decker/restart.json`, `{readyToStop}`; the next one replays
   it): **agents deploying Decker changes must run `board decker restart`, never kill its process** (`board restart`
-  does the handshake too). Tests in `decker/test/`.
+  does the handshake too). **What Decker is doing** shows on the bullhorn: its `state()` (decker.mjs; the states, their
+  exact conditions and precedence are the comment there) goes over IPC as `{state}` whenever it changes (sampled every
+  100ms); the server's `deckerState()` puts its own muted/off/stopping/starting/away first and sends `deckerState` in the
+  state; the page colours the bullhorn by it (`DECKER_STATES` in client.ts, `--ds-*` in index.html) with a held-news badge,
+  a tooltip that spells it out and a legend in Settings → Voice; `?deckerstate=<state>[:held]` fakes one to check the
+  look. Tests in `decker/test/`.
 - Data: `~/.card-mode/` (`board.json`, `token`, `config.json`, `server.log`,
   `events.log` (the board's own hard-to-see decisions: bug button shown/hidden and why,
   agents forgotten, settings changed; local time from `date +%z`), `icons`). `BOARD_DATA` / `BOARD_PORT` override.
@@ -214,7 +219,8 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   upward without leaving the screen; a fresh visit scrolls past it.
 - **No page colours**: every colour comes from an agent or a project. The
   page's `--accent` is a neutral grey; `themeStyle` sets each card's
-  `--accent` to its agent's colour.
+  `--accent` to its agent's colour. One deliberate exception, at the owner's ask: Decker's state
+  colours on its bullhorn (`--ds-*`).
 - **Card heights animate** (200ms) in our own rAF loop (`animateHeights`/`step`), not CSS,
   so `hold()` can re-correct the scroll lock every frame (your own scrolling mid-animation
   moves the hold point). The held card animates too; folding shrinks the card with its

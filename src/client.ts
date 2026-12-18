@@ -45,6 +45,7 @@ type State = { cards: Card[]; order: string[]; dismissed?: Card[]; agents?: Reco
   projects?: Record<string, { name: string; icon?: string; dir?: string }>; home?: string;
   settings?: { cardIcons: boolean; teeth?: boolean; bugAgent?: string | null; deckerMuted?: boolean; followOff?: boolean }; stamping?: string[]; projectIcons?: string[]; // projects whose icon an agent is drawing
   deckerAway?: string | null; // why Decker can't be heard (it's allowed but away, starting or stopped), else null
+  deckerState?: DeckerState; // what Decker is doing (server.mjs deckerState, decker.mjs state()): its bullhorn's colour
   deckerFocus?: { card: string; at: string; age: number; sinceAge: number; intent?: 'mention' | 'reply' | 'dismiss' }; // the card Decker is talking about (age, sinceAge: ms ago)
   starting?: { key: string; name: string; project?: string; at: string }[]; // agents the board just started, not yet registered
   filterOrder?: FilterOrder; // the filter list's order, as the user dragged it (shared by every browser)
@@ -168,6 +169,29 @@ const foldAllIcon = (expand: boolean) => svg`<svg viewBox="0 0 16 16" fill="none
 // Decker's bullhorn, filled: back cap, flared bell, rim and a slanted handle (our own drawing; it echoes the
 // bullhorn Voice Operator shows in the menu bar, but Apple's symbol itself can't ship here).
 const bullhornIcon = svg`<svg class="bullhorn" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7.5 7.6H5.2A3 3 0 0 0 2.2 10.6v2.4A3 3 0 0 0 5.2 16h2.3ZM8.6 7.6Q12.6 7 16.5 5v13.6q-3.9-2-7.9-2.6ZM19.15 3a1.6 1.6 0 0 1 1.6 1.6v14.8a1.6 1.6 0 0 1-3.2 0V4.6A1.6 1.6 0 0 1 19.15 3ZM5.5 16.9l4.3.2.5 2.6a1.3 1.3 0 0 1-1.28 1.55h-.32a1.5 1.5 0 0 1-1.36-.86Z"/></svg>`;
+
+// What Decker is doing, as its bullhorn shows it: a colour per state (an exception to "no page colours", at the
+// owner's ask; tokens --ds-* in index.html, for both themes) and, for colour-blind eyes, a mark: thinking breathes,
+// speaking throbs, the states that hold news (on a card, asking) have a bar under the bell, asking pulses a ring,
+// and the ones where it can't be heard are greyed. Server and Decker decide the state (precedence: decker.mjs state()).
+type DeckerState = { state: DeckerStateName; card?: string; agent?: string; held?: number; skipped?: number; stack?: number; detail?: string };
+type DeckerStateName = 'muted' | 'off' | 'starting' | 'stopping' | 'away' | 'listening' | 'speaking' | 'thinking' | 'asking' | 'on-card' | 'idle';
+const DECKER_STATES: [DeckerStateName, string, string][] = [ // state, name, what it means (the legend, and the tooltip's)
+  ['idle', 'Free', 'nothing in hand: news is told as it arrives, once you have been quiet a few seconds'],
+  ['listening', 'Listening', "you're talking to it (or just cut it off): it waits for your words"],
+  ['thinking', 'Thinking', 'a turn is running: the model, its lookups and actions'],
+  ['speaking', 'Speaking', "it's talking"],
+  ['asking', 'Waiting for your answer', 'its question holds the floor: nothing else comes in until you answer, or 15 seconds pass'],
+  ['on-card', 'On a card', 'other news is held until this card moves forward (a reply, dismiss, skip or snooze) or you say "next"'],
+  ['stopping', 'Stopping', 'the board asked it to stop (a restart): it finishes what it is doing and saves the rest for the next Decker'],
+  ['away', "Can't be heard", "Voice Operator isn't running, its speaker is off, or hands-free is off everywhere: news waits"],
+  ['starting', 'Starting', 'just started, not heard from yet'],
+  ['off', 'Not running', 'it stopped: the board starts it again'],
+  ['muted', 'Muted', "off by your choice: nothing is said, news isn't followed"],
+];
+const deckerStateName = (s: DeckerStateName) => DECKER_STATES.find((x) => x[0] === s)?.[1] ?? s;
+// ?deckerstate=<state>[:held] draws the bullhorn in that state on the first card (testing the colours).
+const DECKER_STATE_TEST = new URLSearchParams(location.search).get('deckerstate');
 
 // A bin with a lid and ribs, for the Dismissed view (drawn like the funnel and fold-all icons).
 const trashIcon = svg`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round">
@@ -1554,13 +1578,47 @@ class TopicBoard extends LitElement {
     return html`<button class="logo-btn agents-btn ${open ? 'inverted' : ''} ${asking ? 'asking' : ''}" data-tip=${tip} aria-label=${tip} aria-pressed=${open}
       @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => void this.toggleAgents()}><img class="logo" src="/favicon.svg" alt=""><span class="logo-solid"></span></button>`;
   }
-  // Decker's bullhorn: on unless muted (slashed, inverted); greyed out while it's on but can't be heard.
+  // What Decker is doing (DECKER_STATES), from the server; muted and away also follow the older fields.
+  deckerNow(): DeckerState {
+    if (DECKER_STATE_TEST) {
+      const [state, held] = DECKER_STATE_TEST.split(':'), c = this.state.cards[0];
+      return { state: state as DeckerStateName, held: Number(held) || 0, ...(c ? { card: c.id, ...(c.agent ? { agent: c.agent } : {}) } : {}),
+        ...(state === 'away' ? { detail: "Voice Operator's speaker is off" } : {}) };
+    }
+    if (this.state.settings?.deckerMuted) return { state: 'muted' };
+    const d = this.state.deckerState;
+    if (d) return d;
+    return this.state.deckerAway ? { state: 'away', detail: this.state.deckerAway } : { state: 'idle' };
+  }
+  // Decker's state in a sentence: "Decker: waiting for your answer on Wren's card "Rename agents"; 2 news held".
+  deckerTip(d: DeckerState) {
+    const c = d.card ? this.state.cards.find((x) => x.id === d.card) : undefined;
+    const who = d.agent ? this.state.agents?.[d.agent]?.name ?? d.agent : undefined;
+    const on = d.card ? ` on ${who ? `${who}'s card` : 'card'} "${c?.title || d.card}"` : '';
+    const held = d.held ?? 0, hold = d.state === 'on-card' || d.state === 'asking' || d.state === 'away' || d.state === 'stopping';
+    const counts = [held ? `${held} news ${hold ? 'held' : 'about to be told'}` : '', d.skipped ? `${d.skipped} skipped` : '',
+      d.stack ? `${d.stack} to come back to` : ''].filter(Boolean).join(', ');
+    const what = d.detail ?? DECKER_STATES.find((x) => x[0] === d.state)?.[2] ?? '';
+    return `Decker: ${deckerStateName(d.state).toLowerCase()}${d.state === 'on-card' || d.state === 'asking' ? on : ''}${what ? ` (${what})` : ''}${counts ? `; ${counts}` : ''}.`
+      + ` Click to ${d.state === 'muted' ? 'unmute' : 'mute'}.`;
+  }
+  // Decker's bullhorn: muted is slashed and inverted; otherwise drawn in its state's colour (and mark), greyed while it
+  // can't be heard, with a badge counting news not told yet.
   deckerButton() {
-    const muted = !!this.state.settings?.deckerMuted, away = muted ? null : this.state.deckerAway ?? null;
-    const tip = muted ? 'Decker, the voice receptionist, is muted (click to unmute)'
-      : away ? `Decker can't be heard: ${away} (click to mute)` : 'Decker, the voice receptionist, is on (click to mute)';
-    return html`<button class="fold-all-btn ${muted ? 'inverted' : ''} ${away ? 'greyed' : ''}" aria-pressed=${muted} aria-label="Mute Decker" data-tip=${tip}
-      @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => this.toggleSetting('deckerMuted')}>${muted ? slashed(bullhornIcon) : bullhornIcon}</button>`;
+    const d = this.deckerNow(), muted = d.state === 'muted', grey = d.state === 'away' || d.state === 'off' || d.state === 'starting';
+    const held = d.held ?? 0;
+    return html`<button class="fold-all-btn decker-btn ds-${d.state} ${muted ? 'inverted' : ''} ${grey ? 'greyed' : ''}" aria-pressed=${muted} aria-label="Mute Decker"
+      data-tip=${this.deckerTip(d)} @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => this.toggleSetting('deckerMuted')}>${muted ? slashed(bullhornIcon) : bullhornIcon}${
+      !muted && held ? html`<span class="ds-held">${held > 9 ? '9+' : held}</span>` : nothing}</button>`;
+  }
+  // Settings → Voice: every state Decker can be in, drawn as its bullhorn, so the colours can be learned.
+  deckerLegend() {
+    const now = this.deckerNow().state;
+    return html`<ul class="ds-legend">${DECKER_STATES.map(([k, name, what]) => html`<li class=${k === now ? 'now' : ''}>
+      <span class="fold-all-btn decker-btn ds-${k} ${k === 'muted' ? 'inverted' : ''} ${k === 'away' || k === 'off' || k === 'starting' ? 'greyed' : ''}">${k === 'muted' ? slashed(bullhornIcon) : bullhornIcon}</span>
+      <span><b>${name}</b>${k === now ? html` <span class="muted">(now)</span>` : nothing}: ${what}</span></li>`)}</ul>
+      <p class="muted">A number on the bullhorn counts news not told yet: held while it's on a card, waiting for your answer or can't be heard;
+        about to be told when it's free.</p>`;
   }
   // Follow Decker (the walking person): on unless turned off (slashed, inverted); greyed out with Decker's button.
   followButton() {
@@ -1578,6 +1636,7 @@ class TopicBoard extends LitElement {
     rec(`${key}-toggle`, { on });
     // At once; the server confirms. Unmuted, Decker isn't heard until it says so (else Follow flashes bright first).
     this.state = { ...this.state, settings: { cardIcons: false, ...this.state.settings, [key]: on },
+      ...(key === 'deckerMuted' ? { deckerState: { state: on ? 'muted' : 'starting' } as DeckerState } : {}),
       ...(key === 'deckerMuted' && !on ? { deckerAway: "it's starting" } : {}) };
     void fetch('/api/settings', { method: 'POST', headers: { 'content-type': 'application/json', 'x-card-mode-token': TOKEN }, body: JSON.stringify({ key, value: on }) });
   }
@@ -2546,6 +2605,7 @@ class TopicBoard extends LitElement {
       <h3>Voice</h3>
       ${toggle('deckerMuted', html`<p class="muted">Unmuted, it talks only while Voice Operator's hands-free is on somewhere (the Mac or its phone app):
         with hands-free off nobody is listening, so news waits until it's back on.</p>`)}
+      ${this.state.settings?.deckerMuted && !DECKER_STATE_TEST ? nothing : html`<h4>What Decker is doing</h4>${this.deckerLegend()}`}
       ${toggle('followOff')}
       ${textSetting('helpersDir', html`<p class="muted">Where Decker's helper works when it looks something up for you, such as where a project's
         folder is: it may read anything in your home folder but is told never to change anything. Made if missing.</p>`)}
@@ -3199,6 +3259,35 @@ class TopicBoard extends LitElement {
     .fold-all-btn.inverted { background: var(--fg); color: var(--bg); }
     /* Decker is on but can't be heard (its buttons; the tip says why). Still tappable. */
     .fold-all-btn.greyed { opacity: .38; }
+    /* Decker's state on its bullhorn (DECKER_STATES): a colour each, and a mark for when colours aren't enough. */
+    .decker-btn { position: relative; }
+    .decker-btn { --ds: var(--muted); color: var(--ds); }
+    .decker-btn.ds-idle { --ds: var(--fg); }
+    .decker-btn.ds-listening { --ds: var(--ds-listening); }
+    .decker-btn.ds-thinking { --ds: var(--ds-thinking); }
+    .decker-btn.ds-speaking { --ds: var(--ds-speaking); }
+    .decker-btn.ds-asking { --ds: var(--ds-asking); }
+    .decker-btn.ds-on-card { --ds: var(--ds-on-card); }
+    .decker-btn.ds-stopping { --ds: var(--ds-stopping); }
+    .decker-btn.inverted { color: var(--bg); }
+    @media (hover: hover) and (pointer: fine) { .decker-btn:not(.inverted):hover { color: var(--ds); } }
+    .decker-btn.ds-thinking svg.bullhorn, .decker-btn.ds-stopping svg.bullhorn, .decker-btn.ds-starting svg.bullhorn { animation: ds-breathe 1.4s ease-in-out infinite; }
+    .decker-btn.ds-speaking svg.bullhorn { animation: ds-throb .5s ease-in-out infinite alternate; }
+    .decker-btn.ds-on-card::after, .decker-btn.ds-asking::after { content: ''; position: absolute; left: 9px; right: 9px; bottom: 1px; height: 2.5px;
+      border-radius: 2px; background: currentColor; }
+    .decker-btn.ds-asking::before { content: ''; position: absolute; inset: 1px 3px; border-radius: 7px; border: 2px solid currentColor;
+      animation: ds-ring 1.2s ease-out infinite; pointer-events: none; }
+    .decker-btn.ds-listening svg.bullhorn { transform: scaleX(-1); } /* the bell turned to you: it's taking in, not giving out */
+    @keyframes ds-breathe { 50% { opacity: .35; } }
+    @keyframes ds-throb { to { transform: scale(1.14); } }
+    @keyframes ds-ring { from { opacity: .9; transform: scale(.8); } to { opacity: 0; transform: scale(1.15); } }
+    @media (prefers-reduced-motion: reduce) { .decker-btn svg.bullhorn, .decker-btn::before { animation: none !important; } }
+    .ds-held { position: absolute; top: -4px; right: -4px; box-shadow: 0 0 0 2px var(--bg); min-width: 15px; height: 15px; padding: 0 3px; box-sizing: border-box; border-radius: 8px;
+      background: var(--ds); color: var(--bg); font: 700 10px/15px system-ui, sans-serif; text-align: center; }
+    .ds-legend { list-style: none; padding: 0; margin: 6px 0; display: grid; gap: 6px; }
+    .ds-legend li { display: flex; gap: 10px; align-items: center; font-size: 14px; }
+    .ds-legend li.now { font-weight: 500; }
+    .ds-legend .decker-btn { flex: none; cursor: default; }
     /* A slashed icon (slashed()): the icon cut away along the diagonal, the slash drawn in the gap. */
     .slashed { display: grid; width: 24px; height: 24px; }
     .slashed > * { grid-area: 1 / 1; }

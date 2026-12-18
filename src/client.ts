@@ -190,6 +190,19 @@ const DECKER_STATES: [DeckerStateName, string, string][] = [ // state, name, wha
   ['muted', 'Muted', "off by your choice: nothing is said, news isn't followed"],
 ];
 const deckerStateName = (s: DeckerStateName) => DECKER_STATES.find((x) => x[0] === s)?.[1] ?? s;
+// What the bullhorn shows, the owner's three: primed (it will tell you new events), holding (on a card or waiting for
+// your answer: new events wait until that card moves forward, counted), can't tell you (muted, not running, starting,
+// stopping, can't be heard: greyed; muted keeps its slash). Listening, speaking and thinking count as holding while a
+// card is in hand, else primed.
+type DeckerLook = 'primed' | 'holding' | 'cant';
+const deckerLook = (d: DeckerState): DeckerLook =>
+  ['muted', 'off', 'starting', 'stopping', 'away'].includes(d.state) ? 'cant'
+    : d.state === 'on-card' || d.state === 'asking' || (d.card && d.state !== 'idle') ? 'holding' : 'primed';
+const DECKER_LOOKS: [DeckerLook, string, string][] = [
+  ['primed', 'Primed', 'it will tell you new events as they come in'],
+  ['holding', 'Holding', "it's on a card or waiting for your answer: new events wait until that card moves forward (the number counts them)"],
+  ['cant', "Can't tell you", "muted (slashed), not running, restarting, or it can't be heard (Voice Operator, its speaker or hands-free is off)"],
+];
 // ?deckerstate=<state>[:held] draws the bullhorn in that state on the first card (testing the colours).
 const DECKER_STATE_TEST = new URLSearchParams(location.search).get('deckerstate');
 
@@ -1592,33 +1605,31 @@ class TopicBoard extends LitElement {
   }
   // Decker's state in a sentence: "Decker: waiting for your answer on Wren's card "Rename agents"; 2 news held".
   deckerTip(d: DeckerState) {
+    const look = deckerLook(d), held = d.held ?? 0;
     const c = d.card ? this.state.cards.find((x) => x.id === d.card) : undefined;
     const who = d.agent ? this.state.agents?.[d.agent]?.name ?? d.agent : undefined;
-    const on = d.card ? ` on ${who ? `${who}'s card` : 'card'} "${c?.title || d.card}"` : '';
-    const held = d.held ?? 0, hold = d.state === 'on-card' || d.state === 'asking' || d.state === 'away' || d.state === 'stopping';
-    const counts = [held ? `${held} news ${hold ? 'held' : 'about to be told'}` : '', d.skipped ? `${d.skipped} skipped` : '',
-      d.stack ? `${d.stack} to come back to` : ''].filter(Boolean).join(', ');
-    const what = d.detail ?? DECKER_STATES.find((x) => x[0] === d.state)?.[2] ?? '';
-    return `Decker: ${deckerStateName(d.state).toLowerCase()}${d.state === 'on-card' || d.state === 'asking' ? on : ''}${what ? ` (${what})` : ''}${counts ? `; ${counts}` : ''}.`
-      + ` Click to ${d.state === 'muted' ? 'unmute' : 'mute'}.`;
+    const on = d.card ? ` on ${who ? `${who}'s card` : 'a card'} "${c?.title || d.card}"` : '';
+    const click = ` Click to ${d.state === 'muted' ? 'unmute' : 'mute'}.`;
+    if (look === 'primed') return `Decker: primed, it will tell you new events as they come in.${click}`;
+    if (look === 'holding') return `Decker: holding${on}${d.state === 'asking' ? ', waiting for your answer' : ''}; ${held ? `${held} new event${held === 1 ? '' : 's'} waiting` : 'new events will wait'} until it moves forward.${click}`;
+    const why = d.state === 'muted' ? 'muted' : d.state === 'away' ? `it can't be heard (${d.detail ?? 'Voice Operator is off'})` : d.state === 'stopping' ? 'it is restarting' : d.state === 'starting' ? 'it is starting' : 'it is not running';
+    return `Decker can't tell you anything: ${why}${held ? `; ${held} new event${held === 1 ? '' : 's'} waiting` : ''}.${click}`;
   }
   // Decker's bullhorn: muted is slashed and inverted; otherwise drawn in its state's colour (and mark), greyed while it
   // can't be heard, with a badge counting news not told yet.
   deckerButton() {
-    const d = this.deckerNow(), muted = d.state === 'muted', grey = d.state === 'away' || d.state === 'off' || d.state === 'starting';
+    const d = this.deckerNow(), muted = d.state === 'muted', look = deckerLook(d);
     const held = d.held ?? 0;
-    return html`<button class="fold-all-btn decker-btn ds-${d.state} ${muted ? 'inverted' : ''} ${grey ? 'greyed' : ''}" aria-pressed=${muted} aria-label="Mute Decker"
+    return html`<button class="fold-all-btn decker-btn ds-${look} ${muted ? 'inverted' : ''} ${look === 'cant' && !muted ? 'greyed' : ''}" aria-pressed=${muted} aria-label="Mute Decker"
       data-tip=${this.deckerTip(d)} @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => this.toggleSetting('deckerMuted')}>${muted ? slashed(bullhornIcon) : bullhornIcon}${
-      !muted && held ? html`<span class="ds-held">${held > 9 ? '9+' : held}</span>` : nothing}</button>`;
+      look === 'holding' && held ? html`<span class="ds-held">${held > 9 ? '9+' : held}</span>` : nothing}</button>`;
   }
   // Settings → Voice: every state Decker can be in, drawn as its bullhorn, so the colours can be learned.
   deckerLegend() {
-    const now = this.deckerNow().state;
-    return html`<ul class="ds-legend">${DECKER_STATES.map(([k, name, what]) => html`<li class=${k === now ? 'now' : ''}>
-      <span class="fold-all-btn decker-btn ds-${k} ${k === 'muted' ? 'inverted' : ''} ${k === 'away' || k === 'off' || k === 'starting' ? 'greyed' : ''}">${k === 'muted' ? slashed(bullhornIcon) : bullhornIcon}</span>
-      <span><b>${name}</b>${k === now ? html` <span class="muted">(now)</span>` : nothing}: ${what}</span></li>`)}</ul>
-      <p class="muted">A number on the bullhorn counts news not told yet: held while it's on a card, waiting for your answer or can't be heard;
-        about to be told when it's free.</p>`;
+    const now = deckerLook(this.deckerNow());
+    return html`<ul class="ds-legend">${DECKER_LOOKS.map(([k, name, what]) => html`<li class=${k === now ? 'now' : ''}>
+      <span class="fold-all-btn decker-btn ds-${k} ${k === 'cant' ? 'greyed' : ''}">${bullhornIcon}</span>
+      <span><b>${name}</b>${k === now ? html` <span class="muted">(now)</span>` : nothing}: ${what}</span></li>`)}</ul>`;
   }
   // Follow Decker (the walking person): on unless turned off (slashed, inverted); greyed out with Decker's button.
   followButton() {
@@ -3262,26 +3273,13 @@ class TopicBoard extends LitElement {
     /* Decker's state on its bullhorn (DECKER_STATES): a colour each, and a mark for when colours aren't enough. */
     .decker-btn { position: relative; }
     .decker-btn { --ds: var(--muted); color: var(--ds); }
-    .decker-btn.ds-idle { --ds: var(--fg); }
-    .decker-btn.ds-listening { --ds: var(--ds-listening); }
-    .decker-btn.ds-thinking { --ds: var(--ds-thinking); }
-    .decker-btn.ds-speaking { --ds: var(--ds-speaking); }
-    .decker-btn.ds-asking { --ds: var(--ds-asking); }
-    .decker-btn.ds-on-card { --ds: var(--ds-on-card); }
-    .decker-btn.ds-stopping { --ds: var(--ds-stopping); }
+    .decker-btn.ds-primed { --ds: var(--ds-primed); }
+    .decker-btn.ds-holding { --ds: var(--ds-holding); }
     .decker-btn.inverted { color: var(--bg); }
     @media (hover: hover) and (pointer: fine) { .decker-btn:not(.inverted):hover { color: var(--ds); } }
-    .decker-btn.ds-thinking svg.bullhorn, .decker-btn.ds-stopping svg.bullhorn, .decker-btn.ds-starting svg.bullhorn { animation: ds-breathe 1.4s ease-in-out infinite; }
-    .decker-btn.ds-speaking svg.bullhorn { animation: ds-throb .5s ease-in-out infinite alternate; }
-    .decker-btn.ds-on-card::after, .decker-btn.ds-asking::after { content: ''; position: absolute; left: 9px; right: 9px; bottom: 1px; height: 2.5px;
+    /* For eyes that can't tell the colours apart: holding has a bar under the bell. */
+    .decker-btn.ds-holding::after { content: ''; position: absolute; left: 9px; right: 9px; bottom: 1px; height: 2.5px;
       border-radius: 2px; background: currentColor; }
-    .decker-btn.ds-asking::before { content: ''; position: absolute; inset: 1px 3px; border-radius: 7px; border: 2px solid currentColor;
-      animation: ds-ring 1.2s ease-out infinite; pointer-events: none; }
-    .decker-btn.ds-listening svg.bullhorn { transform: scaleX(-1); } /* the bell turned to you: it's taking in, not giving out */
-    @keyframes ds-breathe { 50% { opacity: .35; } }
-    @keyframes ds-throb { to { transform: scale(1.14); } }
-    @keyframes ds-ring { from { opacity: .9; transform: scale(.8); } to { opacity: 0; transform: scale(1.15); } }
-    @media (prefers-reduced-motion: reduce) { .decker-btn svg.bullhorn, .decker-btn::before { animation: none !important; } }
     .ds-held { position: absolute; top: -4px; right: -4px; box-shadow: 0 0 0 2px var(--bg); min-width: 15px; height: 15px; padding: 0 3px; box-sizing: border-box; border-radius: 8px;
       background: var(--ds); color: var(--bg); font: 700 10px/15px system-ui, sans-serif; text-align: center; }
     .ds-legend { list-style: none; padding: 0; margin: 6px 0; display: grid; gap: 6px; }

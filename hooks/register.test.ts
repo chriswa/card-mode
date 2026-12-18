@@ -121,13 +121,14 @@ test("a subagent's turn reports nothing, nor does a link without the token", asy
 })
 
 // Compacting from the board: a mocked clock drives the poll; the board's answers and the compaction are stubbed.
-const compacting = (on: any, board: { queued: string[]; sent: any[] }, compact: () => any) => {
+const compacting = (on: any, board: { queued: string[]; sent: any[]; context?: (b: any) => object }, compact: () => any) => {
   engine(on, [])
   on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 125432, window: 200000, percent: 63 }, rateLimits: [] } }))
   on('turn.complete', (_: unknown, e: any) => ({ text: e.answer }))
   const clock = mock.clock(on)
   const calls = { compacts: 0 }
   on('http.fetch', (_: unknown, e: any) => {
+    if (String(e.url).endsWith('/api/agent/context') && board.context) return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(board.context(JSON.parse(e.init.body))) } }
     if (!String(e.url).includes('/api/agent/compact')) return { value: { status: 200, ok: true, headers: {}, text: '{}' } }
     if (e.init?.method === 'GET') {
       const id = board.queued[0]
@@ -176,6 +177,24 @@ test('no compact mid-turn: it waits for the turn to end', async ($, on) => {
   await settle()
   expect(calls.compacts).toBe(1)
   expect(board.sent.at(-1)).toEqual({ agent: 'juniper', id: 'x2', done: true, tokens: 1000 })
+})
+
+// Auto-compact early: the board decides on the context report after a turn, and says a compact is queued.
+test('a compact the context report says is queued (auto-compact early) is taken at once, not at the next poll', async ($, on) => {
+  const board = { queued: [] as string[], sent: [] as any[], context: (b: any) => {
+    if (b.tokens > 100000 && board.queued.length === 0) board.queued.push('a1')
+    return { autoCompactEarly: 100000, compactQueued: board.queued.length > 0 }
+  } }
+  const { calls } = compacting(on, board, () => ({ messages: [{ role: 'user', text: 'the summary', toolUses: [], toolResults: [] }], tokensAfter: 20000 }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.turn.start({ text: 'hi', turnId: 't1' } as any)
+  await $.tool.call({ tool: 'mcp__card-mode__mute_text_output', url: 'http://127.0.0.1:48231/?t=tok&agent=juniper' } as any)
+  await settle()
+  expect(calls.compacts).toBe(0) // queued by the mute's report, but mid-turn: held off
+  await $.turn.complete(turn)
+  await settle() // no clock advance: neither the poll nor the after-turn look has run
+  expect(calls.compacts).toBe(1)
+  expect(board.sent.at(-1)).toEqual({ agent: 'juniper', id: 'a1', done: true, tokens: 20000 })
 })
 
 test('a compaction a hook skips is reported as a failure', async ($, on) => {

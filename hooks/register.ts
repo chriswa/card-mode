@@ -115,11 +115,15 @@ async function reportContext($: EngineInterface) {
     cwd = await $.session.cwd()
   } catch {}
   if (tokens === undefined && !cwd) return
-  await $.http.fetch(`${where.origin}/api/agent/context`, {
+  const res = await $.http.fetch(`${where.origin}/api/agent/context`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-card-mode-token': where.token },
     body: JSON.stringify({ agent: where.agent, ...(tokens === undefined ? {} : { tokens }), ...(cwd ? { cwd } : {}) }),
   })
+  // Auto-compact early (the agent's setting on the board, `autoCompactEarly`: its threshold, 0 when off): the board
+  // decides on this very report, queuing the compact its button would, loop guards and all (server.mjs, autoCompact).
+  // Said queued: taken now (checkCompact holds off mid-turn) rather than at the next poll.
+  if (res.ok && (JSON.parse(res.text || '{}') as { compactQueued?: boolean }).compactQueued === true) checkCompactSoon($)
 }
 const reportSoon = ($: EngineInterface) => void reportContext($).catch(() => {})
 

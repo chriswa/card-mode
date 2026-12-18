@@ -37,6 +37,8 @@
 //   board summarized <card> <body> [--through MSG] [--title T] (--done [R] | --needs-you ASK | --working W)   answer to a "summarize" request (its event names `through`):
 //        collapse the thread into the body without losing details; the thread up to MSG folds away.
 //   board cards                                      every card, as JSON
+//   board titles                                     the titles of every open card on the board, one per line (yours marked *):
+//        pick a short title that tells yours apart
 //   board agents [--json]                            every agent on the board: name, key, colour, status, project,
 //        directory, Claude session, open cards (yours marked "(you)")
 //   board message <agent> <text>                     message another agent (its key or name): its board next prints
@@ -405,6 +407,13 @@ switch (cmd) {
     break;
   }
   case 'cards': console.log(JSON.stringify(await (await api('/api/agent/cards')).json(), null, 1)); break;
+  // Every open card's title, one line each, to pick a title that tells a new card apart from the rest.
+  case 'titles': {
+    const j = await (await api('/api/agent/cards')).json();
+    for (const c of (Array.isArray(j) ? j : j.cards ?? []).filter((c) => !c.dismissed))
+      console.log(`${c.agent === me() ? '*' : ' '} ${c.id}  ${c.title || '(untitled)'}${c.agent && c.agent !== me() ? `  (${c.agent})` : ''}`);
+    break;
+  }
   // Who else is on the board, and where they work: to find an agent to message.
   case 'agents': {
     const { agents } = await (await api('/api/agent/agents')).json();

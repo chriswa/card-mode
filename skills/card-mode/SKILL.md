@@ -122,6 +122,7 @@ board summarized <card> <body> --through MSG [--title T] (--done "<reason>" | --
 board ask <card> <a2ui.json>          board body-ui <card> <a2ui.json>
 board snooze <card> --for 15m|2h|3d | --until <local date/time> | --wake
 board revive <card>                   board cards        (everything, as JSON, with message ids)
+board titles                          (every open card's title, one per line: yours marked *)
 ```
 
 Card bodies and messages render markdown (GFM, tables included); titles stay plain text.
@@ -149,7 +150,10 @@ Rules:
    `--through <msg id>` (the `[mNN]` on their last event, or `board cards`).
    When the user takes it, the thread
    up to there moves to the card's history; anything newer stays.
-4. **Titles:** retitle on an update or summary only when clearly better —
+4. **Titles:** very short: 2–4 words, at most about 30 characters ("Shorter card titles",
+   not "Make the card titles agents choose much shorter and more concise"). Before naming
+   a card, run `board titles` (every open card's title) and pick one that tells yours apart.
+   Retitle on an update or summary only when clearly better —
    a renamed card is hard to find again.
 5. **Priorities** are 0–9, lower first; P5 is the default. Pick P4–P9
    yourself; P0–P3 only when the user asks, with `--user-asked`. The user can

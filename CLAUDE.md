@@ -34,7 +34,13 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   that one waits) and goes on to the next when the current one moves forward (reply, dismiss, skip, snooze).
   "More details" is a side question off the card: `/api/user/message/<agent>` to its inbox, answered with
   `board message decker` (accepted while something follows the feed), which arrives as a `decker-message` feed
-  event. Expired snoozes are cleared by a server timer so the wake shows in the feed. Tests in `decker/test/`.
+  event. Finding and adding projects (`decker/project-tools.mjs`: each tool's name, help line, check and action in one
+  place): `ask_helper` runs a throwaway headless Claude (`decker/helper.mjs`, sonnet, in Settings → Voice → Helpers folder,
+  `helpersDir`, default `~/decker-helpers`) with the file tools and Bash, never asking (bypassPermissions): read-only only by
+  its prompt, the owner's choice; it returns at once and the answer (or a time-out after 3 min, its process group killed)
+  comes back as Decker's own news (`THE HELPER ANSWERS`); `DECKER_HELPER_CMD` stubs it. `add_project` posts
+  `/api/user/addProject` with `strict`: the folder must look like a project and not be one already (the page's button
+  doesn't check). Expired snoozes are cleared by a server timer so the wake shows in the feed. Tests in `decker/test/`.
 - Data: `~/.card-mode/` (`board.json`, `token`, `config.json`, `server.log`,
   `events.log` (the board's own hard-to-see decisions: bug button shown/hidden and why,
   agents forgotten, settings changed; local time from `date +%z`), `icons`). `BOARD_DATA` / `BOARD_PORT` override.

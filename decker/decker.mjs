@@ -21,13 +21,14 @@ import { speechParts, heardOf } from './speech.mjs';
 import { classify, fromBoard, stances, cardLine, queueOrder, waitsOnUser } from './news.mjs';
 import { makeModel, Busy } from './model.mjs';
 import { textSpeaker } from './text-speaker.mjs';
+import { PROJECT_TOOLS, helperLine } from './project-tools.mjs';
 
 const PROMPT_HASH = crypto.createHash('sha256').update(SYSTEM_PROMPT).digest('hex').slice(0, 16);
 const MAX_STEPS = 5;
 const FOCUS_BEAT_MS = Number(process.env.DECKER_FOCUS_BEAT_MS ?? 700); // focus, then reply or dismiss (see act)
 const RECAP = 10; // exchanges carried into a new session
 const LOOKUPS = new Set(['list_cards', 'read_card', 'list_agents', 'recall', 'current_time', 'next_card']);
-const ACTIONS = new Set(['reply', 'new_topic', 'dismiss', 'accept', 'set_priority', 'summarize', 'start_agent', 'skip', 'snooze', 'ask_agent']);
+const ACTIONS = new Set(['reply', 'new_topic', 'dismiss', 'accept', 'set_priority', 'summarize', 'start_agent', 'skip', 'snooze', 'ask_agent', ...Object.keys(PROJECT_TOOLS)]);
 // Names the model reaches for instead of the real ones (it has guessed these, and one wrong name sinks the whole reply).
 const ALIASES = { new_card: 'new_topic', start_card: 'new_topic', create_card: 'new_topic', start_topic: 'new_topic', create_topic: 'new_topic', new_card_for: 'new_topic',
   reply_card: 'reply', reply_to_card: 'reply', answer_card: 'reply', answer: 'reply', respond: 'reply',
@@ -121,8 +122,9 @@ export class Decker {
   // being talked about, or tells the model (not the user) that a new one waits.
   // stackMs: how long the cards the user was interrupted on are kept, with nothing said.
   // onAway(reasons): told every time why nobody can hear Decker changes ([] once they can again).
-  constructor({ board, speaker, model, files, voice, settleMs = 2000, quietMs = 5000, startTimeoutMs = 180000, stackMs = 30 * 60000, onError = () => {}, onAway = () => {} }) {
-    Object.assign(this, { board, speaker, model, files, voice, settleMs, quietMs, startTimeoutMs, stackMs, onError, onAway });
+  constructor({ board, speaker, model, files, voice, settleMs = 2000, quietMs = 5000, startTimeoutMs = 180000, stackMs = 30 * 60000, helperMs, onError = () => {}, onAway = () => {} }) {
+    Object.assign(this, { board, speaker, model, files, voice, settleMs, quietMs, startTimeoutMs, stackMs, helperMs, onError, onAway });
+    this.helpers = 0;        // ask_helper questions so far (each answer's news is its own)
     this.seen = new Map();     // each open card's stance (news.mjs): a card is news only when it turns to wait on the user
     this.starting = new Map(); // agents Decker started that haven't joined yet: key -> { name, project, text?, timer }
     this.joined = new Map();   // agents that joined the board lately (key -> when), in case one beats its start's answer
@@ -224,6 +226,14 @@ export class Decker {
         line: `${name} (${key}), the agent you started in ${project}, joined the board, but the user's first message could not be given to it (${e.message}): ${clip(text, 300)}` });
       this.kick();
     }
+  }
+
+  // The helper (ask_helper) is done: its answer, a time-out or a failure, as news like an agent's answer to the
+  // user's question (told as soon as the user isn't talking), for Decker alone: it acts on it or tells the user.
+  helperAnswered(question, r) {
+    this.files.log({ kind: 'helper', question, ...r });
+    this.news.push({ level: 'answer', agent: `helper:${++this.helpers}`, at: Date.now(), seq: ++this.seq, line: helperLine(question, r) });
+    this.kick();
   }
 
   // Voice Operator cut Decker off: the user began talking `at` (ms). Their words follow as a transcript.
@@ -601,7 +611,9 @@ export class Decker {
     if (t.card && !before && t.tool !== 'new_topic' && t.tool !== 'start_agent') this.focusCard(t.card);
     return r;
   }
-  async actOn(t, { state }) {
+  async actOn(t, ctx) {
+    if (Object.hasOwn(PROJECT_TOOLS, t.tool)) return PROJECT_TOOLS[t.tool].act(t, this, { ...ctx, now: clockLine });
+    const { state } = ctx;
     const name = (k) => state.agents[k]?.name ?? k;
     const cardAgent = (id) => name(state.cards.find((c) => c.id === id)?.agent);
     switch (t.tool) {
@@ -661,7 +673,7 @@ export function parseReply(text) {
 // ("I told Wren about it", "Juniper's card is dismissed") are left alone.
 const CLAIMS = [
   { re: /(?:^|[.!?]\s+)dismissed\b/i, needs: 'dismiss', by: (t) => t.tool === 'dismiss' || (t.tool === 'reply' && t.dismiss) },
-  { re: /(?:^|[.!?]\s+)(?:told|asked)\b/i, needs: 'reply, new_topic, ask_agent or summarize', by: (t) => t.tool === 'reply' || t.tool === 'new_topic' || t.tool === 'ask_agent' || t.tool === 'summarize' },
+  { re: /(?:^|[.!?]\s+)(?:told|asked)\b/i, needs: 'reply, new_topic, ask_agent, ask_helper or summarize', by: (t) => t.tool === 'reply' || t.tool === 'new_topic' || t.tool === 'ask_agent' || t.tool === 'summarize' || t.tool === 'ask_helper' },
   { re: /(?:^|[.!?]\s+)accepted\b/i, needs: 'accept', by: (t) => t.tool === 'accept' },
   { re: /(?:^|[.!?]\s+)snoozed\b/i, needs: 'snooze', by: (t) => t.tool === 'snooze' },
   { re: /(?:^|[.!?]\s+)skipped\b/i, needs: 'skip', by: (t) => t.tool === 'skip' },
@@ -715,6 +727,7 @@ export function check({ tools, say }, { state, cards }) {
       else if (t.name !== undefined && Object.hasOwn(state.agents, keyOf(t.name))) bad.push(`there is already an agent named ${state.agents[keyOf(t.name)].name}: choose another name, or leave "name" out`);
       if (t.text !== undefined && typeof t.text !== 'string') bad.push('start_agent "text" must be text');
     }
+    if (Object.hasOwn(PROJECT_TOOLS, t.tool)) bad.push(...PROJECT_TOOLS[t.tool].check(t, { state, cards }));
     if (t.tool === 'set_priority' && !(Number.isInteger(t.priority) && t.priority >= 0 && t.priority <= 9)) bad.push('set_priority needs "priority" 0-9');
   }
   for (const p of say) {
@@ -759,7 +772,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
     speaker.leave = leave;
   }
   const decker = new Decker({ board, files, voice: VOICE, model: makeModel({ dir: files.dir }), speaker: speaker ?? textSpeaker(),
-    settleMs: num('DECKER_SETTLE_MS', 2000), quietMs: num('DECKER_QUIET_MS', 5000), reaskMs: num('DECKER_REASK_MS', 10 * 60000), startTimeoutMs: num('DECKER_START_TIMEOUT_MS', 180000), stackMs: num('DECKER_STACK_MS', 30 * 60000),
+    settleMs: num('DECKER_SETTLE_MS', 2000), quietMs: num('DECKER_QUIET_MS', 5000), reaskMs: num('DECKER_REASK_MS', 10 * 60000), startTimeoutMs: num('DECKER_START_TIMEOUT_MS', 180000), helperMs: num('DECKER_HELPER_MS', 180000), stackMs: num('DECKER_STACK_MS', 30 * 60000),
     onError: (e) => (text ? console.error(`decker: ${e.message}`) : say(`error: ${e.message}`)),
     onAway: (reasons) => tellBoard(reasons) });
   const cursor = files.cursor();

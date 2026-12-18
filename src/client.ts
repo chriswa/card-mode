@@ -37,7 +37,7 @@ type Agent = { key: string; name: string; color: string; icon: boolean; iconV?: 
 // A per-agent setting, from the server's AGENT_SETTINGS: a row in an agent's Settings… and a New agents default in Settings.
 type AgentSettingValue = string | number;
 type AgentSetting = { key: string; label: string; kind: 'choice'; default: AgentSettingValue; choices: [AgentSettingValue, string, string][]; help?: string; value?: AgentSettingValue };
-type Settings = { settings: { key: string; label: string; restart: boolean; kind?: 'agent' | 'choice'; choices?: [string, string, string][]; value: boolean | string | null }[];
+type Settings = { settings: { key: string; label: string; restart: boolean; kind?: 'agent' | 'choice' | 'text'; default?: string; choices?: [string, string, string][]; value: boolean | string | null }[];
   agentDefaults?: AgentSetting[]; service: boolean; serviceInstalled: boolean;
   platform: string; connect: { lan: boolean; urls: string[]; tailscaleControl?: string | null } | null };
 type Page = 'agents' | 'cards' | 'dismissed'; // phone width: the pages you swipe between, left to right
@@ -2425,6 +2425,13 @@ class TopicBoard extends LitElement {
         <nav class="filter-bar setting-choice" role="radiogroup" aria-label=${x.label}>${x.choices.map(([v, label, tip]) => html`<button role="radio" aria-checked=${x.value === v}
           class="chip ${x.value === v ? 'on' : ''}" data-tip=${tip} @click=${() => { x.value = v; this.requestUpdate(); void set(key, v); }}>${label}</button>`)}</nav>${note ?? nothing}`;
     };
+    // A text setting: one line, saved when it changes (Enter or leaving it); emptied, back to its default.
+    const textSetting = (key: string, note?: unknown) => {
+      const x = st.settings.find((y) => y.key === key);
+      if (!x) return nothing;
+      return html`<label class="row text-setting">${x.label} <input type="text" spellcheck="false" .value=${String(x.value ?? '')} placeholder=${x.default ?? ''}
+        @change=${(e: Event) => { const v = (e.target as HTMLInputElement).value.trim(); x.value = v || (x.default ?? ''); void set(key, v || null); }}></label>${note ?? nothing}`;
+    };
     const phone = st.connect;
     let qrBlock: unknown = nothing;
     if (phone?.lan && phone.urls.length) {
@@ -2477,6 +2484,8 @@ class TopicBoard extends LitElement {
       ${toggle('deckerMuted', html`<p class="muted">Unmuted, it talks only while Voice Operator's hands-free is on somewhere (the Mac or its phone app):
         with hands-free off nobody is listening, so news waits until it's back on.</p>`)}
       ${toggle('followOff')}
+      ${textSetting('helpersDir', html`<p class="muted">Where Decker's helper works when it looks something up for you, such as where a project's
+        folder is: it may read anything in your home folder but is told never to change anything. Made if missing.</p>`)}
       <h3>New agents</h3>
       ${choice('spawnMode', html`<p class="muted">How much Claude Code asks before acting, for every agent started from the board: a project's +,
         the fork buttons, and Decker.</p>`)}
@@ -3285,6 +3294,8 @@ class TopicBoard extends LitElement {
     .settings h3:first-child { margin-top: 0; }
     .quiet-pill.inverted { background: var(--fg); color: var(--bg); border-color: var(--fg); }
     .settings .row { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+    .settings .text-setting input { flex: 1; min-width: 0; font: inherit; font-size: 14px; color: var(--fg); background: var(--bg);
+      border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
     /* A card's stamp (setting cardIcons): top-right, in one ink whatever colours the SVG has. */
     .stamp-btn { flex: none; display: flex; align-items: center; justify-content: center; padding: 0;
       border: 0; border-radius: 6px; background: none; cursor: pointer; color: var(--muted); }

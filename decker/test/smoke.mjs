@@ -24,8 +24,15 @@ if (name !== 'Ghost') require('child_process').spawn('/bin/sh', ['-c', 'sleep 0.
 console.log('started fake');
 `, { mode: 0o755 });
 // The board's own Decker stays muted: this test runs one in text mode (and never near the real Voice Operator).
-fs.writeFileSync(path.join(DATA, 'config.json'), JSON.stringify({ deckerMuted: true }));
-const env = { ...process.env, VOICEOP_DISCOVERY: path.join(DATA, 'no-voice-operator.json'), BOARD_PORT: String(PORT), BOARD_DATA: DATA, CLAUDE_SESSION_ID: '', CLAUDE_CODE_SESSION_ID: '', BOARD_NAME_CMD: path.join(DATA, 'namer'), BOARD_SNOOZE_CHECK_MS: '300', DECKER_FOCUS_BEAT_MS: '50' };
+// Its helper (ask_helper) works in a folder in the test's data folder, and is a stand-in: it names the laser-printer
+// project there (and where it ran, for the test), or for a slow question outlasts DECKER_HELPER_MS.
+fs.writeFileSync(path.join(DATA, 'config.json'), JSON.stringify({ deckerMuted: true, helpersDir: path.join(DATA, 'helpers') }));
+fs.writeFileSync(path.join(DATA, 'helper'), `#!/bin/sh
+pwd -P > ${JSON.stringify(path.join(DATA, 'helper-cwd'))}
+case "$1" in *slow*) sleep 10;; esac
+echo "Confident: ${path.join(DATA, 'laser-printer')}"
+`, { mode: 0o755 });
+const env = { ...process.env, VOICEOP_DISCOVERY: path.join(DATA, 'no-voice-operator.json'), BOARD_PORT: String(PORT), BOARD_DATA: DATA, CLAUDE_SESSION_ID: '', CLAUDE_CODE_SESSION_ID: '', BOARD_NAME_CMD: path.join(DATA, 'namer'), BOARD_SNOOZE_CHECK_MS: '300', DECKER_FOCUS_BEAT_MS: '50', DECKER_HELPER_CMD: path.join(DATA, 'helper'), DECKER_HELPER_MS: '1500' };
 let failures = 0;
 const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); if (!cond) failures++; };
 const board = (agent, ...args) => execFileSync(process.execPath, [path.join(ROOT, 'tools/board.mjs'), ...args], { env: { ...env, BOARD_AGENT: agent ?? '' }, encoding: 'utf8' }).trim();
@@ -242,6 +249,24 @@ try {
   ok(prompts().find((p) => p.includes('THE USER SAYS: aside'))?.includes(`(You are on card ${cb}.)`), '…the model knowing which card that is');
   await sleep(QUIET);
   ok(!stamped.slice(before2).some(([, l]) => l.includes('News on')), '…and no other card comes up: the card was not skipped');
+  // Finding and adding a project: ask_helper returns at once; the helper's answer arrives as an event Decker acts on
+  // (add_project, which the board checks); a helper that takes too long comes back as a time-out.
+  fs.mkdirSync(path.join(DATA, 'laser-printer'));
+  fs.writeFileSync(path.join(DATA, 'laser-printer', 'README.md'), '# Laser printer\n');
+  say('find the laser printer project');
+  ok(await until(() => out.includes('Decker: Asked the helper.')), 'ask_helper: confirmed at once');
+  ok(await until(() => out.includes('Decker: Added laser-printer.'), 8000), "…its answer arrives as an event, and Decker adds the project it names");
+  ok(prompts().some((p) => p.includes('THE HELPER ANSWERS your question "Where is the laser printer project?"')), '…tagged as the helper\'s answer to that question');
+  ok(fs.readFileSync(path.join(DATA, 'helper-cwd'), 'utf8').trim() === fs.realpathSync(path.join(DATA, 'helpers')), '…the helper ran in the helpers folder (made for it)');
+  { const s = await (await fetch(`http://127.0.0.1:${PORT}/api/state`, { headers: { 'x-card-mode-token': fs.readFileSync(path.join(DATA, 'token'), 'utf8').trim() } })).json();
+    ok(s.projects?.['laser-printer']?.dir === path.join(DATA, 'laser-printer'), '…on the board, in its folder'); }
+  say(`add project ${path.join(DATA, 'laser-printer')} as laser two`);
+  ok(await until(() => out.includes('Decker: Refused: ') && out.includes('is already the project laser-printer')), 'add_project: a folder that is a project already is refused, with the reason');
+  fs.mkdirSync(path.join(DATA, 'empty'));
+  say(`add project ${path.join(DATA, 'empty')} as empty one`);
+  ok(await until(() => out.includes("doesn't look like a project")), '…and one that does not look like a project');
+  say('find the slow project');
+  ok(await until(() => prompts().some((p) => p.includes('THE HELPER TIMED OUT on your question "be slow"')), 8000) && await until(() => out.includes('Decker: The helper timed out.')), 'a helper that takes too long: Decker hears it timed out');
 } finally {
   decker?.kill();
   server.kill();

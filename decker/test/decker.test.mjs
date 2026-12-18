@@ -5,6 +5,11 @@ import { spoken, speechParts, joined, heardOf } from '../speech.mjs';
 import { parseReply, check, unbacked, optionMenu, snoozeUntil, Decker } from '../decker.mjs';
 import { renderTurn, clockLine } from '../prompt.mjs';
 import { classify, fromBoard, stances, queueOrder } from '../news.mjs';
+import { nameFromDir, helperLine } from '../project-tools.mjs';
+import { askHelper, helpersDir, helperPrompt } from '../helper.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 test('spoken: markdown becomes plain sentences', () => {
   assert.equal(spoken('# Title\n- **bold** item\n- see [the docs](https://x.y) and `code`'), 'Title. bold item. see the docs and code');
@@ -55,7 +60,7 @@ test('unbacked: a confirmation needs an action this turn', () => {
   assert.deepEqual(unbacked([{ from: 'decker', text: 'Dismissed the last one. Next is Marlow.' }], []), [{ said: 'Dismissed the last one.', needs: 'dismiss' }]);
   assert.deepEqual(unbacked([{ from: 'decker', text: 'Dismissed the last one.' }], [{ tool: 'dismiss', card: 'c1' }]), []);
   assert.deepEqual(unbacked([{ text: 'Told Juniper. Dismissed it.' }], [{ tool: 'reply', card: 'c1', dismiss: true }]), []);
-  assert.equal(unbacked([{ text: 'Okay. Told Marlow.' }], [])[0].needs, 'reply, new_topic, ask_agent or summarize');
+  assert.equal(unbacked([{ text: 'Okay. Told Marlow.' }], [])[0].needs, 'reply, new_topic, ask_agent, ask_helper or summarize');
   assert.deepEqual(unbacked([{ text: 'Welcome back. I told Wren about it, and Juniper\'s card is dismissed. I have not dismissed the other.' }], []), [], 'recaps and denials are not confirmations');
   assert.deepEqual(unbacked([{ from: 'wren', text: 'Dismissed the old plan.' }], []), [], "an agent's own words are its own");
 });
@@ -215,4 +220,55 @@ test('the clock: every turn can open with the time, read aloud as "Friday, Decem
   assert.match(clockLine(), /^[A-Z][a-z]+day, [A-Z][a-z]+ \d{1,2}, \d{1,2}:\d\d [ap]m, .+ time$/);
   assert.ok(renderTurn({ words: ['hi'], now: 'X' }).startsWith('Now: X.'));
   assert.equal(parseReply('{"tools":[{"tool":"get_time"}],"say":[]}').tools[0].tool, 'current_time');
+});
+
+test('ask_helper and add_project: checked before anything is done', () => {
+  const ctx = { state: { agents: {}, cards: [], projects: { alpha: { name: 'alpha', dir: '/x/alpha' } } }, cards: [] };
+  const bad = (t) => check(parseReply(JSON.stringify({ tools: [t], say: [] })), ctx);
+  assert.deepEqual(bad({ tool: 'ask_helper', question: 'where is laser printer?' }), []);
+  assert.deepEqual(bad({ tool: 'ask_helper' }), ['ask_helper needs "question"']);
+  assert.deepEqual(bad({ tool: 'ask_helper', question: '  ' }), ['ask_helper needs "question"']);
+  assert.deepEqual(bad({ tool: 'add_project', dir: '/Users/x/research/laser-printer' }), []);
+  assert.deepEqual(bad({ tool: 'add_project', dir: '~/code/y', name: 'Why Not', icon: 'a printer' }), []);
+  assert.match(bad({ tool: 'add_project' })[0], /needs "dir", a full path/);
+  assert.match(bad({ tool: 'add_project', dir: 'research/x' })[0], /full path/);
+  assert.match(bad({ tool: 'add_project', dir: '/x/y', name: '../evil' })[0], /letters, digits/);
+  assert.match(bad({ tool: 'add_project', dir: '/x/y', name: 'alpha' })[0], /already a project called alpha/);
+  assert.match(bad({ tool: 'add_project', dir: '/x/y', icon: 3 })[0], /"icon" must be text/);
+  assert.deepEqual(unbacked([{ text: 'Asked the helper.' }], [{ tool: 'ask_helper', question: 'q' }]), []);
+});
+
+test('project tools: names from folders, the helper\'s answers as Decker hears them, its prompt and folder', () => {
+  assert.equal(nameFromDir('/Users/x/research/laser-printer'), 'laser-printer');
+  assert.equal(nameFromDir('/Users/x/My App (old)!'), 'My App -old');
+  assert.match(helperLine('where is it?', { text: '/a/b' }), /^THE HELPER ANSWERS your question "where is it\?": \/a\/b$/);
+  assert.match(helperLine('q', { error: 'timed out', timedOut: true }), /^THE HELPER TIMED OUT/);
+  assert.match(helperLine('q', { error: 'boom' }), /^THE HELPER FAILED on your question "q": boom/);
+  const p = helperPrompt('Where is laser printer?', 'Friday, December 18, 3:45 pm, Vancouver time');
+  assert.ok(p.includes('It is now Friday, December 18, 3:45 pm, Vancouver time') && p.includes('never change anything') && p.endsWith('Where is laser printer?'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'decker-helpers-'));
+  assert.equal(helpersDir(path.join(tmp, 'a/b')), path.join(tmp, 'a/b'));
+  assert.ok(fs.statSync(path.join(tmp, 'a/b')).isDirectory(), 'made if missing');
+  assert.equal(helpersDir('~/x-y-z-not-made').startsWith(os.homedir()), true);
+  fs.rmSync(path.join(os.homedir(), 'x-y-z-not-made'), { recursive: true, force: true });
+});
+
+test('askHelper: the stand-in runs in the helpers folder with the prompt; out of time, it is killed', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'decker-helper-'));
+  const stub = path.join(tmp, 'stub');
+  fs.writeFileSync(stub, `#!/bin/sh\ncase "$1" in *slow*) sleep 5;; esac\necho "in $(pwd -P): $(printf %s "$1" | tail -c 8)"\n`, { mode: 0o755 });
+  const r = await askHelper('find it?', { dir: tmp, now: 'now', cmd: stub });
+  assert.equal(r.text, `in ${fs.realpathSync(tmp)}: find it?`);
+  const t = Date.now();
+  const slow = await askHelper('be slow', { dir: tmp, now: 'now', cmd: stub, ms: 300 });
+  assert.deepEqual(slow, { error: 'timed out', timedOut: true });
+  assert.ok(Date.now() - t < 3000);
+});
+
+test('the helper\'s answer is news for Decker alone, told as soon as the user is not talking', () => {
+  const d = mkDecker();
+  d.helperAnswered('where is x?', { text: '/a/x' });
+  d.helperAnswered('where is y?', { error: 'timed out', timedOut: true });
+  assert.deepEqual(d.news.map((n) => [n.level, n.agent]), [['answer', 'helper:1'], ['answer', 'helper:2']]);
+  assert.match(d.news[1].line, /TIMED OUT on your question "where is y\?"/);
 });

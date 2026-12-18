@@ -12,7 +12,14 @@ const card = (name) => p.match(new RegExp(`(c\\d+) ${name} \\(`))?.[1];
 let reply;
 const on = (w) => p.match(new RegExp(`THE USER SAYS: ${w} (c\\d+)`))?.[1];
 const asked = p.match(/THE USER SAYS: (dismiss|pretend to dismiss) (c\d+)/);
-if (p.startsWith('DONE: dismissed') && p.includes('TOOL RESULTS')) reply = { tools: [], say: [{ from: 'decker', text: 'Dismissed the last one. Nothing else is open.' }] };
+const addAs = p.match(/THE USER SAYS: add project (\S+) as (.+)/);
+if (p.includes('THE HELPER ANSWERS')) reply = { tools: [{ tool: 'add_project', dir: p.match(/THE HELPER ANSWERS[^\n]*Confident: (\S+)/)[1] }], say: [{ from: 'decker', text: 'Added laser-printer.' }] };
+else if (p.includes('THE HELPER TIMED OUT')) reply = { tools: [], say: [{ from: 'decker', text: 'The helper timed out.' }] };
+else if (p.includes('FAILED: add_project')) reply = { tools: [], say: [{ from: 'decker', text: `Refused: ${p.match(/FAILED: add_project[^:]*: ([^\n]*)/)[1]}` }] };
+else if (says('find the laser printer project')) reply = { tools: [{ tool: 'ask_helper', question: 'Where is the laser printer project?' }], say: [{ from: 'decker', text: 'Asked the helper.' }] };
+else if (says('find the slow project')) reply = { tools: [{ tool: 'ask_helper', question: 'be slow' }], say: [{ from: 'decker', text: 'Asked the helper.' }] };
+else if (addAs) reply = { tools: [{ tool: 'add_project', dir: addAs[1], name: addAs[2].trim() }], say: [{ from: 'decker', text: 'Added it.' }] };
+else if (p.startsWith('DONE: dismissed') && p.includes('TOOL RESULTS')) reply = { tools: [], say: [{ from: 'decker', text: 'Dismissed the last one. Nothing else is open.' }] };
 else if (p.startsWith('NOTHING YOU SAID WAS SPOKEN')) reply = { tools: [], say: [{ from: 'decker', text: 'That was not done.' }] };
 else if (asked?.[1] === 'dismiss') reply = { tools: [{ tool: 'dismiss', card: asked[2] }, { tool: 'list_cards' }], say: [] }; // an action beside a lookup, as Sonnet did on c2174
 else if (asked) reply = { tools: [], say: [{ from: 'decker', text: 'Dismissed it.' }] }; // a confirmation with nothing behind it

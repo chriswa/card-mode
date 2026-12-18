@@ -34,8 +34,8 @@ const TOKEN = fs.readFileSync(TOKEN_FILE, 'utf8').trim();
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 const config = (() => { try { return JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')); } catch { return {}; } })();
 // The settings the Settings panel shows. `restart`: the server must restart to take it up. Settings are
-// on/off, except `kind: 'agent'`: an agent's key, or null for nobody; and `kind: 'choice'`: one of `choices`
-// ([value, label, tip]), `default` until set.
+// on/off, except `kind: 'agent'`: an agent's key, or null for nobody; `kind: 'choice'`: one of `choices`
+// ([value, label, tip]), `default` until set; and `kind: 'text'`: a line of text, `default` until set (null resets).
 const SETTINGS = {
   lan: { label: 'Reachable from my phone (local network)', restart: true },
   cardIcons: { label: 'Stamp each card with a small symbol (uses Claude)', restart: false },
@@ -48,11 +48,13 @@ const SETTINGS = {
   // opt-in, as `decker` and `follow`: those old keys are dropped (from the file at the next write), so both
   // came back on once.
   deckerMuted: { label: 'Mute Decker, the voice receptionist (the bullhorn button): it tells you what comes in and reads cards aloud (needs Voice Operator)', restart: false },
+  helpersDir: { label: 'Helpers folder', restart: false, kind: 'text', default: '~/decker-helpers' }, // where Decker's ask_helper runs (decker/helper.mjs), made if missing
   followOff: { label: 'Don\'t follow Decker (the walking-person button): pages stay put instead of jumping to the card it is talking about', restart: false },
 };
 delete config.decker; delete config.follow;
 const isChoice = (key, v) => SETTINGS[key].choices.some(([c]) => c === v);
 const settingValue = (key) => SETTINGS[key].kind === 'agent' ? (typeof config[key] === 'string' ? config[key] : null)
+  : SETTINGS[key].kind === 'text' ? (typeof config[key] === 'string' && config[key].trim() ? config[key] : SETTINGS[key].default)
   : SETTINGS[key].kind === 'choice' ? (isChoice(key, config[key]) ? config[key] : SETTINGS[key].default) : config[key] === true;
 // Per-agent settings. Each entry is BOTH a row in an agent's own Settings… (its ⋯ menu in the filter list) and a
 // default under Settings → New agents (config.json `agentDefaults`), copied into an agent when it first registers;
@@ -786,6 +788,20 @@ async function iconFromReply(text, dir) {
   if (/<svg/i.test(text)) return projectIconData({ svg: text });
   return { error: `no FILE: line or SVG in the reply (${JSON.stringify(text.trim().slice(0, 80))})` };
 }
+// Why a directory can't be added as a project by Decker (add_project), or null: the home folder or the root, one
+// with nothing that marks a project (PROJECT_MARKS, an .xcodeproj, a README), or one a project already has.
+const PROJECT_MARKS = ['.git', 'package.json', 'Package.swift', 'go.mod', 'Cargo.toml', 'pyproject.toml', 'Makefile'];
+function notAProject(dir) {
+  const real = (d) => { try { return fs.realpathSync(d); } catch { return path.resolve(d); } };
+  const r = real(dir);
+  if (r === real(os.homedir()) || r === path.parse(r).root) return `${dir} is not a project folder (it is the ${r === path.parse(r).root ? 'root' : 'home folder'})`;
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch (e) { return `can't read ${dir}: ${e.code ?? e.message}`; }
+  if (!names.some((n) => PROJECT_MARKS.includes(n) || n.endsWith('.xcodeproj') || /^readme/i.test(n))) return `${dir} doesn't look like a project (no .git, package.json, Package.swift, go.mod, Cargo.toml, pyproject.toml, .xcodeproj, Makefile or README in it)`;
+  const had = Object.values(state.projects ?? {}).find((p) => p.dir && real(p.dir) === r);
+  if (had) return `${dir} is already the project ${had.name}`;
+  return null;
+}
 function drawProjectIcon(name, dir, desc) {
   iconing.add(name);
   broadcast();
@@ -1023,8 +1039,8 @@ const server = http.createServer(async (req, res) => {
       }
       if (!Object.hasOwn(SETTINGS, b.key)) return json(res, 400, { error: 'unknown setting' });
       const kind = SETTINGS[b.key].kind;
-      if (kind === 'agent' ? b.value !== null && typeof b.value !== 'string' : kind === 'choice' ? !isChoice(b.key, b.value) : typeof b.value !== 'boolean') return json(res, 400, { error: 'bad value' });
-      if (b.value === null) delete config[b.key]; else config[b.key] = b.value;
+      if (kind === 'agent' ? b.value !== null && typeof b.value !== 'string' : kind === 'text' ? b.value !== null && (typeof b.value !== 'string' || b.value.length > 500) : kind === 'choice' ? !isChoice(b.key, b.value) : typeof b.value !== 'boolean') return json(res, 400, { error: 'bad value' });
+      if (b.value === null || (kind === 'text' && !b.value.trim())) delete config[b.key]; else config[b.key] = kind === 'text' ? b.value.trim() : b.value;
       note(`setting ${b.key} = ${JSON.stringify(b.value)} (from the page)`);
       fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 1) + '\n');
       json(res, 200, { restarting: SETTINGS[b.key].restart });
@@ -1098,7 +1114,8 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { ok: true, output: r.output, name, permissionMode: mode ?? null });
       }
       // Add a project (the Add project button at the foot of the filter list): a name and its directory, then its icon
-      // drawn in the background (drawProjectIcon; `icon`: what to draw, else its own icon is looked for).
+      // drawn in the background (drawProjectIcon; `icon`: what to draw, else its own icon is looked for). `strict`
+      // (Decker's add_project): the directory must also look like a project and not be one already (notAProject).
       if (parts[2] === 'addProject') {
         const name = String(b.name ?? '').trim(), desc = String(b.icon ?? '').trim().slice(0, 300);
         if (!/^[\w. -]{1,40}$/.test(name)) return json(res, 400, { error: 'a project name is letters, digits, spaces, ., - or _ (up to 40)' });
@@ -1106,6 +1123,7 @@ const server = http.createServer(async (req, res) => {
         if (!b.dir || typeof b.dir !== 'string') return json(res, 400, { error: 'choose a directory' });
         const dir = path.resolve(expandHome(b.dir));
         if (!fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return json(res, 400, { error: `no such directory: ${dir}` });
+        if (b.strict) { const why = notAProject(dir); if (why) return json(res, 400, { error: why }); }
         state.projects ??= {};
         state.projects[name] = { name, dir };
         note(`project ${name} added (${dir})`);

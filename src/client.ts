@@ -32,8 +32,13 @@ type Agent = { key: string; name: string; color: string; icon: boolean; iconV?: 
   session?: string; // its Claude session id (forks start from it)
   cwd?: string; // the directory its session runs in, as its hooks module reports
   owned?: boolean; // the board started it (its session is in the spawner's registry), so it can be killed from here
-  attach?: string }; // the command that reaches its terminal (an agent the board started: tmux attach -t …)
-type Settings = { settings: { key: string; label: string; restart: boolean; kind?: 'agent' | 'choice'; choices?: [string, string, string][]; value: boolean | string | null }[]; service: boolean; serviceInstalled: boolean;
+  attach?: string; // the command that reaches its terminal (an agent the board started: tmux attach -t …)
+  settings?: Record<string, AgentSettingValue> }; // its own per-agent settings (AgentSetting), set in its Settings…
+// A per-agent setting, from the server's AGENT_SETTINGS: a row in an agent's Settings… and a New agents default in Settings.
+type AgentSettingValue = string | number;
+type AgentSetting = { key: string; label: string; kind: 'choice'; default: AgentSettingValue; choices: [AgentSettingValue, string, string][]; help?: string; value?: AgentSettingValue };
+type Settings = { settings: { key: string; label: string; restart: boolean; kind?: 'agent' | 'choice'; choices?: [string, string, string][]; value: boolean | string | null }[];
+  agentDefaults?: AgentSetting[]; service: boolean; serviceInstalled: boolean;
   platform: string; connect: { lan: boolean; urls: string[]; tailscaleControl?: string | null } | null };
 type Page = 'agents' | 'cards' | 'dismissed'; // phone width: the pages you swipe between, left to right
 type State = { cards: Card[]; order: string[]; dismissed?: Card[]; agents?: Record<string, Agent>;
@@ -42,7 +47,8 @@ type State = { cards: Card[]; order: string[]; dismissed?: Card[]; agents?: Reco
   deckerAway?: string | null; // why Decker can't be heard (it's allowed but away, starting or stopped), else null
   deckerFocus?: { card: string; at: string; age: number; sinceAge: number; intent?: 'mention' | 'reply' | 'dismiss' }; // the card Decker is talking about (age, sinceAge: ms ago)
   starting?: { key: string; name: string; project?: string; at: string }[]; // agents the board just started, not yet registered
-  filterOrder?: FilterOrder }; // the filter list's order, as the user dragged it (shared by every browser)
+  filterOrder?: FilterOrder; // the filter list's order, as the user dragged it (shared by every browser)
+  agentSettings?: AgentSetting[] }; // the per-agent settings table (no values: each agent's are on it)
 // Projects by name, and each project's agents by key ('': the agents with no project). Anything not listed comes after, in the default order.
 type FilterOrder = { projects: string[]; agents: Record<string, string[]> };
 // The list in its saved order: the saved ones first, as saved; the rest after them, as they were.
@@ -356,6 +362,7 @@ type PageMoment = { drafts: Record<string, string>; y: number; focus: { key: str
   pages?: { agents: boolean; y: Record<string, number> }; // phone width: on the Agents page, and each page's scroll
   compact?: string | null; // the compact confirmation open for this agent
   kill?: string | null; // the kill confirmation open for this agent
+  agentSettings?: string | null; // this agent's Settings… open
   reorder?: boolean; // the filter list in reorder mode
   spawn?: SpawnForm | null; // the fork form open, as filled in so far
   addProject?: AddProjectForm | null }; // the Add project form open, as filled in so far
@@ -365,12 +372,12 @@ function saveMoment() {
   root.querySelectorAll<HTMLTextAreaElement>('textarea:not(.peek textarea)').forEach((ta) => { if (ta.value) drafts.set(ta.dataset.key!, ta.value); else drafts.delete(ta.dataset.key!); });
   const active = root.activeElement as HTMLTextAreaElement | null;
   const focus = active?.tagName === 'TEXTAREA' && active.dataset.key ? { key: active.dataset.key, start: active.selectionStart, end: active.selectionEnd } : null;
-  const b = board as unknown as { locked_: PageMoment['locked']; settingsOpen: unknown; agentsOpen: boolean; boardY: number; confirmCompact: string | null; confirmKill: string | null; reorder: boolean;
+  const b = board as unknown as { locked_: PageMoment['locked']; settingsOpen: unknown; agentsOpen: boolean; boardY: number; confirmCompact: string | null; confirmKill: string | null; agentSettingsFor: string | null; reorder: boolean;
     pageY: Record<string, number>; page(): string };
   const moment: PageMoment = { drafts: Object.fromEntries([...drafts].filter(([, v]) => v)), y: scrollY, focus, locked: b.locked_ ?? null,
     settings: b.settingsOpen ? { y: scrollY, boardY: b.boardY, qr: !!(b as unknown as { qrShown: boolean }).qrShown } : null, // Settings open (a board restart reloads the page): reopen it
     pages: { agents: b.agentsOpen, y: { ...b.pageY, [b.page()]: b.settingsOpen ? b.boardY : scrollY } },
-    compact: b.confirmCompact, kill: b.confirmKill, reorder: b.reorder || undefined, spawn: (b as unknown as { spawnForm: SpawnForm | null }).spawnForm,
+    compact: b.confirmCompact, kill: b.confirmKill, agentSettings: b.agentSettingsFor, reorder: b.reorder || undefined, spawn: (b as unknown as { spawnForm: SpawnForm | null }).spawnForm,
     addProject: (b as unknown as { addProject: AddProjectForm | null }).addProject };
   try { sessionStorage.setItem('moment', JSON.stringify(moment)); } catch {}
 }
@@ -495,6 +502,7 @@ function afterReload(root: ShadowRoot) {
   } else scrollTo(0, saved.y);
   if (saved.compact && board) (board as unknown as { confirmCompact: string | null }).confirmCompact = saved.compact;
   if (saved.kill && board) (board as unknown as { confirmKill: string | null }).confirmKill = saved.kill;
+  if (saved.agentSettings && board) (board as unknown as { agentSettingsFor: string | null }).agentSettingsFor = saved.agentSettings;
   if (saved.reorder && board) (board as unknown as { reorder: boolean }).reorder = true;
   if (saved.spawn?.fork && board) (board as unknown as { spawnForm: SpawnForm | null }).spawnForm = { ...saved.spawn, busy: false };
   if (saved.addProject && board) { const b = board as unknown as { addProject: AddProjectForm | null; loadDirs(p: string): Promise<void>; apSplit(p: string): { base: string } };
@@ -544,7 +552,7 @@ function fit(ta: HTMLTextAreaElement) {
 }
 
 class TopicBoard extends LitElement {
-  static properties = { state: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, confirmCompact: { state: true }, confirmKill: { state: true }, reorder: { state: true }, agentMenu: { state: true }, spawnForm: { state: true }, addProject: { state: true }, quickSpawning: { state: true }, qrShown: { state: true }, qrVia: { state: true }, undim: { state: true }, locked: { state: true }, settingsOpen: { state: true }, agentsOpen: { state: true }, peek: { state: true } };
+  static properties = { state: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, confirmCompact: { state: true }, confirmKill: { state: true }, agentSettingsFor: { state: true }, reorder: { state: true }, agentMenu: { state: true }, spawnForm: { state: true }, addProject: { state: true }, quickSpawning: { state: true }, qrShown: { state: true }, qrVia: { state: true }, undim: { state: true }, locked: { state: true }, settingsOpen: { state: true }, agentsOpen: { state: true }, peek: { state: true } };
   // `declare`, not initialized fields: a class field would shadow Lit's reactive accessor.
   declare state: State;
   declare shown: Map<string, number>; // how many folded messages each card is showing
@@ -604,6 +612,7 @@ class TopicBoard extends LitElement {
     this.confirmDelete = null;
     this.confirmCompact = null;
     this.confirmKill = null;
+    this.agentSettingsFor = null;
     this.reorder = false;
     this.agentMenu = null;
     this.spawnForm = null;
@@ -694,7 +703,7 @@ class TopicBoard extends LitElement {
     addEventListener('scroll', unmenu, { passive: true });
     addEventListener('resize', unmenu, { passive: true });
     root.addEventListener('focusin', outside);
-    addEventListener('keydown', (e) => { if (e.key === 'Escape') { this.pickerOpen = false; this.confirmDelete = null; this.confirmCompact = null; this.confirmKill = null; this.agentMenu = null; if (!this.spawnForm?.busy) this.spawnForm = null; if (!this.addProject?.busy) this.addProject = null; } });
+    addEventListener('keydown', (e) => { if (e.key === 'Escape') { this.pickerOpen = false; this.confirmDelete = null; this.confirmCompact = null; this.confirmKill = null; this.agentSettingsFor = null; this.agentMenu = null; if (!this.spawnForm?.busy) this.spawnForm = null; if (!this.addProject?.busy) this.addProject = null; } });
     // The general rule: with nothing locked or being typed in, the hold follows the pointer. Cards and
     // sections do that through hovering; a closing gap (a dismissed card's ghost) has no hover of its own,
     // so moving over it re-aims the hold at the gap's point under the pointer, and moving off it hands the
@@ -1352,6 +1361,7 @@ class TopicBoard extends LitElement {
       ${this.deleteModal()}
       ${this.compactModal()}
       ${this.killModal()}
+      ${this.agentSettingsModal()}
       ${this.agentMenuView()}
       ${this.spawnModal()}
       ${this.addProjectModal()}
@@ -1722,6 +1732,7 @@ class TopicBoard extends LitElement {
       { icon: 'compress', label: a.compact ? 'Compacting…' : 'Compact context…', why: gone ? `${a.name} is disconnected` : a.compact ? 'Already under way' : null,
         act: () => { this.confirmCompact = a.key; } },
       { icon: 'fork_right', label: 'Fork…', why: forkWhy, act: () => this.openSpawn(a.key) },
+      { icon: 'tune', label: 'Settings…', why: null, act: () => { this.agentSettingsFor = a.key; } },
       ...(a.attach && desktop() ? [{ icon: 'terminal', label: 'Copy terminal command', why: null,
         act: () => void navigator.clipboard.writeText(a.attach!).then(() => toast(`Copied: ${a.attach}`), () => toast(a.attach!)) }] : []),
       ...(a.owned ? [{ icon: 'power_settings_new', label: 'Kill…', why: null, act: () => { this.confirmKill = a.key; } }] : []),
@@ -1730,6 +1741,34 @@ class TopicBoard extends LitElement {
       ${items.map((it) => html`<li role="menuitem" aria-disabled=${!!it.why} class=${it.why ? 'off' : ''} data-tip=${it.why ?? nothing}
         @click=${() => { if (it.why) return; close(); rec('agent-menu', { agent: a.key, pick: it.icon }); it.act(); }}><span class="msym">${it.icon}</span>${it.label}</li>`)}
     </ul>`;
+  }
+  // Per-agent settings (the server's AGENT_SETTINGS, every entry): rows of choice chips with their help. The same
+  // rows serve an agent's Settings… (its own values) and Settings → New agents (the defaults).
+  agentSettingRows(rows: AgentSetting[], set: (key: string, v: AgentSettingValue) => void) {
+    return rows.map((x) => html`<div class="row">${x.label}</div>
+      <nav class="filter-bar setting-choice" role="radiogroup" aria-label=${x.label}>${x.choices.map(([v, label, tip]) => html`<button role="radio" aria-checked=${x.value === v}
+        class="chip ${x.value === v ? 'on' : ''}" data-tip=${tip} @click=${() => { x.value = v; this.requestUpdate(); set(x.key, v); }}>${label}</button>`)}</nav>
+      ${x.help ? html`<p class="muted">${x.help}</p>` : nothing}`);
+  }
+  // An agent's own settings (Settings… in its ⋯ menu): saved on every change.
+  declare agentSettingsFor: string | null;
+  agentSettingsModal() {
+    const a = this.state.agents?.[this.agentSettingsFor ?? ''];
+    const close = () => { this.agentSettingsFor = null; };
+    if (!a) { if (this.agentSettingsFor) queueMicrotask(close); return nothing; }
+    const rows = (this.state.agentSettings ?? []).map((t) => ({ ...t, value: a.settings?.[t.key] ?? t.default }));
+    const set = async (key: string, value: AgentSettingValue) => {
+      a.settings = { ...a.settings, [key]: value };
+      rec('agent-setting', { agent: a.key, key, value });
+      const r = await post(`/api/user/agentSettings/${a.key}`, { key, value });
+      if (!r.ok) toast(String((await r.json().catch(() => ({}))).error ?? `Couldn't save ${a.name}'s setting`), 8000);
+    };
+    return html`<div class="modal-back" @click=${close}>
+      <div class="modal agent-settings" role="dialog" aria-modal="true" aria-label=${`${a.name}'s settings`} @click=${(e: Event) => e.stopPropagation()}>
+        <h3>${a.name}</h3>
+        <div class="settings">${this.agentSettingRows(rows, (k, v) => void set(k, v))}</div>
+        <div class="modal-buttons"><button class="quiet-pill" @click=${close}>Done</button></div>
+      </div></div>`;
   }
   // Killing an agent the board started (the kill button on its filter chip, offered only for those): the spawner
   // ends its session for good (not revived after a reboot); its open cards are then a gone agent's.
@@ -2441,6 +2480,10 @@ class TopicBoard extends LitElement {
       <h3>New agents</h3>
       ${choice('spawnMode', html`<p class="muted">How much Claude Code asks before acting, for every agent started from the board: a project's +,
         the fork buttons, and Decker.</p>`)}
+      ${st.agentDefaults?.length ? html`<p class="muted">The settings every agent has (⋯ → Settings… on its row) start as these, for agents that
+        join from now on; agents already here keep their own.</p>
+        ${this.agentSettingRows(st.agentDefaults, (key, value) => void fetch('/api/settings', { method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-card-mode-token': TOKEN }, body: JSON.stringify({ agentDefault: key, value }) }))}` : nothing}
       ${st.platform === 'darwin' ? html`<h3>Running</h3>
         <div class="row">${st.serviceInstalled
           ? html`Runs at login (launchd service). <button class="quiet-pill" @click=${() => service(false)}>Uninstall login service</button>`
@@ -3318,6 +3361,8 @@ class TopicBoard extends LitElement {
     .modal h3 { margin: 0 0 8px; font-size: 17px; }
     .modal p { margin: 0 0 16px; font-size: 14px; line-height: 1.45; }
     .modal-buttons { display: flex; justify-content: flex-end; gap: 8px; }
+    .modal.agent-settings .settings { margin: 4px 0 16px; }
+    .modal.agent-settings .settings p { margin: 0; }
     /* The fork and Add project forms. */
     .modal.spawn { display: flex; flex-direction: column; gap: 10px; }
     .modal.spawn h3, .modal.spawn p { margin-bottom: 0; }

@@ -113,6 +113,14 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   agent, `compactError` for 2 min, gives up after 10). The hooks module polls `GET /api/agent/compact`
   every 3s on a `$.clock.every` timer (idle agents have no turn to hook; held off mid-turn, since
   `$.session.compact()` rejects then), compacts, and reports back with the new size. Agents never hear of it.
+- **Per-agent settings**: one table, `AGENT_SETTINGS` in server.mjs (choice entries), drives both an agent's own
+  Settings… (⋯ menu; `/api/user/agentSettings/<agent>`, kept on the agent in board.json as `settings`) and the
+  defaults under Settings → New agents (config.json `agentDefaults`, posted to `/api/settings` as `agentDefault`).
+  A new entry needs no second place. A first-time registration copies the defaults in; changing them never touches
+  agents already there. First entry `autoCompactEarly`: the server decides on each `/api/agent/context` report,
+  queuing the compact button's own request (the response says `compactQueued`, so the hooks module takes it at once);
+  loop guards in memory: asked once until a report at or under the threshold, a failure backs off 10 min
+  (`BOARD_AUTO_COMPACT_BACKOFF_MS`); noted in events.log.
 - **Starting agents** (`/api/user/spawn`: a project's + in the filter list, forks, Decker; the New agent button is gone, projects come from Add project): on
   success the server lists the agent in `state.starting` (in memory, gone on register or after 3 min,
   `BOARD_STARTING_MS`; not kept over a restart) and the filter list shows it as a dashed, colourless, unclickable placeholder.

@@ -10,7 +10,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 
 export const MODEL = { model: 'sonnet', effort: 'low' };
-export const COMPACT_ABOVE = Number(process.env.DECKER_COMPACT_ABOVE || 40000);
+export const COMPACT_ABOVE = Number(process.env.DECKER_COMPACT_ABOVE || 80000);
 
 export class Busy extends Error {}
 

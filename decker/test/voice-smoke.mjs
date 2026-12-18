@@ -116,11 +116,39 @@ try {
   await sleep(500);
   ok(!deckerLog().slice(logBefore).includes('went away'), '…without taking Voice Operator for gone (it may only be restarting)');
 
+  // The user spoke and no words were caught: an empty transcript that cut nothing off (older Voice Operator), or one
+  // flagged unheard. Decker says so, with no turn; the record says "(unheard)".
+  await sleep(1500);
+  const conv = () => fs.readFileSync(path.join(DATA, 'decker', 'conversation.jsonl'), 'utf8');
+  const sorry = () => vo.speeches.filter((b) => spoken(b).startsWith("Sorry, I didn't catch that.")).length;
+  const p0 = prompts().length;
+  vo.send({ type: 'transcript', text: '', body: '', trigger: null, interrupted: false, reason: 'silence', command: null });
+  ok(await until(() => sorry() === 1), "an empty transcript: \"Sorry, I didn't catch that.\"");
+  await sleep(1200);
+  vo.send({ type: 'transcript', text: '', body: '', trigger: null, interrupted: false, reason: 'silence', command: null, unheard: true, speechMs: 640 });
+  ok(await until(() => sorry() === 2), '…and one Voice Operator flags unheard');
+  ok(prompts().length === p0, '…with no turn for the model');
+  ok((conv().match(/"\(unheard\)"/g) ?? []).length === 2, '…and "(unheard)" in the conversation record');
+
+  // Deploying Decker changes: board decker restart stops it with the handshake and starts it again; coming back so
+  // soon is a restart, not "the user is back".
+  await sleep(1500);
+  const oldPid = Number(fs.readFileSync(pidFile, 'utf8'));
+  const p1 = prompts().length, hellos1 = vo.hellos.length;
+  const said = board(null, 'decker', 'restart');
+  ok(/Decker restarted \(pid \d+ → \d+\)/.test(said), `board decker restart (${said})`);
+  ok(await until(() => vo.hellos.length > hellos1 && vo.connected() && Number(fs.readFileSync(pidFile, 'utf8')) !== oldPid), '…a new Decker, connected again');
+  ok(fs.readFileSync(path.join(DATA, 'decker', 'log.jsonl'), 'utf8').includes('"saved-for-restart"'), '…the old one saved its state first (the handshake, not a kill)');
+  ok(fs.readFileSync(path.join(DATA, 'events.log'), 'utf8').includes('decker saved what it was in the middle of'), '…and answered readyToStop');
+  await sleep(1000);
+  ok(!prompts().slice(p1).some((p) => p.includes('THE USER IS BACK')), '…and coming back so soon is not "the user is back"');
+
   // Muted: the board stops it.
   const pid = Number(fs.readFileSync(pidFile, 'utf8'));
   await setting('deckerMuted', true);
   ok(await until(() => { try { process.kill(pid, 0); return false; } catch { return true; } }), 'muted: Decker stops');
   ok(fs.readFileSync(path.join(DATA, 'events.log'), 'utf8').includes('decker stopped (muted)'), '…and events.log says so');
+  ok(fs.readFileSync(path.join(DATA, 'events.log'), 'utf8').includes('decker: asked to stop (muted)'), '…by the handshake, not a kill');
 
   // Unmuted with hands-free off: Voice Operator connects (speaker on) before the hands-free check, yet the page is
   // never told Decker can be heard in between (the bar's buttons would flash bright).

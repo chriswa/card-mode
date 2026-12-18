@@ -54,6 +54,9 @@
 //        the board's New agent form starts agents for it; an agent's own directory fills it in when unset)
 //        set BOARD_AGENT to it (or pass --agent) for everything else
 //   board serve | restart                             start the board server detached if it isn't running / restart it
+//        (restart lets Decker finish what it is saying or doing and save the rest first: the stop handshake)
+//   board decker restart                             restart Decker alone, with the same handshake, on the code on disk:
+//        how to deploy Decker changes (never kill its process)
 //   board service [install|uninstall]               macOS: run the board at login under launchd (status without an argument)
 //   board url [--agent K]                            the link to give the user (it carries the board's token)
 //   board config [key [value]]                       list or set settings (lan true: reachable from a phone)
@@ -495,6 +498,13 @@ switch (cmd) {
     const up = async () => { try { await fetch(base + '/'); return true; } catch { return false; } };
     const info = async () => { try { return await (await api('/api/info')).json(); } catch { return null; } };
     const service = serviceState();
+    // Before the board goes: Decker finishes its sentence, its turn and the user's words, and saves the rest (up to
+    // ~35s). An older board without the route answers 404: it simply gets killed, as before.
+    const goingDown = cmd === 'restart' || (service.installed ? service.serverPath !== path.join(root, 'server.mjs') : (await info())?.root !== root);
+    if (goingDown && (await up())) {
+      const r = await api('/api/decker/stop', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ hold: true }) }).then((x) => x.json()).catch(() => null);
+      if (r?.stopped) console.log('Decker saved what it was in the middle of and stopped');
+    }
     if (service.installed && service.serverPath !== path.join(root, 'server.mjs')) {
       console.log(`the login service ran ${service.serverPath}; pointing it at this copy`);
       await serviceInstall(root);
@@ -516,6 +526,16 @@ switch (cmd) {
     }
     for (let i = 0; i < 50 && !(await up()); i++) await new Promise((r) => setTimeout(r, 100));
     console.log((await up()) ? `running: ${base}/${serviceState().installed ? ' (login service)' : ''}` : `failed to start: see ${path.join(DATA_DIR, 'server.log')}`);
+    break;
+  }
+  // Decker alone: `board decker restart` stops it with the handshake (it finishes its sentence and turn, saves the rest)
+  // and the board starts it again from the code on disk, which picks up where it left off.
+  case 'decker': {
+    if (rest[0] !== 'restart') { console.error('usage: board decker restart'); process.exit(2); }
+    const r = await api('/api/decker/restart', { method: 'POST' }).catch((e) => fail(`the board isn't running (${e.message})`));
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) fail(j.error || `${r.status}`);
+    console.log(j.stopped ? `Decker restarted (pid ${j.stopped} → ${j.pid ?? 'starting'})` : `Decker started (pid ${j.pid ?? 'starting'})`);
     break;
   }
   // The login service (macOS): launchd starts the board at login and keeps it running, so no Claude

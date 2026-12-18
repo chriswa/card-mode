@@ -857,7 +857,14 @@ function drawProjectIcon(name, dir, desc) {
 // child and starts it again if it stops (waiting longer each time it fails quickly, up to 30s). Its stdin is a
 // pipe from here, so it leaves when the board does. Output: <data>/decker/decker.log. Over its IPC channel it
 // tells why nobody can hear it (`{ away: [reason, …] }`, empty when they can), kept here in memory.
+// Stopping it is a handshake (stopDecker), never a plain kill: `{ prepareStop, deadlineMs }`; Decker finishes what it is
+// in the middle of (a turn, a sentence, the user's words), saves the rest for the next Decker, answers
+// `{ readyToStop }` and exits. Killed only if it hasn't gone DECKER_STOP_MS + 5s later. Every stop goes this way: muting,
+// `board decker restart` (/api/decker/restart: stopped, then started again from the code on disk), `board restart`
+// (/api/decker/stop with hold, first), and the board's own SIGTERM/SIGINT.
 let deckerChild = null, deckerTimer = null, deckerFails = 0, deckerAwayWhy = null; // null: not heard from yet
+const DECKER_STOP_MS = Number(process.env.BOARD_DECKER_STOP_MS || 30000);
+let deckerHeldUntil = 0; // the board is about to restart: Decker, stopped for it, isn't started again here meanwhile
 const AWAY_SAYS = { 'Voice Operator is not running': "Voice Operator isn't running", 'speaker off': "Voice Operator's speaker is off", 'hands-free is off': 'hands-free is off everywhere' };
 // Why Decker can't be heard, for the page (the bar greys its buttons out), or null: it can be, or it's muted.
 function deckerAway() {
@@ -866,12 +873,29 @@ function deckerAway() {
   if (!deckerAwayWhy) return "it's starting";
   return deckerAwayWhy.length ? deckerAwayWhy.map((w) => AWAY_SAYS[w] ?? w).join('; ') : null;
 }
+// Ask Decker to stop (the handshake above); resolves once it has exited. Started again afterwards unless muted or held.
+function stopDecker(why) {
+  const c = deckerChild;
+  if (!c) return Promise.resolve(false);
+  if (c.stopping) return c.stopping;
+  note(`decker: asked to stop (${why})`);
+  c.stopWhy = why;
+  c.stopping = new Promise((resolve) => {
+    const kill = setTimeout(() => { note(`decker did not stop within ${(DECKER_STOP_MS + 5000) / 1000}s: killed`); c.kill('SIGKILL'); }, DECKER_STOP_MS + 5000);
+    c.once('exit', () => { clearTimeout(kill); resolve(true); });
+    c.on('message', (m) => { if (m?.readyToStop) note('decker saved what it was in the middle of and is stopping'); });
+    try { c.send({ prepareStop: true, deadlineMs: DECKER_STOP_MS }); } catch { c.kill(); }
+  });
+  return c.stopping;
+}
 function superviseDecker() {
   if (config.deckerMuted === true) {
     clearTimeout(deckerTimer); deckerTimer = null;
-    if (deckerChild) { const c = deckerChild; deckerChild = null; deckerAwayWhy = null; c.kill(); note('decker stopped (muted)'); }
+    if (deckerChild) stopDecker('muted');
     return;
   }
+  if (deckerHeldUntil === Infinity) return; // the board is stopping
+  if (Date.now() < deckerHeldUntil) { clearTimeout(deckerTimer); deckerTimer = setTimeout(() => { deckerTimer = null; superviseDecker(); }, deckerHeldUntil - Date.now() + 50); return; }
   if (deckerChild || deckerTimer) return;
   fs.mkdirSync(path.join(DATA_DIR, 'decker'), { recursive: true });
   const log = fs.openSync(path.join(DATA_DIR, 'decker', 'decker.log'), 'a');
@@ -891,6 +915,12 @@ function superviseDecker() {
     if (deckerChild !== child) return;
     deckerChild = null; deckerAwayWhy = null;
     broadcast();
+    // Stopped by the handshake: muted (stays off), held for a board restart, or a restart (started again at once).
+    if (child.stopping) {
+      note(child.stopWhy === 'muted' ? 'decker stopped (muted)' : `decker stopped (${child.stopWhy})`);
+      superviseDecker();
+      return;
+    }
     deckerFails = Date.now() - started > 60000 ? 0 : deckerFails + 1;
     const wait = Math.min(30000, 1000 * 2 ** Math.max(0, deckerFails - 1));
     note(`decker exited (${signal ?? code}); starting it again in ${wait / 1000}s`);
@@ -898,9 +928,19 @@ function superviseDecker() {
   });
 }
 process.on('exit', () => deckerChild?.kill());
+// Stopping the board (launchd's kickstart, `board restart`, Ctrl+C): Decker first, by the handshake. A second
+// signal doesn't wait.
+for (const sig of ['SIGTERM', 'SIGINT']) {
+  process.on(sig, () => {
+    if (deckerHeldUntil === Infinity) process.exit(0);
+    deckerHeldUntil = Infinity;
+    stopDecker(`the board is stopping (${sig})`).finally(() => process.exit(0));
+  });
+}
 
 function restartSoon() {
-  setTimeout(() => {
+  deckerHeldUntil = Infinity;
+  stopDecker('the board is restarting').finally(() => setTimeout(() => {
     if (!AS_SERVICE) {
       const log = fs.openSync(path.join(DATA_DIR, 'server.log'), 'a');
       spawn(process.execPath, ['-e', `setTimeout(()=>require('child_process').spawn(process.argv[1],[process.argv[2]],{detached:true,stdio:'ignore',env:process.env}).unref(),800)`,
@@ -908,7 +948,7 @@ function restartSoon() {
     }
     server.close();
     process.exit(0);
-  }, 200);
+  }, 200));
 }
 
 // ---------- spawning agents from the board ----------
@@ -1081,6 +1121,22 @@ const server = http.createServer(async (req, res) => {
       if (b.key === 'deckerMuted') superviseDecker();
       if (SETTINGS[b.key].restart) restartSoon(); else changed();
       return;
+    }
+    // Decker's handshake from outside (tools/board.mjs): restart it (deploying Decker changes: the new Decker runs the
+    // code on disk), or stop it before the board restarts (`hold`: not started again by this board for a minute).
+    if (url.pathname === '/api/decker/restart' && req.method === 'POST') {
+      if (config.deckerMuted === true) return json(res, 409, { error: 'Decker is muted (Settings): nothing to restart' });
+      const was = deckerChild?.pid ?? null;
+      if (deckerChild) await stopDecker('restart asked for (board decker restart)');
+      else superviseDecker();
+      return json(res, 200, { stopped: was, pid: deckerChild?.pid ?? null });
+    }
+    if (url.pathname === '/api/decker/stop' && req.method === 'POST') {
+      const b = await body(req).catch(() => ({}));
+      if (b?.hold) deckerHeldUntil = Math.max(deckerHeldUntil, Date.now() + 60000);
+      const was = deckerChild?.pid ?? null;
+      await stopDecker(b?.hold ? 'the board is about to restart' : 'stop asked for');
+      return json(res, 200, { stopped: was });
     }
     // Run at login (macOS): install or remove the launchd service. tools/board.mjs does the work from
     // outside, since it has to stop this very process.

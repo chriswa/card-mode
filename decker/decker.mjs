@@ -481,7 +481,10 @@ export class Decker {
     }
     let answer;
     for (let tries = 0; ; tries++) {
-      try { answer = await this.model.ask({ prompt, systemPrompt: fresh ? SYSTEM_PROMPT : undefined, sessionId: fresh ? undefined : saved.sessionId }); break; }
+      // The instructions go with every ask, not only a new session's: a session compacted while idle and then resumed
+      // cold by a new process comes back from the summary alone, without them (seen Dec 15–18). The daemon takes the
+      // same prompt on a continuing ask (it refuses only a different one).
+      try { answer = await this.model.ask({ prompt, systemPrompt: SYSTEM_PROMPT, sessionId: fresh ? undefined : saved.sessionId }); break; }
       catch (e) { if (!(e instanceof Busy) || tries >= 5) throw e; await new Promise((r) => setTimeout(r, 1000)); }
     }
     this.files.saveSession({ sessionId: answer.session_id, promptHash: PROMPT_HASH });

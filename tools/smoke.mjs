@@ -19,7 +19,10 @@ fs.appendFileSync(f + '.log', JSON.stringify(process.argv[2]) + '\\n');
 const l = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split('\\n').filter(Boolean) : [];
 console.log(l.shift() ?? ''); fs.writeFileSync(f, l.join('\\n'));
 `, { mode: 0o755 });
-const env = { ...process.env, BOARD_PORT: String(PORT), BOARD_DATA: DATA, CLAUDE_SESSION_ID: '', CLAUDE_CODE_SESSION_ID: '', BOARD_ASKING_LAPSE_MS: '1500', BOARD_SNOOZE_CHECK_MS: '300', BOARD_NAME_CMD: path.join(DATA, 'namer') }; // several test agents from one session: no renames
+// Decker runs unless muted; muted here (it gets its own board at the end), and never near the real Voice Operator.
+fs.writeFileSync(path.join(DATA, 'config.json'), JSON.stringify({ deckerMuted: true }));
+const NO_VOICEOP = { VOICEOP_DISCOVERY: path.join(DATA, 'no-voice-operator.json'), DECKER_MODEL_CMD: '/usr/bin/false' };
+const env = { ...process.env, ...NO_VOICEOP, BOARD_PORT: String(PORT), BOARD_DATA: DATA, CLAUDE_SESSION_ID: '', CLAUDE_CODE_SESSION_ID: '', BOARD_ASKING_LAPSE_MS: '1500', BOARD_SNOOZE_CHECK_MS: '300', BOARD_NAME_CMD: path.join(DATA, 'namer') }; // several test agents from one session: no renames
 const base = `http://127.0.0.1:${PORT}`;
 let failures = 0;
 const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); if (!cond) failures++; };
@@ -54,7 +57,7 @@ try {
   ok((await post('/api/settings', { key: 'cardIcons', value: 'yes' })).status === 400, 'settings take true/false only');
   const st = await (await fetch(base + '/api/settings', authed())).json();
   ok(st.settings.some((x) => x.key === 'lan') && st.settings.some((x) => x.key === 'cardIcons'), 'the settings list lan and cardIcons');
-  ok(st.settings.find((x) => x.key === 'decker')?.value === false, 'the settings list decker (Decker on/off), off by default');
+  ok(st.settings.find((x) => x.key === 'deckerMuted')?.value === true && st.settings.find((x) => x.key === 'followOff')?.value === false, 'the settings list deckerMuted and followOff');
   ok((await fetch(base + '/manifest.webmanifest')).headers.get('content-type') === 'application/manifest+json', 'the web app manifest is served');
 
   // Projects
@@ -113,9 +116,9 @@ try {
   ok((await post('/api/user/focus', { card: b1, intent: 'reply' })).status === 200 && (await state()).deckerFocus.intent === 'reply', 'a focus says why: reply (Decker is about to reply on it)');
   ok((await post('/api/user/focus', { card: b1, intent: 'sing' })).status === 400, '…one of mention, reply, dismiss');
   ok(!board('alice', 'inbox').includes('focus') && !board('bob', 'inbox').includes('focus'), 'agents are not told');
-  ok((await state()).settings.follow === false, 'Follow is off by default');
-  ok((await post('/api/settings', { key: 'follow', value: true })).status === 200 && (await state()).settings.follow === true, 'Follow is one setting, shared by every page');
-  await post('/api/settings', { key: 'follow', value: false });
+  ok((await state()).settings.followOff === false, 'Follow is on by default');
+  ok((await post('/api/settings', { key: 'followOff', value: true })).status === 200 && (await state()).settings.followOff === true, 'Follow is one setting, shared by every page');
+  await post('/api/settings', { key: 'followOff', value: false });
   ok((await post('/api/user/new', { text: 'nobody' })).status === 400, 'a new topic needs an agent');
   const n = await (await post('/api/user/new', { text: 'for Bob', agent: 'bob' })).json();
   ok((await card(n.id)).title === '' && (await card(n.id)).agent === 'bob', 'a new topic starts untitled, with its agent');
@@ -570,6 +573,35 @@ console.log('started fake');
 } finally {
   server.kill();
   fs.rmSync(DATA, { recursive: true, force: true });
+}
+
+// Decker on by default, on a board of its own: a config from when Decker and Follow were opt in (`decker`,
+// `follow`) has them on again; with no Voice Operator, Decker says it can't be heard and the page is told why.
+{
+  const D2 = fs.mkdtempSync(path.join(os.tmpdir(), 'card-mode-smoke-decker-'));
+  fs.writeFileSync(path.join(D2, 'config.json'), JSON.stringify({ decker: false, follow: false }));
+  const env2 = { ...process.env, VOICEOP_DISCOVERY: path.join(D2, 'no-voice-operator.json'), DECKER_MODEL_CMD: '/usr/bin/false', BOARD_PORT: '48296', BOARD_DATA: D2, CLAUDE_SESSION_ID: '', CLAUDE_CODE_SESSION_ID: '' };
+  const b2 = 'http://127.0.0.1:48296', t2 = () => fs.readFileSync(path.join(D2, 'token'), 'utf8').trim();
+  const st2 = async () => (await fetch(b2 + '/api/state', { headers: { 'x-card-mode-token': t2() } })).json();
+  const set2 = (key, value) => fetch(b2 + '/api/settings', { method: 'POST', headers: { 'content-type': 'application/json', 'x-card-mode-token': t2() }, body: JSON.stringify({ key, value }) });
+  const until = async (cond, ms = 8000) => { for (let t = 0; t < ms; t += 100) { if (await cond()) return true; await new Promise((r) => setTimeout(r, 100)); } return false; };
+  const s2 = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], { env: env2, stdio: 'ignore' });
+  try {
+    for (let i = 0; i < 50; i++) { try { await fetch(b2 + '/'); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+    const s = await st2();
+    ok(s.settings.deckerMuted === false && s.settings.followOff === false, 'Decker and Follow are on by default, even after the old opt-in settings said off');
+    ok(await until(async () => (await st2()).deckerAway === "Voice Operator isn't running"), 'Decker runs, and tells the page it can\'t be heard: Voice Operator isn\'t running');
+    ok(fs.existsSync(path.join(D2, 'decker', 'decker.pid')), '…as the board\'s child');
+    await set2('deckerMuted', true);
+    ok((await st2()).deckerAway === null, 'muted: no away reason (nothing to hear)');
+    ok(await until(() => !fs.existsSync(path.join(D2, 'decker', 'decker.pid'))), '…and Decker is stopped');
+    const cfg = JSON.parse(fs.readFileSync(path.join(D2, 'config.json'), 'utf8'));
+    ok(cfg.deckerMuted === true && !('decker' in cfg) && !('follow' in cfg), 'the old keys leave the config file at its next write');
+  } finally {
+    s2.kill();
+    await new Promise((r) => setTimeout(r, 300));
+    fs.rmSync(D2, { recursive: true, force: true });
+  }
 }
 console.log(failures ? `${failures} failed` : 'all passed');
 process.exit(failures ? 1 : 0);

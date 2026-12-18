@@ -23,7 +23,9 @@ if (name !== 'Ghost') require('child_process').spawn('/bin/sh', ['-c', 'sleep 0.
   { detached: true, stdio: 'ignore', env: { ...process.env, BOARD_AGENT: '' } }).unref();
 console.log('started fake');
 `, { mode: 0o755 });
-const env = { ...process.env, BOARD_PORT: String(PORT), BOARD_DATA: DATA, CLAUDE_SESSION_ID: '', CLAUDE_CODE_SESSION_ID: '', BOARD_NAME_CMD: path.join(DATA, 'namer'), BOARD_SNOOZE_CHECK_MS: '300', DECKER_FOCUS_BEAT_MS: '50' };
+// The board's own Decker stays muted: this test runs one in text mode (and never near the real Voice Operator).
+fs.writeFileSync(path.join(DATA, 'config.json'), JSON.stringify({ deckerMuted: true }));
+const env = { ...process.env, VOICEOP_DISCOVERY: path.join(DATA, 'no-voice-operator.json'), BOARD_PORT: String(PORT), BOARD_DATA: DATA, CLAUDE_SESSION_ID: '', CLAUDE_CODE_SESSION_ID: '', BOARD_NAME_CMD: path.join(DATA, 'namer'), BOARD_SNOOZE_CHECK_MS: '300', DECKER_FOCUS_BEAT_MS: '50' };
 let failures = 0;
 const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); if (!cond) failures++; };
 const board = (agent, ...args) => execFileSync(process.execPath, [path.join(ROOT, 'tools/board.mjs'), ...args], { env: { ...env, BOARD_AGENT: agent ?? '' }, encoding: 'utf8' }).trim();

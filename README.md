@@ -96,9 +96,9 @@ of the board (pick which agent it's for).
 
 On a computer the controls live in a sidebar on the left: the logo, the
 buttons below, and under them the filter, always shown. On a phone they're a
-single row across the top, and the filter has a screen of its own: the robot
-button (beside the Settings gear) opens **Agents**, and the cards button
-takes you back to the board.
+single row across the top, and the filter has a screen of its own: tap the
+logo at the top left to open **Agents**, and tap it again to go back to the
+board.
 
 - **Filter**: show one project's cards or one agent's: "All projects", then
   each project with its agents under it. With an agent picked, new cards go to

@@ -38,7 +38,8 @@ type Settings = { settings: { key: string; label: string; restart: boolean; kind
 type Page = 'agents' | 'cards' | 'dismissed'; // phone width: the pages you swipe between, left to right
 type State = { cards: Card[]; order: string[]; dismissed?: Card[]; agents?: Record<string, Agent>;
   projects?: Record<string, { name: string; icon?: string; dir?: string }>; home?: string;
-  settings?: { cardIcons: boolean; teeth?: boolean; bugAgent?: string | null; decker?: boolean; follow?: boolean }; stamping?: string[];
+  settings?: { cardIcons: boolean; teeth?: boolean; bugAgent?: string | null; deckerMuted?: boolean; followOff?: boolean }; stamping?: string[];
+  deckerAway?: string | null; // why Decker can't be heard (it's allowed but away, starting or stopped), else null
   deckerFocus?: { card: string; at: string; age: number; sinceAge: number; intent?: 'mention' | 'reply' | 'dismiss' }; // the card Decker is talking about (age, sinceAge: ms ago)
   starting?: { key: string; name: string; project?: string; at: string }[]; // agents the board just started, not yet registered
   filterOrder?: FilterOrder }; // the filter list's order, as the user dragged it (shared by every browser)
@@ -166,23 +167,10 @@ const bullhornIcon = svg`<svg class="bullhorn" viewBox="0 0 24 24" fill="current
 const trashIcon = svg`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round">
   <path d="M2.3 4.2h11.4M6.1 4.2V2.5h3.8v1.7M3.7 4.2l.8 9.3a1 1 0 0 0 1 .9h5a1 1 0 0 0 1-.9l.8-9.3M6.6 6.8v5M9.4 6.8v5"/></svg>`;
 
-// A robot's face, for the Agents screen (phone width): a head with an antenna, ears, two eyes and a mouth.
-const robotIcon = svg`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round">
-  <rect x="2.8" y="5" width="10.4" height="8.6" rx="2"/><path d="M8 5V3.1M1.3 8.3v2.4M14.7 8.3v2.4M6.3 11.3h3.4"/>
-  <circle cx="8" cy="2.4" r=".8" fill="currentColor" stroke="none"/>
-  <circle cx="5.9" cy="8.6" r="1.1" fill="currentColor" stroke="none"/><circle cx="10.1" cy="8.6" r="1.1" fill="currentColor" stroke="none"/></svg>`;
-
-// Three cards splayed like a hand (the logo's, as a line drawing), for "back to your cards" from a screen.
-// Each card hides the outline of the ones behind it (a mask cut to its shape), so they read as stacked.
-const CARD_RECT = 'x="5" y="3.5" width="7" height="9.5" rx="1.2"';
-const cardsIcon = (() => {
-  const card = (deg: number, attrs: string) => `<rect ${CARD_RECT} transform="rotate(${deg} 9 15)" ${attrs}/>`;
-  const cut = (deg: number) => card(deg, 'fill="black" stroke="black" stroke-width="2.6"');
-  return svg`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round">
-    ${unsafeSVG(`<defs><mask id="cards-mid" maskUnits="userSpaceOnUse" x="0" y="0" width="16" height="16"><rect width="16" height="16" fill="white"/>${cut(10)}</mask>
-      <mask id="cards-back" maskUnits="userSpaceOnUse" x="0" y="0" width="16" height="16"><rect width="16" height="16" fill="white"/>${cut(10)}${cut(-7)}</mask></defs>
-      <g mask="url(#cards-back)">${card(-24, '')}</g><g mask="url(#cards-mid)">${card(-7, '')}</g>${card(10, '')}`)}</svg>`;
-})();
+// Muted / off: a slash through a bar icon, SF Symbols style. The icon is cut away in a band along the diagonal
+// (a CSS mask on .cut), and this line drawn in it, so a small gap rings the slash.
+const slashed = (icon: unknown) => html`<span class="slashed"><span class="cut">${icon}</span><svg class="slash" viewBox="0 0 24 24" aria-hidden="true">
+  <path d="M3.5 3.5 20.5 20.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg></span>`;
 
 // An agent's icon, or its initial on a dot of its colour when it registered none.
 const agentIcon = (a?: Agent) => (a?.icon
@@ -1359,20 +1347,13 @@ class TopicBoard extends LitElement {
       ${this.agentMenuView()}
       ${this.spawnModal()}
       <header class="bar ${APP ? 'app' : ''}">
-        <h1 class="board-title"><img class="logo" src="/favicon.svg" alt=""><span class="title-name">${APP?.board || 'Card Mode'}</span></h1>
+        <h1 class="board-title">${this.logoButton()}<span class="title-name">${APP?.board || 'Card Mode'}</span></h1>
         ${screen ? nothing : this.dismissedView ? html`<h1 class="page-title"><span class="page-title-icon">${trashIcon}</span>Dismissed cards</h1>` : this.filterTitle()}
         <span class="spacer"></span>
-        <span class="bar-buttons">${screen ? html`
-          <button class="fold-all-btn cards-btn" data-tip="Back to your cards" aria-label="Back to your cards"
-            @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => void this.closeScreen()}>${cardsIcon}</button>` : html`
-          <!-- Follow left of Decker: it appears when Decker goes on, and the Decker button stays under the pointer. -->
-          ${this.state.settings?.decker || this.state.settings?.follow ? html`<button class="fold-all-btn ${this.state.settings?.follow ? 'inverted' : ''}"
-            aria-pressed=${!!this.state.settings?.follow} aria-label="Follow Decker"
-            data-tip=${this.state.settings?.follow ? 'Following Decker: every screen jumps to the card it\'s talking about (click to stop)' : 'Follow Decker: jump to the card it\'s talking about'}
-            @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => this.toggleSetting('follow')}><span class="msym walk">directions_walk</span></button>` : nothing}
-          <button class="fold-all-btn ${this.state.settings?.decker ? 'inverted' : ''}" aria-pressed=${!!this.state.settings?.decker} aria-label="Decker"
-            data-tip=${this.state.settings?.decker ? 'Decker, the voice receptionist: on (click to turn it off)' : 'Decker, the voice receptionist: off (click to turn it on)'}
-            @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => this.toggleSetting('decker')}>${bullhornIcon}</button>
+        <span class="bar-buttons">${screen ? nothing : html`
+          <!-- Follow left of Decker. -->
+          ${this.followButton()}
+          ${this.deckerButton()}
           ${(() => {
             // One button: "+" (expand all) while every card shown is folded; otherwise "−" (collapse all).
             const allFolded = shown.length > 0 && shown.every((c) => this.collapsed.has(c.id));
@@ -1386,9 +1367,6 @@ class TopicBoard extends LitElement {
           ${this.bugAgent ? html`<button class="fold-all-btn" data-tip="Report a bug: sends the last 3 seconds of what happened on the page to ${this.bugAgent.name} (⌥B)" aria-label="Report a bug"
             @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => void this.reportBug()}><span class="msym bug">bug_report</span></button>` : nothing}
 `}
-        <button class="fold-all-btn agents-btn ${this.agentsOpen && !this.settingsOpen ? 'inverted' : ''} ${this.filtered() && !this.agentsOpen ? 'filtering' : ''} ${this.anyAsking() ? 'asking' : ''}"
-          data-tip=${this.anyAsking() ? 'Agents (one is waiting for you to approve something in its terminal)' : this.filtered() ? 'Agents (a filter is on)' : 'Agents'} aria-label="Agents" aria-pressed=${this.agentsOpen && !this.settingsOpen}
-          @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => void this.toggleAgents()}>${robotIcon}</button>
         <button class="fold-all-btn gear ${this.settingsOpen ? 'inverted' : ''}" data-tip="Settings" aria-label="Settings" aria-pressed=${!!this.settingsOpen}
           @click=${() => this.toggleSettings()}><span class="msym">settings</span></button></span>
         ${this.settingsOpen ? nothing : this.sideFilters()}
@@ -1461,7 +1439,7 @@ class TopicBoard extends LitElement {
     const el = this.shadowRoot?.querySelector<HTMLElement>(`main > #card-${CSS.escape(f.card)}:not([data-ghost])`);
     const r = el?.getBoundingClientRect();
     const seen = !!r && r.bottom > this.topInset() && r.top < innerHeight;
-    if (seen || this.state.settings?.follow) this.focusHold = { id: f.card, edge: f.intent === 'reply' ? 'bottom' : 'top', since: performance.now() };
+    if (seen || !this.state.settings?.followOff) this.focusHold = { id: f.card, edge: f.intent === 'reply' ? 'bottom' : 'top', since: performance.now() };
     this.follow(f.card, f.intent === 'reply');
   }
   // The lines beside the card Decker is talking about: on every device, whether or not Follow is on.
@@ -1496,7 +1474,7 @@ class TopicBoard extends LitElement {
   // on the board (a card on the Dismissed page is followed only while you're there). A card a filter hides, or
   // one that's gone, isn't followed: the filter stays yours. A folded card was opened (takeFocus).
   private follow(id: string, reply = false) {
-    if (!this.state.settings?.follow) return;
+    if (this.state.settings?.followOff) return;
     const skip = (why: string) => rec('follow', { card: id, skipped: why });
     if (this.settingsOpen) return skip('settings');
     if (this.typing()) return skip('typing');
@@ -1543,8 +1521,35 @@ class TopicBoard extends LitElement {
     this.heldAtY = scrollY;
     rec('follow', { card: id, reply, from: Math.round(from), y: Math.round(scrollY), h: Math.round(h), tall: h > room });
   }
+  // Phone width: the logo at the bar's top left is the Agents button, drawn inverted (a silhouette) while Agents is
+  // open; tinted magenta while an agent waits on a prompt in its terminal. Desktop: just the logo (the sidebar is
+  // Agents; CSS makes it inert there).
+  logoButton() {
+    const open = this.agentsOpen && !this.settingsOpen, asking = this.anyAsking();
+    const tip = open ? 'Back to your cards' : asking ? 'Agents (one is waiting for you to approve something in its terminal)' : 'Agents';
+    return html`<button class="logo-btn agents-btn ${open ? 'inverted' : ''} ${asking ? 'asking' : ''}" data-tip=${tip} aria-label=${tip} aria-pressed=${open}
+      @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => void this.toggleAgents()}><img class="logo" src="/favicon.svg" alt=""><span class="logo-solid"></span></button>`;
+  }
+  // Decker's bullhorn: on unless muted (slashed, inverted); greyed out while it's on but can't be heard.
+  deckerButton() {
+    const muted = !!this.state.settings?.deckerMuted, away = muted ? null : this.state.deckerAway ?? null;
+    const tip = muted ? 'Decker, the voice receptionist, is muted (click to unmute)'
+      : away ? `Decker can't be heard: ${away} (click to mute)` : 'Decker, the voice receptionist, is on (click to mute)';
+    return html`<button class="fold-all-btn ${muted ? 'inverted' : ''} ${away ? 'greyed' : ''}" aria-pressed=${muted} aria-label="Mute Decker" data-tip=${tip}
+      @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => this.toggleSetting('deckerMuted')}>${muted ? slashed(bullhornIcon) : bullhornIcon}</button>`;
+  }
+  // Follow Decker (the walking person): on unless turned off (slashed, inverted); greyed out with Decker's button.
+  followButton() {
+    const off = !!this.state.settings?.followOff, muted = !!this.state.settings?.deckerMuted, away = muted ? null : this.state.deckerAway ?? null;
+    const why = muted ? 'Decker is muted' : away ? `Decker can't be heard: ${away}` : '';
+    const tip = off ? `Not following Decker${why ? ` (${why})` : ''}: click to jump to the card it's talking about`
+      : `Following Decker: every screen jumps to the card it's talking about${why ? `, but ${why}` : ''} (click to stop)`;
+    const walk = html`<span class="msym walk">directions_walk</span>`;
+    return html`<button class="fold-all-btn ${off ? 'inverted' : ''} ${why ? 'greyed' : ''}" aria-pressed=${off} aria-label="Don't follow Decker" data-tip=${tip}
+      @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => this.toggleSetting('followOff')}>${off ? slashed(walk) : walk}</button>`;
+  }
   // The bar's Decker and Follow buttons: flip the board-wide setting.
-  private toggleSetting(key: 'follow' | 'decker') {
+  private toggleSetting(key: 'followOff' | 'deckerMuted') {
     const on = !this.state.settings?.[key];
     rec(`${key}-toggle`, { on });
     this.state = { ...this.state, settings: { cardIcons: false, ...this.state.settings, [key]: on } }; // at once; the server confirms
@@ -2299,9 +2304,9 @@ class TopicBoard extends LitElement {
         Outline busy cards instead of dimming them <span class="muted">(this browser only)</span></label>
       ${this.bugAgentPicker(set)}
       <h3>Voice</h3>
-      ${toggle('decker', html`<p class="muted">On, it talks only while Voice Operator's hands-free is on somewhere (the Mac or its phone app):
+      ${toggle('deckerMuted', html`<p class="muted">Unmuted, it talks only while Voice Operator's hands-free is on somewhere (the Mac or its phone app):
         with hands-free off nobody is listening, so news waits until it's back on.</p>`)}
-      ${toggle('follow')}
+      ${toggle('followOff')}
       <h3>New agents</h3>
       ${choice('spawnMode', html`<p class="muted">How much Claude Code asks before acting, for every agent started from the board: the New agent
         and fork buttons, and Decker.</p>`)}
@@ -2637,8 +2642,8 @@ class TopicBoard extends LitElement {
       ${this.sideFilters(true)}
     </section>`;
   }
-  // Phone width, on the board: a filter that's on takes the logo and board name's place at the top left, so a
-  // filtered board says so. Tapping it opens the Agents screen; the × drops the filter (not ?agent=, which is
+  // Phone width, on the board: a filter that's on takes the board name's place, right of the logo (the Agents
+  // button), so a filtered board says so. Tapping it opens the Agents screen too; the × drops the filter (not ?agent=, which is
   // the address's own).
   filterTitle() {
     const a = this.state.agents?.[this.onlyAgent ?? ''];
@@ -2871,6 +2876,14 @@ class TopicBoard extends LitElement {
       margin: 0 -30px; padding: 12px 30px; background: var(--bg); border-bottom: 1px solid var(--line); }
     h1 { font-size: 18px; margin: 0; display: flex; align-items: center; gap: 8px; }
     .logo { width: 26px; height: 26px; flex: none; }
+    /* The logo is the Agents button (phone width; inert on desktop). Inverted, it's a solid silhouette of itself. */
+    .logo-btn { flex: none; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; margin: -3px 0 -3px -3px;
+      padding: 0; border: 0; border-radius: 7px; background: none; color: var(--fg); cursor: pointer; }
+    .logo-btn:hover { background: var(--card); }
+    .logo-solid { display: none; width: 26px; height: 26px; background: currentColor; -webkit-mask: url(/favicon.svg) center / contain no-repeat; mask: url(/favicon.svg) center / contain no-repeat; }
+    .logo-btn.inverted { background: var(--fg); color: var(--bg); }
+    .logo-btn.inverted .logo { display: none; }
+    .logo-btn.inverted .logo-solid { display: block; }
     .spacer { flex: 1; }
     .pill { border-radius: 999px; padding: 4px 12px; background: var(--accent); color: var(--on-accent); border: 0; cursor: pointer; }
     main, .peek-main { display: flex; flex-direction: column; gap: 14px; margin-top: 14px; }
@@ -2935,6 +2948,15 @@ class TopicBoard extends LitElement {
     .fold-all-btn svg.bullhorn { width: 23px; height: 23px; }
     .fold-all-btn.gear .msym, .fold-all-btn .msym.bug, .fold-all-btn .msym.walk { font-size: 24px; }
     .fold-all-btn.inverted { background: var(--fg); color: var(--bg); }
+    /* Decker is on but can't be heard (its buttons; the tip says why). Still tappable. */
+    .fold-all-btn.greyed { opacity: .38; }
+    /* A slashed icon (slashed()): the icon cut away along the diagonal, the slash drawn in the gap. */
+    .slashed { display: grid; width: 24px; height: 24px; }
+    .slashed > * { grid-area: 1 / 1; }
+    .slashed > .cut { display: grid; place-items: center; overflow: hidden;
+      -webkit-mask: linear-gradient(to top right, #000 calc(50% - 2.5px), transparent 0 calc(50% + 2.5px), #000 0);
+      mask: linear-gradient(to top right, #000 calc(50% - 2.5px), transparent 0 calc(50% + 2.5px), #000 0); }
+    .fold-all-btn .slashed svg.slash { width: 24px; height: 24px; }
     .fold-all-btn.active { color: var(--accent); } /* a project filter is on (row closed) */
     .filter-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
     .chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 15px; font-size: 13px;
@@ -3381,7 +3403,9 @@ class TopicBoard extends LitElement {
       .bar h1 { flex: 1 1 0; min-width: 0; }
       .bar h1 .title-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .bar .spacer { display: none; }
-      .bar:has(.filter-title) .board-title { display: none; }
+      /* A filter that's on, or the Dismissed page's name, takes the board name's place, right of the logo. */
+      .bar:has(.filter-title, .page-title) .title-name { display: none; }
+      .bar:has(.filter-title, .page-title) .board-title { flex: none; }
       .filter-title { gap: 2px; font-size: 15px; }
       .filter-name { display: flex; align-items: center; min-width: 0; height: 30px; padding: 0 4px 0 0; border: 0; background: none;
         color: var(--fg); font: inherit; cursor: pointer; }
@@ -3396,7 +3420,6 @@ class TopicBoard extends LitElement {
       .filter-x .msym { font-size: 20px; }
       /* The Dismissed page says so: its name in the bar (in place of the board's), and every card on it has a
          thick dashed border (not the thin dashed busy-card outline). */
-      .bar:has(.page-title) .board-title { display: none; }
       .page-title { font-size: 17px; gap: 7px; min-width: 0; white-space: nowrap; overflow: hidden; }
       .page-title-icon { display: flex; flex: none; }
       .page-title-icon svg { width: 22px; height: 22px; }
@@ -3408,9 +3431,6 @@ class TopicBoard extends LitElement {
       .peek.left { transform: translateX(-100%); }
       .peek-col { max-width: 760px; margin: 0 auto; padding: 0 7px; }
       .peek-bar-room { height: var(--bar-h, 0px); }
-      /* The robot button says a filter is on even with the title scrolled... (it's always there): a small dot. */
-      .agents-btn { position: relative; }
-      .agents-btn.filtering::after { content: ''; position: absolute; top: 2px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--fg); }
     }
     /* Desktop: the top bar is a left sidebar (fixed, full height, scrolling on its own): logo and name, the
        buttons, then the filter list, always shown (so no funnel). The cards column stays centred in the room
@@ -3424,7 +3444,8 @@ class TopicBoard extends LitElement {
       /* The buttons float in the window's top-right corner, like the phone's menu button. */
       .bar-buttons { position: fixed; top: 12px; right: 16px; z-index: 6; display: flex; gap: 4px; padding: 3px; border-radius: 9px;
         background: color-mix(in srgb, var(--bg) 88%, transparent); }
-      .bar .spacer, .bar .locked, .cards-btn, .agents-btn, .filter-title { display: none; } /* the sidebar is the Agents screen here */
+      .bar .spacer, .bar .locked, .filter-title { display: none; } /* the sidebar is the Agents screen here */
+      .logo-btn { pointer-events: none; width: auto; height: auto; margin: 0; background: none !important; } /* just the logo */
       /* The no-key strip heads the cards column, sticky so a fresh visit (scrolled past the headroom) still shows it. */
       .main-note { position: sticky; top: 0; z-index: 5; padding: 14px 0 8px; background: var(--bg); }
       .main-note .locked { margin: 0; }

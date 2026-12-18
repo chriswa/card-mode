@@ -44,9 +44,13 @@ const SETTINGS = {
   spawnMode: { label: 'Permission mode', restart: false, kind: 'choice', default: 'bypassPermissions', // Claude Code's --permission-mode for every agent the board starts ('': its own default)
     choices: [['', 'Ask', 'Claude Code asks before risky steps (its own default)'], ['acceptEdits', 'Accept edits', 'File edits without asking; commands still ask'],
       ['auto', 'Auto', 'A classifier approves or refuses each step'], ['bypassPermissions', 'Bypass', 'Never asks (bypassPermissions)']] },
-  follow: { label: 'Follow Decker: jump to the card it is talking about (the walking-person button)', restart: false },
-  decker: { label: 'Decker, the voice receptionist: tells you what comes in and reads cards aloud (needs Voice Operator)', restart: false },
+  // Decker and Follow are on unless turned off (the bar's bullhorn and walking person). Until Dec 2026 they were
+  // opt-in, as `decker` and `follow`: those old keys are dropped (from the file at the next write), so both
+  // came back on once.
+  deckerMuted: { label: 'Mute Decker, the voice receptionist (the bullhorn button): it tells you what comes in and reads cards aloud (needs Voice Operator)', restart: false },
+  followOff: { label: 'Don\'t follow Decker (the walking-person button): pages stay put instead of jumping to the card it is talking about', restart: false },
 };
+delete config.decker; delete config.follow;
 const isChoice = (key, v) => SETTINGS[key].choices.some(([c]) => c === v);
 const settingValue = (key) => SETTINGS[key].kind === 'agent' ? (typeof config[key] === 'string' ? config[key] : null)
   : SETTINGS[key].kind === 'choice' ? (isChoice(key, config[key]) ? config[key] : SETTINGS[key].default) : config[key] === true;
@@ -126,7 +130,8 @@ function publicState() {
   const spawnedBy = spawnedSessions();
   for (const a of Object.values(agentsOut)) if (a.session && spawnedBy.has(a.session)) { a.owned = true; if (spawnedBy.get(a.session).attach) a.attach = spawnedBy.get(a.session).attach; }
   return { cards: state.cards.filter((c) => !c.dismissed), order: state.order, dismissed, agents: agentsOut, projects: state.projects ?? {}, filterOrder: state.filterOrder ?? { projects: [], agents: {} }, home: os.homedir(),
-    settings: { cardIcons: config.cardIcons === true, teeth: config.teeth === true, bugAgent: settingValue('bugAgent'), decker: config.decker === true, follow: config.follow === true },
+    settings: { cardIcons: config.cardIcons === true, teeth: config.teeth === true, bugAgent: settingValue('bugAgent'), deckerMuted: config.deckerMuted === true, followOff: config.followOff === true },
+    deckerAway: deckerAway(),
     stamping: [...drawing],
     ...(deckerFocus && Date.now() - deckerFocus.at < FOCUS_MS ? { deckerFocus: { card: deckerFocus.card, at: new Date(deckerFocus.at).toISOString(),
       age: Date.now() - deckerFocus.at, sinceAge: Date.now() - deckerFocus.since, intent: deckerFocus.intent } } : {}),
@@ -652,28 +657,44 @@ function safeSvg(text) {
 // After a setting that needs it: under launchd, exiting is enough (it starts us again); otherwise
 // start a fresh copy once this one has let go of the port.
 // ---------- Decker ----------
-// The voice receptionist (decker/decker.mjs), opt in: while the `decker` setting is on, the board runs it as its
+// The voice receptionist (decker/decker.mjs): unless the `deckerMuted` setting is on, the board runs it as its
 // child and starts it again if it stops (waiting longer each time it fails quickly, up to 30s). Its stdin is a
-// pipe from here, so it leaves when the board does. Output: <data>/decker/decker.log.
-let deckerChild = null, deckerTimer = null, deckerFails = 0;
+// pipe from here, so it leaves when the board does. Output: <data>/decker/decker.log. Over its IPC channel it
+// tells why nobody can hear it (`{ away: [reason, …] }`, empty when they can), kept here in memory.
+let deckerChild = null, deckerTimer = null, deckerFails = 0, deckerAwayWhy = null; // null: not heard from yet
+const AWAY_SAYS = { 'Voice Operator is not running': "Voice Operator isn't running", 'speaker off': "Voice Operator's speaker is off", 'hands-free is off': 'hands-free is off everywhere' };
+// Why Decker can't be heard, for the page (the bar greys its buttons out), or null: it can be, or it's muted.
+function deckerAway() {
+  if (config.deckerMuted === true) return null;
+  if (!deckerChild) return "it isn't running (starting it again)";
+  if (!deckerAwayWhy) return "it's starting";
+  return deckerAwayWhy.length ? deckerAwayWhy.map((w) => AWAY_SAYS[w] ?? w).join('; ') : null;
+}
 function superviseDecker() {
-  if (config.decker !== true) {
+  if (config.deckerMuted === true) {
     clearTimeout(deckerTimer); deckerTimer = null;
-    if (deckerChild) { const c = deckerChild; deckerChild = null; c.kill(); note('decker stopped (setting off)'); }
+    if (deckerChild) { const c = deckerChild; deckerChild = null; deckerAwayWhy = null; c.kill(); note('decker stopped (muted)'); }
     return;
   }
   if (deckerChild || deckerTimer) return;
   fs.mkdirSync(path.join(DATA_DIR, 'decker'), { recursive: true });
   const log = fs.openSync(path.join(DATA_DIR, 'decker', 'decker.log'), 'a');
-  const child = spawn(process.execPath, [path.join(ROOT, 'decker', 'decker.mjs')], { cwd: ROOT, stdio: ['pipe', log, log],
+  const child = spawn(process.execPath, [path.join(ROOT, 'decker', 'decker.mjs')], { cwd: ROOT, stdio: ['pipe', log, log, 'ipc'],
     env: { ...process.env, CARD_MODE_DECKER_CHILD: '1', BOARD_PORT: String(PORT), BOARD_DATA: DATA_DIR } });
   fs.closeSync(log);
   deckerChild = child;
   const started = Date.now();
   note(`decker started (pid ${child.pid})`);
+  child.on('message', (m) => {
+    if (deckerChild !== child || !Array.isArray(m?.away)) return;
+    deckerAwayWhy = m.away.map(String);
+    broadcast();
+  });
+  child.on('error', () => {});
   child.on('exit', (code, signal) => {
     if (deckerChild !== child) return;
-    deckerChild = null;
+    deckerChild = null; deckerAwayWhy = null;
+    broadcast();
     deckerFails = Date.now() - started > 60000 ? 0 : deckerFails + 1;
     const wait = Math.min(30000, 1000 * 2 ** Math.max(0, deckerFails - 1));
     note(`decker exited (${signal ?? code}); starting it again in ${wait / 1000}s`);
@@ -848,7 +869,7 @@ const server = http.createServer(async (req, res) => {
       note(`setting ${b.key} = ${JSON.stringify(b.value)} (from the page)`);
       fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 1) + '\n');
       json(res, 200, { restarting: SETTINGS[b.key].restart });
-      if (b.key === 'decker') superviseDecker();
+      if (b.key === 'deckerMuted') superviseDecker();
       if (SETTINGS[b.key].restart) restartSoon(); else changed();
       return;
     }

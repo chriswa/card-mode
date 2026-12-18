@@ -18,13 +18,13 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
 - `skills/card-mode/SKILL.md`: the `/card-mode` skill (`disable-model-invocation`).
 - `tools/smoke.mjs` (`npm test`): end-to-end on a private port (48299) and temp
   data dir. Never test against the live board on 48231.
-- `decker/`: Decker, the opt-in voice receptionist (setting `decker`; the server runs and restarts it as a
-  child), fed by the user-side feed (`/api/feed`, `board feed`: typed events diffed from every broadcast, in
+- `decker/`: Decker, the voice receptionist (on unless the `deckerMuted` setting is; the server runs and restarts it as a
+  child, which reports why it can't be heard over IPC, `{away: [...]}`, broadcast as `deckerAway` in the state), fed by the user-side feed (`/api/feed`, `board feed`: typed events diffed from every broadcast, in
   memory, `reset` after a restart; `decker/news.mjs` passes on a card only when it turns to wait on the user:
   finished, the most important news, or a question) and acting through `board user …`; speaks via Voice Operator's standard
   client interface, reached by "Operator, call Decker" (never takes the mic; away, news waiting, while any reason holds:
   Voice Operator gone, speaker off, or hands-free off everywhere, i.e. `/v1/status` `hands_free.sessions` empty, polled
-  every 3s; on/off in Settings → Voice), in one voice (`VOICE` in
+  every 3s; muted from the bar's bullhorn or Settings → Voice), in one voice (`VOICE` in
   `decker/voice-operator.mjs`, af_bella; agents' parts open with "<Name> says:"; no per-agent voices). It can start agents (`start_agent`
   → `/api/user/spawn`; every spawn, form, fork or Decker, takes Settings → New agents → Permission mode,
   `spawnMode` in config.json, a `kind: 'choice'` setting, Bypass by default). The board names every agent it starts unnamed (Claude
@@ -107,7 +107,7 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   call returning, PermissionDenied, a new prompt or the turn ending; tools that ask themselves, like
   `mcp__*__request_access`, for their whole call; MCP elicitations). Repeated every 30s, lapses after 90s
   unheard. Status `asking` beats disconnected/unresponsive; the page draws a magenta hand by the agent and
-  tints the phone's robot button. Watched only: never answers or delays the prompt.
+  tints the phone's logo (the Agents button). Watched only: never answers or delays the prompt.
 - **Compact from the board**: the button at an agent chip's end (modal confirm) posts
   `/api/user/compact/<agent>`; the server queues it in memory (`compact: queued|compacting` on the
   agent, `compactError` for 2 min, gives up after 10). The hooks module polls `GET /api/agent/compact`
@@ -142,10 +142,10 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   shown in the sidebar under the buttons, as a list: "All projects", each project on its own line with its
   agents one per line indented below it, "No project" for the rest (`sideFilters()`; same data and clicks
   as the phone's Agents screen, from `filterModel()`). **Phone width**: no filter on the board; the same
-  tree is the **Agents screen** (robot button, `agentsOpen`, `agentsScreen()` = `sideFilters(true)`, which also
+  tree is the **Agents screen** (the logo at the bar's top left is its button, `agentsOpen`, `agentsScreen()` = `sideFilters(true)`, which also
   shows each agent's disconnected/no-response warning); picking keeps the screen open. A filter that's on
-  replaces the logo + board name at the bar's top left (`filterTitle()`: project icon, agent badge, × to drop
-  it; tapping it opens Agents), and the robot button gets a dot. Disconnected agents
+  replaces the board name, right of the logo (`filterTitle()`: project icon, agent badge, × to drop
+  it; tapping it opens Agents too). Disconnected agents
   are dimmed but still pickable. Picking a project shows its cards; picking an agent shows only its cards (its
   project too) and fixes the new-card box's recipient to it (`onlyAgent`: the URL's `?agent=`, else this).
   Tapping the picked project or agent again goes back to all projects. The choice is kept per browser
@@ -169,10 +169,10 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   place so you "follow it home" (`reviveFlow`). View switches render quietly (no grow or
   flash). Cards leave by flying right (`flyOff`, a clone; 100ms) and agent-raised ones
   arrive from the left; the gap then closes (`closeGhosts`).
-- **Follow Decker** (`deckerFocus`, setting `follow`): Decker posts `/api/user/focus {card, intent}` for every card it
+- **Follow Decker** (`deckerFocus`, on unless setting `followOff`): Decker posts `/api/user/focus {card, intent}` for every card it
   speaks of, reads, acts on or creates (a reply/dismiss: focus first, then a beat, `DECKER_FOCUS_BEAT_MS`); the server
   keeps it in memory and sends ages (no clock skew). Every page opens it if folded (at once, kept) and draws closing-in bars
-  beside it in the card's colour (5 min, `?focusms=` slows them); the walking-person button (left of the Decker bullhorn, while Decker is on) is one shared setting: pages jump to the card
+  beside it in the card's colour (5 min, `?focusms=` slows them); the walking-person button (left of the Decker bullhorn, always shown) is one shared setting: pages jump to the card
   instantly (centred, or top at top; a tall card for a reply: bottom at bottom). Every focus also holds the card
   (`focusHold`: its title row, or for a reply its reply box) until the user moves the mouse, touches, scrolls or types.
 - **Bug button** (top bar): the page keeps a 3-second flight recorder (`rec()` in
@@ -215,10 +215,10 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   folded card's on unfold); not on first render/reload, view switches, or newly added messages; deletions show nothing.
 - **Settings is its own view** (cards hidden, button inverted, click again to
   close); the phone QR code lives there (no Phone button any more). Phone width: **Agents** is a second such
-  screen (robot button, left of the gear); the two buttons never move and you can go straight from one to the
-  other; while either is open the other bar buttons give way to a "back to your cards" button (three cards)
-  left of them (`closeScreen`). Desktop has no Agents screen (the sidebar is it): the robot and cards buttons
-  are hidden, and widening the window past `WIDE` closes it.
+  screen (the logo at the bar's top left, `logoButton()`, drawn inverted as a solid silhouette while open; tap
+  again for the cards); the two buttons never move and you can go straight from one to the other; while either
+  is open every other bar button hides but the gear. Desktop has no Agents screen (the sidebar is it): the logo
+  is just a logo there, and widening the window past `WIDE` closes it.
 - **Phone pages** (`Page`, `page()`, `goPage`): Agents ← Cards → Dismissed, side by side. Swipe sideways
   (`setupSwipe`: touch pointers only, `.page { touch-action: pan-y }` so vertical scrolling stays the browser's;
   starts only once clearly sideways, not after a 500ms press, not from text boxes, the priority pad, menus,
@@ -226,7 +226,7 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   finger, snapping on release (30% of the width or a fling); the click a swipe would make is eaten. The page
   coming in is a `.peek` (fixed under the bar, `inert`, drawn at that page's own scroll, ids stripped in
   `updated`), so the swap after the snap is invisible. Each page keeps its scroll (`pageY`); Settings covers
-  whichever page you're on (gear again goes back to it; any page button closes it). The bar follows: robot
+  whichever page you're on (gear again goes back to it; any page button closes it). The bar follows: logo
   inverted on Agents, trash on Dismissed. The Dismissed page names itself in the bar and its cards get a 3px
   dashed border (Settings → Outline busy cards' outline, per browser, is thin and outside). Survives a reload (`saveMoment`: `pages`,
   `settings`; `dismissedView` in localStorage).
@@ -238,10 +238,11 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   fresh one (full state first). A connection that died quietly (laptop asleep, network change) never
   errors, so this is the only way out. Down for 3s+ (or a missed ping): a small "Reconnecting…" pill
   at the bottom. Same `boot` on reconnect = no reload; a new one still reloads.
-- Top bar (phone width): one row, always shown (it can't be hidden any more): logo + "Card Mode" (in the app,
-  the board's name; cut short with …), or the filter title; then Follow (walking person, while Decker is on), Decker (our own filled bullhorn SVG, `bullhornIcon`: toggles the
-  `decker` setting, inverted when on), collapse/expand-all, trash, bug, robot
-  (Agents), Settings gear (inverted while open). Hide working was removed. Teeth are off unless Settings → Show
+- Top bar (phone width): one row, always shown (it can't be hidden any more): the logo (the Agents button) + "Card Mode" (in the app,
+  the board's name; cut short with …), or the filter title in the name's place; then Follow (walking person: tap = `followOff`,
+  slashed and inverted), Decker (our own filled bullhorn SVG, `bullhornIcon`: tap = `deckerMuted`, slashed and inverted; `slashed()`
+  cuts a gap around the slash), both greyed out (still tappable, the tip says why) while Decker is on but can't be heard
+  (`deckerAway`), Follow also while Decker is muted; collapse/expand-all, trash, bug, Settings gear (inverted while open). Hide working was removed. Teeth are off unless Settings → Show
   scroll-lock teeth. Its height is `--bar-h` and `topInset()` (the visible area starts below it).
 - **Desktop: the top bar is a left sidebar** (the same `<header class="bar">`, restyled by the
   `@media (width > 1110px)` block, `WIDE` = sidebar + full cards column, so narrower windows get the phone

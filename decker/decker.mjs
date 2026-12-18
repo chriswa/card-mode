@@ -116,8 +116,9 @@ export class Decker {
   // quietMs: the user's silence, after the last thing either said, before Decker brings up a card while none is
   // being talked about, or tells the model (not the user) that a new one waits.
   // stackMs: how long the cards the user was interrupted on are kept, with nothing said.
-  constructor({ board, speaker, model, files, voice, settleMs = 2000, quietMs = 5000, startTimeoutMs = 180000, stackMs = 30 * 60000, onError = () => {} }) {
-    Object.assign(this, { board, speaker, model, files, voice, settleMs, quietMs, startTimeoutMs, stackMs, onError });
+  // onAway(reasons): told every time why nobody can hear Decker changes ([] once they can again).
+  constructor({ board, speaker, model, files, voice, settleMs = 2000, quietMs = 5000, startTimeoutMs = 180000, stackMs = 30 * 60000, onError = () => {}, onAway = () => {} }) {
+    Object.assign(this, { board, speaker, model, files, voice, settleMs, quietMs, startTimeoutMs, stackMs, onError, onAway });
     this.seen = new Map();     // each open card's stance (news.mjs): a card is news only when it turns to wait on the user
     this.starting = new Map(); // agents Decker started that haven't joined yet: key -> { name, project, text?, timer }
     this.joined = new Map();   // agents that joined the board lately (key -> when), in case one beats its start's answer
@@ -240,6 +241,7 @@ export class Decker {
     if (why) this.awayWhy.set(slot, why); else this.awayWhy.delete(slot);
     const now = [...this.awayWhy.values()].join('; ') || null;
     if (now === this.away) return;
+    this.onAway([...this.awayWhy.values()]);
     if (now && !this.away) { this.away = now; this.awaySince = Date.now(); this.files.log({ kind: 'away', why: now }); if (this.speech) this.speech.cancel(Date.now()); return; }
     if (now) { this.away = now; this.files.log({ kind: 'away', why: now }); return; } // still away, for another reason
     const mins = Math.round((Date.now() - this.awaySince) / 60000);
@@ -743,7 +745,9 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
   }
   const decker = new Decker({ board, files, voice: VOICE, model: makeModel({ dir: files.dir }), speaker: speaker ?? textSpeaker(),
     settleMs: num('DECKER_SETTLE_MS', 2000), quietMs: num('DECKER_QUIET_MS', 5000), reaskMs: num('DECKER_REASK_MS', 10 * 60000), startTimeoutMs: num('DECKER_START_TIMEOUT_MS', 180000), stackMs: num('DECKER_STACK_MS', 30 * 60000),
-    onError: (e) => (text ? console.error(`decker: ${e.message}`) : say(`error: ${e.message}`)) });
+    onError: (e) => (text ? console.error(`decker: ${e.message}`) : say(`error: ${e.message}`)),
+    // Started by the board: it shows why Decker can't be heard (its bar buttons grey out).
+    onAway: (reasons) => { if (process.connected) process.send({ away: reasons }, () => {}); } });
   const cursor = files.cursor();
   // The cards' stances are kept with the place in the feed, so news missed while Decker was away still counts.
   if (cursor?.stances) for (const [k, v] of cursor.stances) decker.seen.set(k, v);

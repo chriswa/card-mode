@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Decker with Voice Operator, end to end: the board's `decker` setting starts it (and stops it); it registers
+// Decker with Voice Operator, end to end: the board runs it unless the `deckerMuted` setting is on (muting stops it); it registers
 // with a fake Voice Operator (fake-voice-operator.mjs) under its trigger word, never taking the microphone;
 // speaks in Decker's one voice; hears transcripts; a cut-in stops its speech at the moment the user
 // began and the model is told what was heard; with the speaker off news waits, and coming back it catches up.
@@ -15,6 +15,7 @@ const PORT = 48295;
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'card-mode-decker-voice-'));
 const LOG = path.join(DATA, 'fake-model.jsonl');
 const vo = await fakeVoiceOperator(DATA, { taken: { docker: 'someone' } });
+fs.writeFileSync(path.join(DATA, 'config.json'), JSON.stringify({ deckerMuted: true })); // muted until the test unmutes it
 const env = { ...process.env, BOARD_PORT: String(PORT), BOARD_DATA: DATA, CLAUDE_SESSION_ID: '', CLAUDE_CODE_SESSION_ID: '', VOICEOP_DISCOVERY: vo.discovery,
   DECKER_MODEL_CMD: path.join(ROOT, 'decker/test/fake-model.mjs'), FAKE_LOG: LOG, DECKER_SETTLE_MS: '300', DECKER_QUIET_MS: '0', DECKER_HANDS_FREE_POLL_MS: '100' };
 let failures = 0;
@@ -26,15 +27,18 @@ const until = async (cond, ms = 8000) => { for (let t = 0; t < ms && !cond(); t 
 const token = () => fs.readFileSync(path.join(DATA, 'token'), 'utf8').trim();
 const setting = (key, value) => fetch(`http://127.0.0.1:${PORT}/api/settings`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-card-mode-token': token() }, body: JSON.stringify({ key, value }) });
 const pidFile = path.join(DATA, 'decker', 'decker.pid');
+// Why the page is told Decker can't be heard (state.deckerAway), polled until it is `want`.
+const awayIs = async (want, ms = 8000) => { let got; for (let t = 0; t < ms; t += 50) { got = (await (await fetch(`http://127.0.0.1:${PORT}/api/state`, { headers: { 'x-card-mode-token': token() } })).json()).deckerAway; if (got === want) return true; await sleep(50); } console.log(`     (deckerAway: ${JSON.stringify(got)})`); return false; };
 const spoken = (b) => b.parts.map((p) => p.text).join(' ');
 
 const server = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], { env, stdio: 'ignore' });
 try {
   for (let i = 0; i < 50; i++) { try { await fetch(`http://127.0.0.1:${PORT}/`); break; } catch { await sleep(100); } }
   board(null, 'register', '--name', 'Alice');
-  ok(!vo.hellos.length, 'Decker is off until the setting is on');
-  await setting('decker', true);
-  ok(await until(() => vo.connected()), 'the setting on: the board starts Decker, and it registers with Voice Operator');
+  ok(!vo.hellos.length, 'Decker is off while muted');
+  await setting('deckerMuted', false);
+  ok(await until(() => vo.connected()), 'unmuted: the board starts Decker, and it registers with Voice Operator');
+  ok(await awayIs(null), '…and the page is told it can be heard (deckerAway null)');
   const hello = vo.hellos.at(-1);
   ok(hello.client === 'decker' && hello.trigger === 'decker' && hello.aliases.includes('dekker') && hello.description, '…as "decker", with its mishearings and a description');
   ok(vo.hellos.length >= 2 && vo.hellos[0].aliases.includes('docker') && !hello.aliases.includes('docker'), '…dropping an alias another client already has');
@@ -73,12 +77,13 @@ try {
   // Speaker off: news waits; back on: a catch-up.
   await sleep(1500);
   vo.speaker(false);
-  await sleep(300);
+  ok(await awayIs("Voice Operator's speaker is off"), 'speaker off: the page is told Decker can\'t be heard, and why');
   const before = vo.speeches.length;
   const wa = board('alice', 'create', '--title', 'While away', '--needs-you', 'Ship it?');
   await sleep(1500);
   ok(vo.speeches.length === before, 'with the speaker off, news waits');
   vo.speaker(true);
+  ok(await awayIs(null), '…and when it can be again');
   ok(await until(() => vo.speeches.length > before), 'speaker back on: the news is spoken (nothing being talked about after the cut-off)');
 
   // Hands-free off everywhere (no sessions in /v1/status): nobody listening, so news waits; a session starts: spoken.
@@ -89,7 +94,7 @@ try {
   await until(() => vo.speeches.length > beforeDismiss);
   await sleep(1500);
   vo.handsFree = [];
-  await sleep(400);
+  ok(await awayIs('hands-free is off everywhere'), 'hands-free off everywhere: the page is told');
   const beforeHf = vo.speeches.length;
   const h1 = board('alice', 'create', '--title', 'Nobody listening', '--needs-you', 'Merge it?');
   const h2 = board('alice', 'create', '--title', 'Nobody listening either', '--needs-you', 'Tag it?');
@@ -111,13 +116,13 @@ try {
   await sleep(500);
   ok(!deckerLog().slice(logBefore).includes('went away'), '…without taking Voice Operator for gone (it may only be restarting)');
 
-  // Off: the board stops it.
+  // Muted: the board stops it.
   const pid = Number(fs.readFileSync(pidFile, 'utf8'));
-  await setting('decker', false);
-  ok(await until(() => { try { process.kill(pid, 0); return false; } catch { return true; } }), 'the setting off: Decker stops');
-  ok(fs.readFileSync(path.join(DATA, 'events.log'), 'utf8').includes('decker stopped (setting off)'), '…and events.log says so');
+  await setting('deckerMuted', true);
+  ok(await until(() => { try { process.kill(pid, 0); return false; } catch { return true; } }), 'muted: Decker stops');
+  ok(fs.readFileSync(path.join(DATA, 'events.log'), 'utf8').includes('decker stopped (muted)'), '…and events.log says so');
 } finally {
-  await setting('decker', false).catch(() => {});
+  await setting('deckerMuted', true).catch(() => {});
   server.kill();
   vo.close();
   await sleep(200);

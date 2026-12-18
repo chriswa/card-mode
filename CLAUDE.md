@@ -113,7 +113,7 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   agent, `compactError` for 2 min, gives up after 10). The hooks module polls `GET /api/agent/compact`
   every 3s on a `$.clock.every` timer (idle agents have no turn to hook; held off mid-turn, since
   `$.session.compact()` rejects then), compacts, and reports back with the new size. Agents never hear of it.
-- **Starting agents** (`/api/user/spawn`: New agent form, a project's + in the filter list, forks, Decker): on
+- **Starting agents** (`/api/user/spawn`: a project's + in the filter list, forks, Decker; the New agent button is gone, projects come from Add project): on
   success the server lists the agent in `state.starting` (in memory, gone on register or after 3 min,
   `BOARD_STARTING_MS`; not kept over a restart) and the filter list shows it as a dashed, colourless, unclickable placeholder.
   An agent whose Claude session is in `spawned.json` was started by the board (`owned` on the agent): only those get a kill
@@ -158,6 +158,12 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   project is the card's `project`, else its agent's (`board register
   --project`); the icon is set only when the user asks (`board project <name>
   --icon f.svg|f.png`, kept in `state.projects`); without one, a folder.
+- **Add project** (dashed button at the foot of the filter list, not in reorder mode): a modal directory explorer
+  (`/api/dirs`, `listDirs`), a name, an optional icon description; `/api/user/addProject` (409 on a taken name). The
+  server then runs a throwaway `claude -p --model haiku --restricted --safe-mode` in the project's dir with only
+  Read/Glob/Grep (`drawProjectIcon`): it draws the description, else finds the project's own icon (`FILE:` path; ICO/ICNS
+  via `sips`), else guesses an SVG; set through the same path as `board project --icon` (`projectIconData`). `projectIcons`
+  in the state spins the badge meanwhile; failures go to events.log. `BOARD_ICON_CMD` stubs it in tests.
 - **Standing rule: everything survives a reload.** Lasting UI choices go in
   localStorage as they change (folded cards, filters, the next card's agent, filter
   row and Recently dismissed open). The moment (drafts, scroll, focus + selection,

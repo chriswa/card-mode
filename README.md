@@ -160,11 +160,12 @@ replies.
 
 ### Starting agents from the board
 
-**New agent** (under the projects and agents, in the sidebar or on the phone's
-Agents screen) starts a Claude Code session that joins the board by itself:
-pick one of your projects, or type a directory (Tab completes it, and the form
-says whether it exists), optionally name the project and the agent, and press
-Start. Each agent also has a **fork** button (beside Compact): a new agent that
+**Add project** (at the foot of the projects and agents, in the sidebar or on the
+phone's Agents screen) adds a project: browse to its directory (type to filter,
+Enter or / to go in, Backspace to go up, Tab completes), name it, and optionally
+describe its icon. A quick headless Claude then draws that icon, or finds the
+project's own app icon or favicon, or guesses one from the name. A project's
+**+** starts a Claude Code session there that joins the board by itself. Each agent also has a **fork** button (beside Compact): a new agent that
 starts from a copy of that agent's conversation, in the same project and
 directory; it asks only for a name. The board needs the agent's Claude session
 id for that (agents send it when they register) and its directory (the plugin
@@ -239,7 +240,7 @@ MIT: use it, change it, remix it. See `LICENSE`.
 | `hooks/register.ts` | Mutes the terminal while Card Mode is on, with the board link in the status line; reports the session's context size to the board and compacts it when you ask from the board |
 | `server.mjs` | The board server (Node, no dependencies) |
 | `tools/board.mjs` | The agent's command-line tool (`board --help`) |
-| `spawn/` | The built-in spawner (tmux) the New agent and fork buttons use, and the contract for writing your own |
+| `spawn/` | The built-in spawner (tmux) a project's + and the fork buttons use, and the contract for writing your own |
 | `public/` | The page; `public/app.js` is built from `src/client.ts` |
 | `samples/` | Example A2UI questions and card bodies |
 | `tools/smoke.mjs` | The end-to-end test (`npm test`) |

@@ -38,7 +38,7 @@ type Settings = { settings: { key: string; label: string; restart: boolean; kind
 type Page = 'agents' | 'cards' | 'dismissed'; // phone width: the pages you swipe between, left to right
 type State = { cards: Card[]; order: string[]; dismissed?: Card[]; agents?: Record<string, Agent>;
   projects?: Record<string, { name: string; icon?: string; dir?: string }>; home?: string;
-  settings?: { cardIcons: boolean; teeth?: boolean; bugAgent?: string | null; deckerMuted?: boolean; followOff?: boolean }; stamping?: string[];
+  settings?: { cardIcons: boolean; teeth?: boolean; bugAgent?: string | null; deckerMuted?: boolean; followOff?: boolean }; stamping?: string[]; projectIcons?: string[]; // projects whose icon an agent is drawing
   deckerAway?: string | null; // why Decker can't be heard (it's allowed but away, starting or stopped), else null
   deckerFocus?: { card: string; at: string; age: number; sinceAge: number; intent?: 'mention' | 'reply' | 'dismiss' }; // the card Decker is talking about (age, sinceAge: ms ago)
   starting?: { key: string; name: string; project?: string; at: string }[]; // agents the board just started, not yet registered
@@ -345,17 +345,20 @@ const drafts = new Map<string, string>();
 // whether the filter rows and Recently dismissed are open) live in localStorage as they change. The rest of
 // the moment (drafts, scroll position, what's focused or locked) is saved to sessionStorage as the page goes
 // away, however it goes (an automatic reload after a new build, ⌘R, closing the tab), and put back when it comes back.
-// The New agent form (or a fork's: `fork` is the agent's key). `project`: an existing project picked (its
-// directory used), or '' for a directory typed into `dir` (with `projName`, else the directory's name).
-type SpawnForm = { fork?: string; project: string; dir: string; projName: string; name: string; // the permission mode is a setting (spawnMode)
-  busy?: boolean; error?: string; done?: string; dirs?: string[]; exists?: boolean | null };
+// The fork form (`fork` is the agent's key; the permission mode is a setting, spawnMode).
+type SpawnForm = { fork: string; name: string; busy?: boolean; error?: string; done?: string };
+// The Add project form: the explorer's path box as typed, the picked row (-1: none), the name (`named`: typed, else
+// the folder's), what the icon should show.
+type AddProjectForm = { path: string; sel: number; name: string; named: boolean; icon: string; busy?: boolean; error?: string };
+type DirList = { path: string; shown: string; parent: string | null; dirs: string[]; error?: string }; // /api/dirs
 type PageMoment = { drafts: Record<string, string>; y: number; focus: { key: string; start: number; end: number } | null;
   locked: { card: string; key: string | null } | null; settings?: { y: number; boardY: number; qr?: boolean } | null;
   pages?: { agents: boolean; y: Record<string, number> }; // phone width: on the Agents page, and each page's scroll
   compact?: string | null; // the compact confirmation open for this agent
   kill?: string | null; // the kill confirmation open for this agent
   reorder?: boolean; // the filter list in reorder mode
-  spawn?: SpawnForm | null }; // the New agent / fork form open, as filled in so far
+  spawn?: SpawnForm | null; // the fork form open, as filled in so far
+  addProject?: AddProjectForm | null }; // the Add project form open, as filled in so far
 function saveMoment() {
   const root = board?.shadowRoot;
   if (!root) return;
@@ -367,7 +370,8 @@ function saveMoment() {
   const moment: PageMoment = { drafts: Object.fromEntries([...drafts].filter(([, v]) => v)), y: scrollY, focus, locked: b.locked_ ?? null,
     settings: b.settingsOpen ? { y: scrollY, boardY: b.boardY, qr: !!(b as unknown as { qrShown: boolean }).qrShown } : null, // Settings open (a board restart reloads the page): reopen it
     pages: { agents: b.agentsOpen, y: { ...b.pageY, [b.page()]: b.settingsOpen ? b.boardY : scrollY } },
-    compact: b.confirmCompact, kill: b.confirmKill, reorder: b.reorder || undefined, spawn: (b as unknown as { spawnForm: SpawnForm | null }).spawnForm };
+    compact: b.confirmCompact, kill: b.confirmKill, reorder: b.reorder || undefined, spawn: (b as unknown as { spawnForm: SpawnForm | null }).spawnForm,
+    addProject: (b as unknown as { addProject: AddProjectForm | null }).addProject };
   try { sessionStorage.setItem('moment', JSON.stringify(moment)); } catch {}
 }
 // A page woken up (phone unlocked, app switched back to) checks whether the page's code changed while it
@@ -492,7 +496,10 @@ function afterReload(root: ShadowRoot) {
   if (saved.compact && board) (board as unknown as { confirmCompact: string | null }).confirmCompact = saved.compact;
   if (saved.kill && board) (board as unknown as { confirmKill: string | null }).confirmKill = saved.kill;
   if (saved.reorder && board) (board as unknown as { reorder: boolean }).reorder = true;
-  if (saved.spawn && board) (board as unknown as { spawnForm: SpawnForm | null }).spawnForm = { ...saved.spawn, busy: false };
+  if (saved.spawn?.fork && board) (board as unknown as { spawnForm: SpawnForm | null }).spawnForm = { ...saved.spawn, busy: false };
+  if (saved.addProject && board) { const b = board as unknown as { addProject: AddProjectForm | null; loadDirs(p: string): Promise<void>; apSplit(p: string): { base: string } };
+    b.addProject = { ...saved.addProject, busy: false }; void b.loadDirs(b.apSplit(saved.addProject.path).base);
+    void board.updateComplete.then(() => root.querySelector<HTMLInputElement>('.ap-path')?.focus()); }
   if (saved.locked && board) { (board as unknown as { locked_: PageMoment['locked'] }).locked_ = saved.locked; board.refocus(); }
   if (saved.focus) {
     const ta = [...root.querySelectorAll<HTMLTextAreaElement>('textarea')].find((t) => t.dataset.key === saved!.focus!.key);
@@ -537,7 +544,7 @@ function fit(ta: HTMLTextAreaElement) {
 }
 
 class TopicBoard extends LitElement {
-  static properties = { state: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, confirmCompact: { state: true }, confirmKill: { state: true }, reorder: { state: true }, agentMenu: { state: true }, spawnForm: { state: true }, quickSpawning: { state: true }, qrShown: { state: true }, qrVia: { state: true }, undim: { state: true }, locked: { state: true }, settingsOpen: { state: true }, agentsOpen: { state: true }, peek: { state: true } };
+  static properties = { state: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, confirmCompact: { state: true }, confirmKill: { state: true }, reorder: { state: true }, agentMenu: { state: true }, spawnForm: { state: true }, addProject: { state: true }, quickSpawning: { state: true }, qrShown: { state: true }, qrVia: { state: true }, undim: { state: true }, locked: { state: true }, settingsOpen: { state: true }, agentsOpen: { state: true }, peek: { state: true } };
   // `declare`, not initialized fields: a class field would shadow Lit's reactive accessor.
   declare state: State;
   declare shown: Map<string, number>; // how many folded messages each card is showing
@@ -600,13 +607,14 @@ class TopicBoard extends LitElement {
     this.reorder = false;
     this.agentMenu = null;
     this.spawnForm = null;
+    this.addProject = null;
     this.quickSpawning = [];
     this.qrShown = false;
     this.qrVia = 'tailscale';
     // A click outside every card takes the cursor out of any reply box (which held its card).
     addEventListener('pointerdown', (e) => {
       if (e.composedPath().some((n) => n instanceof HTMLElement && n.tagName === 'ARTICLE' && n.id)) return;
-      // Nor a tap in a modal (the New agent form): on a phone, letting go of its focused field drops the
+      // Nor a tap in a modal (the fork or Add project form): on a phone, letting go of its focused field drops the
       // keyboard between the tap's pointerdown and its click, the modal re-centres in the taller window, and
       // the click lands on the backdrop (closing it) instead of the button that was under the finger.
       if (e.composedPath().some((n) => n instanceof HTMLElement && n.classList.contains('modal-back'))) return;
@@ -686,7 +694,7 @@ class TopicBoard extends LitElement {
     addEventListener('scroll', unmenu, { passive: true });
     addEventListener('resize', unmenu, { passive: true });
     root.addEventListener('focusin', outside);
-    addEventListener('keydown', (e) => { if (e.key === 'Escape') { this.pickerOpen = false; this.confirmDelete = null; this.confirmCompact = null; this.confirmKill = null; this.agentMenu = null; if (!this.spawnForm?.busy) this.spawnForm = null; } });
+    addEventListener('keydown', (e) => { if (e.key === 'Escape') { this.pickerOpen = false; this.confirmDelete = null; this.confirmCompact = null; this.confirmKill = null; this.agentMenu = null; if (!this.spawnForm?.busy) this.spawnForm = null; if (!this.addProject?.busy) this.addProject = null; } });
     // The general rule: with nothing locked or being typed in, the hold follows the pointer. Cards and
     // sections do that through hovering; a closing gap (a dismissed card's ghost) has no hover of its own,
     // so moving over it re-aims the hold at the gap's point under the pointer, and moving off it hands the
@@ -1346,6 +1354,7 @@ class TopicBoard extends LitElement {
       ${this.killModal()}
       ${this.agentMenuView()}
       ${this.spawnModal()}
+      ${this.addProjectModal()}
       <header class="bar ${APP ? 'app' : ''}">
         <h1 class="board-title">${this.logoButton()}<span class="title-name">${APP?.board || 'Card Mode'}</span></h1>
         ${screen ? nothing : this.dismissedView ? html`<h1 class="page-title"><span class="page-title-icon">${trashIcon}</span>Dismissed cards</h1>` : this.filterTitle()}
@@ -1744,46 +1753,21 @@ class TopicBoard extends LitElement {
         </div>
       </div></div>`;
   }
-  // Starting an agent from the board (the New agent button above the filter list) or forking one (the fork
-  // button on its chip). The server runs the spawner (spawn/README.md) and says how it went; the new session
-  // registers itself, so it shows up in the list a little later.
+  // Forking an agent (Fork… in its ⋯ menu). The server runs the spawner (spawn/README.md) and says how it went;
+  // the new session registers itself, so it shows up in the list a little later.
   declare spawnForm: SpawnForm | null;
-  private spawnLook = 0; // the latest directory lookup (older answers are dropped)
   tilde(p?: string) { const h = this.state.home; return p && h && (p === h || p.startsWith(h + '/')) ? '~' + p.slice(h.length) : p ?? ''; }
-  // The projects the form offers: those with a directory.
-  spawnProjects() { return Object.values(this.state.projects ?? {}).filter((p) => p.dir).sort((a, b) => a.name.localeCompare(b.name)); }
-  openSpawn(fork?: string) {
-    const picked = this.state.projects?.[this.projectFilter ?? '']?.dir ? this.projectFilter! : this.spawnProjects()[0]?.name ?? '';
-    this.spawnForm = { ...(fork ? { fork } : {}), project: fork ? '' : picked, dir: '', projName: '', name: '' };
-    rec('spawn-open', { fork: fork ?? null });
-    void this.updateComplete.then(() => this.shadowRoot?.querySelector<HTMLInputElement>(fork || picked ? '.spawn-name' : '.spawn-dir')?.focus());
+  openSpawn(fork: string) {
+    this.spawnForm = { fork, name: '' };
+    rec('spawn-open', { fork });
+    void this.updateComplete.then(() => this.shadowRoot?.querySelector<HTMLInputElement>('.spawn-name')?.focus());
   }
   setSpawn(patch: Partial<SpawnForm>) { if (this.spawnForm) this.spawnForm = { ...this.spawnForm, ...patch }; }
-  async lookDirs(typed: string) {
-    const n = ++this.spawnLook;
-    if (!typed) { this.setSpawn({ dirs: [], exists: null }); return; }
-    try {
-      const r = await (await fetch(`/api/dirs?path=${encodeURIComponent(typed)}`, { headers: { 'x-card-mode-token': TOKEN } })).json() as { exists: boolean; dirs: string[] };
-      if (n === this.spawnLook && this.spawnForm?.dir === typed) this.setSpawn({ dirs: r.dirs, exists: r.exists });
-    } catch {}
-  }
-  // Tab in the directory box: as far as every suggestion agrees (a single one: all of it, with its slash).
-  completeDir(e: KeyboardEvent) {
-    const f = this.spawnForm;
-    if (e.key !== 'Tab' || e.shiftKey || !f?.dirs?.length) return;
-    let common = f.dirs[0];
-    for (const d of f.dirs) while (!d.startsWith(common)) common = common.slice(0, -1);
-    if (common.length <= f.dir.length) return;
-    e.preventDefault();
-    this.setSpawn({ dir: common, error: undefined });
-    void this.lookDirs(common);
-  }
-  // What the form asks the server for, and asking it: the form's Start agent, and a project's + in the filter list.
-  async spawn(f: SpawnForm): Promise<{ ok: true; output: string; name?: string } | { ok: false; error: string }> {
-    const project = this.state.projects?.[f.project];
-    const body = f.fork ? { fork: f.fork, name: f.name.trim() || undefined }
-      : project ? { dir: project.dir, project: project.name, name: f.name.trim() || undefined }
-      : { dir: f.dir.trim(), project: f.projName.trim() || undefined, name: f.name.trim() || undefined };
+  // What a fork, or a project's + in the filter list, asks the server for, and asking it.
+  async spawn(f: { fork?: string; project?: string; name?: string }): Promise<{ ok: true; output: string; name?: string } | { ok: false; error: string }> {
+    const project = f.project ? this.state.projects?.[f.project] : undefined;
+    const name = f.name?.trim() || undefined;
+    const body = f.fork ? { fork: f.fork, name } : { dir: project?.dir, project: project?.name, name };
     rec('spawn', body);
     try {
       const r = await post('/api/user/spawn', body);
@@ -1798,13 +1782,13 @@ class TopicBoard extends LitElement {
     const r = await this.spawn(f);
     this.setSpawn(r.ok ? { busy: false, done: r.output } : { busy: false, error: r.error });
   }
-  // A project's + in the filter list: the form's Start agent with that project picked and no name (the board
-  // names it), without the form; how it went is a toast. One at a time per project (a double tap starts one).
+  // A project's + in the filter list: start an agent there with no name (the board names it), without a form; how
+  // it went is a toast. One at a time per project (a double tap starts one).
   declare quickSpawning: string[];
   async quickSpawn(p: string) {
     if (this.quickSpawning.includes(p) || !this.state.projects?.[p]?.dir) return;
     this.quickSpawning = [...this.quickSpawning, p];
-    const r = await this.spawn({ project: p, dir: '', projName: '', name: '' });
+    const r = await this.spawn({ project: p });
     this.quickSpawning = this.quickSpawning.filter((x) => x !== p);
     toast(r.ok ? `Started ${r.name ?? 'a new agent'} in ${p}: it joins the board once it has registered`
       : `Couldn't start an agent in ${p}: ${r.error}`, r.ok ? 4000 : 8000);
@@ -1813,38 +1797,16 @@ class TopicBoard extends LitElement {
     const f = this.spawnForm;
     if (!f) return nothing;
     const close = () => { if (!f.busy) this.spawnForm = null; };
-    const from = f.fork ? this.state.agents?.[f.fork] : undefined;
-    if (f.fork && !from) { queueMicrotask(() => { this.spawnForm = null; }); return nothing; }
-    const projects = this.spawnProjects();
-    const typed = !f.fork && !f.project;
-    const base = f.dir.trim().replace(/^~(?=\/|$)/, this.state.home ?? '~').replace(/\/+$/, '').split('/').pop() || '';
-    const canGo = !f.busy && f.done === undefined && (f.fork || f.project || (f.dir.trim() && f.exists !== false));
-    const dirNote = !typed || !f.dir.trim() ? nothing : f.exists === true ? html`<span class="spawn-ok"><span class="msym">check</span>exists</span>`
-      : f.exists === false && !f.dirs?.length ? html`<span class="spawn-bad"><span class="msym">error</span>no such directory</span>` : nothing;
-    const fromDir = from ? from.cwd ?? this.state.projects?.[from.project ?? '']?.dir : undefined;
+    const from = this.state.agents?.[f.fork];
+    if (!from) { queueMicrotask(() => { this.spawnForm = null; }); return nothing; }
+    const canGo = !f.busy && f.done === undefined;
+    const fromDir = from.cwd ?? this.state.projects?.[from.project ?? '']?.dir;
     return html`<div class="modal-back" @click=${close}>
       <form class="modal spawn" role="dialog" aria-modal="true" @click=${(e: Event) => e.stopPropagation()}
         @submit=${(e: Event) => { e.preventDefault(); if (canGo) void this.submitSpawn(); }}>
-        <h3>${from ? `Fork ${from.name}` : 'New agent'}</h3>
-        ${from ? html`<p>A new agent that starts from a copy of ${from.name}'s conversation, in the same project${from.project ? ` (${from.project})` : ''}
-            and directory (${this.tilde(fromDir)}).</p>`
-          : html`<div class="spawn-row"><span>Project</span>
-            <!-- Buttons, not a <select>: a native select inside the modal wouldn't open on the iPhone. -->
-            <div class="spawn-projects" role="radiogroup">
-              ${projects.map((p) => html`<button type="button" role="radio" aria-checked=${f.project === p.name} class="spawn-pick ${f.project === p.name ? 'on' : ''}"
-                data-tip=${this.tilde(p.dir)} @click=${() => this.setSpawn({ project: p.name, error: undefined })}>${p.name}</button>`)}
-              <button type="button" role="radio" aria-checked=${!f.project} class="spawn-pick ${f.project ? '' : 'on'}"
-                @click=${() => this.setSpawn({ project: '', error: undefined })}>Another directory…</button>
-            </div></div>
-          ${typed ? html`<label class="spawn-row"><span>Directory</span>
-              <input class="spawn-dir" .value=${f.dir} placeholder="~/code/my-project" autocomplete="off" spellcheck="false" autocapitalize="off"
-                @keydown=${(e: KeyboardEvent) => this.completeDir(e)}
-                @input=${(e: Event) => { const v = (e.target as HTMLInputElement).value; this.setSpawn({ dir: v, error: undefined, done: undefined }); void this.lookDirs(v); }}></label>
-            <div class="spawn-dirs">${dirNote}${f.dirs?.length && (f.exists !== true || f.dir.endsWith('/')) ? f.dirs.slice(0, 8).map((d) => html`<button type="button" class="spawn-sugg"
-              @click=${() => { this.setSpawn({ dir: d }); void this.lookDirs(d); this.shadowRoot?.querySelector<HTMLInputElement>('.spawn-dir')?.focus(); }}>${d.slice(d.slice(0, -1).lastIndexOf('/') + 1)}</button>`) : nothing}</div>
-            <label class="spawn-row"><span>Project name</span>
-              <input class="spawn-proj" .value=${f.projName} placeholder=${base || 'the directory’s name'} autocomplete="off"
-                @input=${(e: Event) => this.setSpawn({ projName: (e.target as HTMLInputElement).value })}></label>` : nothing}`}
+        <h3>Fork ${from.name}</h3>
+        <p>A new agent that starts from a copy of ${from.name}'s conversation, in the same project${from.project ? ` (${from.project})` : ''}
+          and directory (${this.tilde(fromDir)}).</p>
         <label class="spawn-row"><span>Agent name</span>
           <input class="spawn-name" .value=${f.name} placeholder="Leave blank: the board picks one" autocomplete="off" maxlength="30"
             @input=${(e: Event) => this.setSpawn({ name: (e.target as HTMLInputElement).value, error: undefined })}></label>
@@ -1852,7 +1814,174 @@ class TopicBoard extends LitElement {
         ${f.done !== undefined ? html`<p class="spawn-result"><span class="msym">check_circle</span><span>Started: it joins the board once it has registered.<span class="spawn-out">${f.done}</span></span></p>` : nothing}
         <div class="modal-buttons">
           <button type="button" class="quiet-pill" @click=${close}>${f.done !== undefined ? 'Close' : 'Cancel'}</button>
-          ${f.done !== undefined ? nothing : html`<button type="submit" class="modal-go ${canGo ? '' : 'off'}" aria-disabled=${!canGo}>${f.busy ? 'Starting…' : from ? 'Fork' : 'Start agent'}</button>`}
+          ${f.done !== undefined ? nothing : html`<button type="submit" class="modal-go ${canGo ? '' : 'off'}" aria-disabled=${!canGo}>${f.busy ? 'Starting…' : 'Fork'}</button>`}
+        </div>
+      </form></div>`;
+  }
+  // Add project (the button at the foot of the filter list): a directory explorer, a name and what its icon should
+  // show. The path box is the explorer: what's after its last slash filters the directory's subdirectories (listed
+  // below it; hidden ones once a dot is typed), "/" or Enter or a click goes into the picked one, Tab completes,
+  // Backspace on an empty segment (or "..") goes up, the arrows move the pick; Enter with nothing picked adds. The
+  // server then has an agent draw (or find) its icon, the project's icon spinning meanwhile.
+  declare addProject: AddProjectForm | null;
+  private dirCache = new Map<string, DirList>(); // this opening's listings, by directory as typed (~/x/)
+  openAddProject() {
+    let start = '~/';
+    try { start = localStorage.getItem('addProjectParent') || start; } catch {}
+    this.addProject = { path: start, sel: -1, name: '', named: false, icon: '' };
+    this.dirCache.clear();
+    rec('add-project-open', { start });
+    void this.loadDirs(start);
+    void this.updateComplete.then(() => { const i = this.shadowRoot?.querySelector<HTMLInputElement>('.ap-path'); i?.focus(); i?.setSelectionRange(i.value.length, i.value.length); });
+  }
+  setAdd(patch: Partial<AddProjectForm>) { if (this.addProject) this.addProject = { ...this.addProject, ...patch }; }
+  // The path box split at its last slash: the directory being listed (as typed, ending in /) and the filter after it.
+  apSplit(p: string) {
+    const typed = /^[~/]/.test(p) ? p : `~/${p}`;
+    const i = typed.lastIndexOf('/');
+    return i < 0 ? { base: `${typed}/`, seg: '' } : { base: typed.slice(0, i + 1), seg: typed.slice(i + 1) };
+  }
+  async loadDirs(base: string) {
+    if (this.dirCache.has(base)) return;
+    try {
+      const r = await (await fetch(`/api/dirs?path=${encodeURIComponent(base)}`, { headers: { 'x-card-mode-token': TOKEN } })).json() as DirList;
+      this.dirCache.set(base, r);
+    } catch { this.dirCache.set(base, { path: base, shown: base, parent: null, dirs: [], error: "couldn't reach the board" }); }
+    this.requestUpdate();
+  }
+  // The listed rows for the box as it stands: ".." (to go up) while nothing but dots is typed, then the
+  // subdirectories that match what's typed: starting with it first, then containing it, then its letters in order.
+  apRows(f: AddProjectForm) {
+    const { base, seg } = this.apSplit(f.path);
+    const list = this.dirCache.get(base);
+    const q = seg.toLowerCase();
+    const dots = q.startsWith('.');
+    const fuzzy = (n: string) => { let i = 0; for (const ch of n) if (ch === q[i]) i++; return i === q.length; };
+    const names = (list?.dirs ?? []).filter((d) => dots || !d.startsWith('.')).map((d) => [d, d.toLowerCase()] as const);
+    const rank = (n: string) => (n.startsWith(q) ? 0 : n.includes(q) ? 1 : fuzzy(n) ? 2 : 3);
+    const dirs = !q ? names.map(([d]) => d) : names.map(([d, n]) => [d, rank(n)] as const).filter(([, r]) => r < 3).sort((a, b) => a[1] - b[1]).map(([d]) => d);
+    const up = list?.parent && /^\.{0,2}$/.test(seg) ? ['..'] : [];
+    return { base, seg, list, rows: [...up, ...dirs.filter((d) => d !== '..' && d !== '.')] };
+  }
+  // The directory the project would be: the listed one when nothing is typed after its slash, else the subdirectory
+  // named exactly, else the picked one.
+  apChosen(f: AddProjectForm) {
+    const { list, seg } = this.apRows(f);
+    if (!list || list.error) return null;
+    const join = (d: string) => (list.path === '/' ? `/${d}` : `${list.path}/${d}`);
+    if (!seg) return list.path;
+    return list.dirs.includes(seg) ? join(seg) : null;
+  }
+  apGo(path: string, sel = -1) {
+    this.setAdd({ path, sel, error: undefined });
+    void this.loadDirs(this.apSplit(path).base);
+  }
+  // Into a listed row (".." goes up).
+  apEnter(row: string) {
+    const { base, list } = this.apRows(this.addProject!);
+    if (row !== '..') return this.apGo(`${base}${row}/`);
+    if (!list?.parent) return;
+    const up = list.parent === '/' ? '/' : `${this.tilde(list.parent)}/`;
+    const from = list.path.split('/').pop() ?? '';
+    this.apGo(up);
+    void this.loadDirs(up).then(() => { const f = this.addProject; if (f) this.setAdd({ sel: Math.max(-1, this.apRows(f).rows.indexOf(from)) }); });
+  }
+  apKey(e: KeyboardEvent) {
+    const f = this.addProject;
+    if (!f) return;
+    const { seg, rows } = this.apRows(f);
+    const input = e.target as HTMLInputElement;
+    const atEnd = input.selectionStart === input.value.length && input.selectionEnd === input.value.length;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const n = rows.length;
+      if (!n) return;
+      const sel = e.key === 'ArrowDown' ? (f.sel + 1 >= n ? -1 : f.sel + 1) : (f.sel - 1 < -1 ? n - 1 : f.sel - 1);
+      this.setAdd({ sel });
+      void this.updateComplete.then(() => this.shadowRoot?.querySelector('.ap-row.on')?.scrollIntoView({ block: 'nearest' }));
+    } else if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey && f.sel >= 0 && rows[f.sel]) {
+      e.preventDefault();
+      this.apEnter(rows[f.sel]);
+    } else if (e.key === '/' && atEnd && seg) {
+      if (seg === '..') { e.preventDefault(); this.apEnter('..'); return; }
+      const row = f.sel >= 0 ? rows[f.sel] : undefined;
+      if (row && row !== '..') { e.preventDefault(); this.apEnter(row); }
+    } else if (e.key === 'Tab' && !e.shiftKey && atEnd && rows.length) {
+      e.preventDefault();
+      const cands = rows.filter((r) => r !== '..' && r.toLowerCase().startsWith(seg.toLowerCase()));
+      if (cands.length === 1 || (!cands.length && f.sel >= 0)) return this.apEnter(cands[0] ?? rows[f.sel]);
+      if (!cands.length) return;
+      let common = cands[0];
+      for (const c of cands) while (!c.toLowerCase().startsWith(common.toLowerCase())) common = common.slice(0, -1);
+      if (common.length > seg.length) this.apGo(this.apSplit(f.path).base + common, 0);
+      else if (f.sel >= 0 && rows[f.sel] !== '..') this.apEnter(rows[f.sel]);
+    } else if (e.key === 'Backspace' && atEnd && !seg && this.apSplit(f.path).base.length > 1) {
+      e.preventDefault();
+      this.apEnter('..');
+    }
+  }
+  // Typing: the first match is picked (nothing while the box ends in a slash or a lone dot).
+  apInput(v: string) {
+    this.setAdd({ path: v, sel: -1, error: undefined });
+    const { base, seg } = this.apSplit(v);
+    void this.loadDirs(base).then(() => { const g = this.addProject; if (g?.path === v && seg && seg !== '.' && this.apRows(g).rows.length) this.setAdd({ sel: 0 }); });
+  }
+  async submitAddProject() {
+    const f = this.addProject;
+    const dir = f && this.apChosen(f);
+    if (!f || f.busy || !dir) return;
+    const name = (f.named ? f.name : dir.split('/').pop() || '').trim();
+    this.setAdd({ busy: true, error: undefined });
+    rec('add-project', { dir, name, icon: f.icon });
+    try {
+      const r = await post('/api/user/addProject', { dir, name, icon: f.icon.trim() });
+      const j = await r.json().catch(() => ({})) as { error?: string };
+      if (!r.ok) return this.setAdd({ busy: false, error: j.error || `The board said ${r.status}` });
+    } catch (err) { return this.setAdd({ busy: false, error: `Couldn't reach the board (${err instanceof Error ? err.message : err})` }); }
+    const parent = dir.slice(0, dir.lastIndexOf('/')) || '/';
+    try { localStorage.setItem('addProjectParent', parent === '/' ? '/' : `${this.tilde(parent)}/`); } catch {}
+    this.addProject = null;
+    toast(`Added ${name}: its icon is on its way`, 3000);
+  }
+  addProjectModal() {
+    const f = this.addProject;
+    if (!f) return nothing;
+    const close = () => { if (!f.busy) this.addProject = null; };
+    const { list, rows } = this.apRows(f);
+    const dir = this.apChosen(f);
+    const auto = dir ? dir.split('/').pop() || '' : '';
+    const name = (f.named ? f.name : auto).trim();
+    const taken = !!name && (Object.hasOwn(this.state.projects ?? {}, name) || Object.values(this.state.agents ?? {}).some((a) => a.project === name));
+    const badName = !!name && !/^[\w. -]{1,40}$/.test(name);
+    const canGo = !f.busy && !!dir && !!name && !taken && !badName;
+    const note = !list ? '' : list.error ? `${list.shown}: ${list.error}` : !dir ? (f.sel >= 0 ? 'Enter goes into the picked folder' : 'No such folder: pick one below') : '';
+    return html`<div class="modal-back" @click=${close}>
+      <form class="modal spawn add-project" role="dialog" aria-modal="true" aria-label="Add project" @click=${(e: Event) => e.stopPropagation()}
+        @submit=${(e: Event) => { e.preventDefault(); if (canGo) void this.submitAddProject(); }}>
+        <h3>Add project</h3>
+        <label class="ap-label" for="ap-path">Folder</label>
+        <input id="ap-path" class="ap-path" .value=${f.path} autocomplete="off" spellcheck="false" autocapitalize="off" role="combobox"
+          aria-expanded="true" aria-controls="ap-list" aria-activedescendant=${f.sel >= 0 ? `ap-row-${f.sel}` : nothing}
+          @keydown=${(e: KeyboardEvent) => this.apKey(e)} @input=${(e: Event) => this.apInput((e.target as HTMLInputElement).value)}>
+        <div class="ap-list" id="ap-list" role="listbox">
+          ${!list ? html`<p class="ap-empty">…</p>` : list.error ? nothing : rows.length ? rows.map((r, i) => html`<button type="button" tabindex="-1" id=${`ap-row-${i}`}
+            role="option" aria-selected=${i === f.sel} class="ap-row ${i === f.sel ? 'on' : ''}" @pointerdown=${(e: Event) => e.preventDefault()}
+            @click=${() => this.apEnter(r)}><span class="msym">${r === '..' ? 'arrow_upward' : 'folder'}</span><span>${r}</span></button>`) : nothing}
+          ${list && !list.error && !rows.some((r) => r !== '..') ? html`<p class="ap-empty">${this.apSplit(f.path).seg ? 'No folders match' : 'No folders in here'}</p>` : nothing}
+        </div>
+        <p class="ap-note ${list?.error ? 'bad' : ''}">${dir ? html`<span class="msym">check</span>${this.tilde(dir)}` : note}</p>
+        <label class="spawn-row"><span>Name</span>
+          <input class="ap-name" .value=${f.named ? f.name : auto} placeholder="the folder’s name" autocomplete="off" maxlength="40"
+            @input=${(e: Event) => this.setAdd({ name: (e.target as HTMLInputElement).value, named: true, error: undefined })}></label>
+        ${taken ? html`<p class="spawn-result bad"><span class="msym">error</span>There's already a project called ${name}</p>`
+          : badName ? html`<p class="spawn-result bad"><span class="msym">error</span>A project name is letters, digits, spaces, ., - or _</p>` : nothing}
+        <label class="spawn-row"><span>Icon</span>
+          <input class="ap-icon" .value=${f.icon} placeholder="Describe it, or leave blank" autocomplete="off" maxlength="300"
+            @input=${(e: Event) => this.setAdd({ icon: (e.target as HTMLInputElement).value })}></label>
+        ${f.error ? html`<p class="spawn-result bad"><span class="msym">error</span>${f.error}</p>` : nothing}
+        <div class="modal-buttons">
+          <button type="button" class="quiet-pill" @click=${close}>Cancel</button>
+          <button type="submit" class="modal-go ${canGo ? '' : 'off'}" aria-disabled=${!canGo}>${f.busy ? 'Adding…' : 'Add'}</button>
         </div>
       </form></div>`;
   }
@@ -2310,8 +2439,8 @@ class TopicBoard extends LitElement {
         with hands-free off nobody is listening, so news waits until it's back on.</p>`)}
       ${toggle('followOff')}
       <h3>New agents</h3>
-      ${choice('spawnMode', html`<p class="muted">How much Claude Code asks before acting, for every agent started from the board: the New agent
-        and fork buttons, and Decker.</p>`)}
+      ${choice('spawnMode', html`<p class="muted">How much Claude Code asks before acting, for every agent started from the board: a project's +,
+        the fork buttons, and Decker.</p>`)}
       ${st.platform === 'darwin' ? html`<h3>Running</h3>
         <div class="row">${st.serviceInstalled
           ? html`Runs at login (launchd service). <button class="quiet-pill" @click=${() => service(false)}>Uninstall login service</button>`
@@ -2534,6 +2663,7 @@ class TopicBoard extends LitElement {
   projectMark(p?: string) {
     if (!p) return nothing;
     const icon = this.state.projects?.[p]?.icon;
+    if (this.state.projectIcons?.includes(p)) return html`<span class="project-badge drawing" data-tip=${`${p} (drawing its icon…)`}><span class="msym">progress_activity</span></span>`;
     return html`<span class="project-badge" data-tip=${p}>${icon ? html`<img src=${icon} alt="">`
       : svg`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 6.5a1.5 1.5 0 0 1 1.5-1.5h4.6l2 2.2h8.4A1.5 1.5 0 0 1 21 8.7v9.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/></svg>`}</span>`;
   }
@@ -2588,7 +2718,7 @@ class TopicBoard extends LitElement {
     const grip = (what: string) => html`<span class="grip" aria-label=${`Drag to move ${what}`}><span class="msym">drag_handle</span></span>`;
     const projectRow = (p: string) => html`<div class="pgroup-head"><span class="chip">${this.projectMark(p)}<span class="chip-name">${p}</span></span>${grip(p)}</div>`;
     const agentRow = (a: (typeof agents)[number]) => html`<span class="agent-item"><span class="chip agent-chip ${a.status === 'disconnected' ? 'off' : ''}" style=${themeStyle(a)}>${agentIcon(a)}<span class="chip-name">${a.name}</span></span></span>${grip(a.name)}`;
-    // Start a new agent in this project (only one with a directory, as the New agent form offers).
+    // Start a new agent in this project (only one with a directory).
     const projectNew = (p: string) => only || !this.state.projects?.[p]?.dir ? nothing : this.quickSpawning.includes(p)
       ? html`<button class="chip-act new-card-act off spawning" aria-label=${`Starting an agent in ${p}…`} aria-disabled="true"
         data-tip=${`Starting an agent in ${p}…`}><span class="msym">progress_activity</span></button>`
@@ -2621,10 +2751,10 @@ class TopicBoard extends LitElement {
     const toggle = html`<button class="chip-act reorder-toggle ${re ? 'on' : ''}" aria-pressed=${re} aria-label=${re ? 'Done reordering' : 'Reorder projects and agents'}
       data-tip=${re ? 'Done' : 'Reorder'} @click=${() => this.setReorder(!re)}><span class="msym">${re ? 'check' : 'swap_vert'}</span></button>`;
     return html`<nav class="side-filters ${re ? 'reordering' : ''}" @pointerdown=${(e: PointerEvent) => this.filterDown(e)} @dragstart=${(e: Event) => e.preventDefault()}>
-      ${only ? nothing : html`<button class="chip new-agent" data-tip="Start a new Claude Code session that joins the board" @click=${() => this.openSpawn()}><span class="msym">add</span>New agent</button>`}
       <div class="all-row">${allChip}${toggle}</div>
       ${repeat(projects, (p) => p, (p) => html`<div class="pgroup" data-key=${p}>${re ? projectRow(p) : projectItem(p)}${agentLines(p, agentsIn(p), starting.filter((s) => s.project === p))}</div>`)}
       ${(loose.length || looseStarting.length) && !only ? html`<div class="pgroup loose"><span class="filter-none">No project</span>${agentLines('', loose, looseStarting)}</div>` : nothing}
+      ${only || re ? nothing : html`<button class="chip add-project" @click=${() => this.openAddProject()}><span class="msym">add</span>Add project</button>`}
     </nav>`;
   }
 
@@ -3040,7 +3170,7 @@ class TopicBoard extends LitElement {
     /* Reorder mode: bare chips, a grip at each row's right end; nothing filters. */
     .side-filters.reordering { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
     .side-filters.reordering .chip.all { opacity: .45; pointer-events: none; }
-    .side-filters.reordering .chip:not(.new-agent) { cursor: grab; }
+    .side-filters.reordering .chip { cursor: grab; }
     @media (hover: hover) and (pointer: fine) { .side-filters.reordering .chip:hover { border-color: var(--line); } }
     @media (hover: hover) and (pointer: fine) { .side-filters.reordering .agent-chip:hover { background: var(--agent-bg); border-color: var(--agent-line); } }
     .side-filters .pgroup-head { width: 100%; display: flex; align-items: center; }
@@ -3188,31 +3318,39 @@ class TopicBoard extends LitElement {
     .modal h3 { margin: 0 0 8px; font-size: 17px; }
     .modal p { margin: 0 0 16px; font-size: 14px; line-height: 1.45; }
     .modal-buttons { display: flex; justify-content: flex-end; gap: 8px; }
-    /* The New agent / fork form. */
+    /* The fork and Add project forms. */
     .modal.spawn { display: flex; flex-direction: column; gap: 10px; }
     .modal.spawn h3, .modal.spawn p { margin-bottom: 0; }
     .spawn-row { display: grid; grid-template-columns: 104px 1fr; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
     .spawn-row input, .spawn-row select { min-width: 0; height: 32px; box-sizing: border-box; padding: 0 8px; border-radius: 6px; border: 1px solid var(--line);
       background: var(--bg); color: var(--fg); font: inherit; font-size: 14px; }
     .spawn-row input:focus, .spawn-row select:focus { outline: none; border-color: var(--fg); }
-    .spawn-dirs { margin: -4px 0 0 112px; display: flex; flex-wrap: wrap; gap: 4px; min-height: 18px; font-size: 12px; color: var(--muted); }
-    .spawn-dirs:empty { display: none; }
-    .spawn-ok, .spawn-bad { display: inline-flex; align-items: center; gap: 3px; }
-    .spawn-ok .msym, .spawn-bad .msym, .spawn-result .msym { font-size: 15px; }
-    .spawn-bad { color: #e05252; }
-    .spawn-projects { display: flex; flex-wrap: wrap; gap: 6px; }
-    .spawn-pick { border: 1px solid var(--line); background: none; color: var(--fg); border-radius: 999px; padding: 4px 10px; font: inherit; font-size: 13px; cursor: pointer; }
-    .spawn-pick.on { background: var(--fg); color: var(--bg); border-color: var(--fg); }
-    .spawn-sugg { border: 1px solid var(--line); background: none; color: var(--fg); border-radius: 999px; padding: 1px 8px; font: inherit; font-size: 12px; cursor: pointer; }
-    @media (hover: hover) and (pointer: fine) { .spawn-sugg:hover { border-color: var(--muted); } }
+    .spawn-result .msym { font-size: 15px; }
     .spawn-result { display: flex; align-items: flex-start; gap: 6px; font-size: 13px !important; overflow-wrap: anywhere; }
     .spawn-result .msym { margin-top: 1px; }
     .spawn-out { display: block; margin-top: 2px; color: var(--muted); font: 12px ui-monospace, Menlo, monospace; white-space: pre-wrap; }
     .spawn-result.bad { color: #e05252; white-space: pre-wrap; }
     .modal-go.off { opacity: .4; cursor: default; }
-    @media (width <= 520px) { .spawn-row { grid-template-columns: 1fr; gap: 4px; } .spawn-dirs { margin-left: 0; } }
-    .chip.new-agent { margin-bottom: 8px; gap: 4px; color: var(--muted); border-style: dashed; }
-    .chip.new-agent .msym { font-size: 17px; }
+    .chip.add-project { margin-top: 10px; gap: 4px; color: var(--muted); border-style: dashed; }
+    .chip.add-project .msym { font-size: 17px; }
+    .project-badge.drawing .msym { font-size: 16px; color: var(--muted); animation: stamp-spin 1.2s linear infinite; }
+    .modal.add-project { width: min(520px, calc(100vw - 32px)); }
+    .ap-label { font-size: 13px; color: var(--muted); margin-bottom: -6px; }
+    .ap-path { height: 34px; box-sizing: border-box; padding: 0 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg);
+      font: 13px ui-monospace, Menlo, monospace; min-width: 0; }
+    .ap-path:focus { outline: none; border-color: var(--fg); }
+    .ap-list { height: min(260px, 36vh); overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; padding: 3px; margin-top: -4px; overscroll-behavior: contain; }
+    .ap-row { display: flex; align-items: center; gap: 6px; width: 100%; border: 0; background: none; color: var(--fg); text-align: left; padding: 4px 6px; border-radius: 4px;
+      font: 13px ui-monospace, Menlo, monospace; cursor: pointer; }
+    .ap-row span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ap-row .msym { font-size: 16px; color: var(--muted); }
+    .ap-row.on { background: var(--fg); color: var(--bg); }
+    .ap-row.on .msym { color: var(--bg); }
+    @media (hover: hover) and (pointer: fine) { .ap-row:not(.on):hover { background: var(--chip); } }
+    .ap-empty { color: var(--muted); font-size: 13px !important; padding: 4px 6px; }
+    .ap-note { display: flex; align-items: center; gap: 4px; min-height: 18px; font-size: 12px !important; color: var(--muted); overflow-wrap: anywhere; margin-top: -4px !important; }
+    .ap-note .msym { font-size: 15px; }
+    .ap-note.bad { color: #e05252; }
     .chip-act.off { cursor: default; }
     .chip-act.off .msym { opacity: .4; }
     .view-title { font-size: 26px; margin: 22px 0 0; }

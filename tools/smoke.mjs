@@ -19,10 +19,15 @@ fs.appendFileSync(f + '.log', JSON.stringify(process.argv[2]) + '\\n');
 const l = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split('\\n').filter(Boolean) : [];
 console.log(l.shift() ?? ''); fs.writeFileSync(f, l.join('\\n'));
 `, { mode: 0o755 });
+fs.writeFileSync(path.join(DATA, 'iconer'), `#!${process.execPath}
+const fs = require('fs'), f = ${JSON.stringify(path.join(DATA, 'iconreply'))};
+fs.appendFileSync(f + '.log', JSON.stringify({ prompt: process.argv[2], cwd: process.cwd() }) + '\\n');
+process.stdout.write(fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '');
+`, { mode: 0o755 });
 // Decker runs unless muted; muted here (it gets its own board at the end), and never near the real Voice Operator.
 fs.writeFileSync(path.join(DATA, 'config.json'), JSON.stringify({ deckerMuted: true }));
 const NO_VOICEOP = { VOICEOP_DISCOVERY: path.join(DATA, 'no-voice-operator.json'), DECKER_MODEL_CMD: '/usr/bin/false' };
-const env = { ...process.env, ...NO_VOICEOP, BOARD_PORT: String(PORT), BOARD_DATA: DATA, CLAUDE_SESSION_ID: '', CLAUDE_CODE_SESSION_ID: '', BOARD_ASKING_LAPSE_MS: '1500', BOARD_SNOOZE_CHECK_MS: '300', BOARD_NAME_CMD: path.join(DATA, 'namer') }; // several test agents from one session: no renames
+const env = { ...process.env, ...NO_VOICEOP, BOARD_PORT: String(PORT), BOARD_DATA: DATA, CLAUDE_SESSION_ID: '', CLAUDE_CODE_SESSION_ID: '', BOARD_ASKING_LAPSE_MS: '1500', BOARD_SNOOZE_CHECK_MS: '300', BOARD_NAME_CMD: path.join(DATA, 'namer'), BOARD_ICON_CMD: path.join(DATA, 'iconer') }; // several test agents from one session: no renames
 const base = `http://127.0.0.1:${PORT}`;
 let failures = 0;
 const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); if (!cond) failures++; };
@@ -350,13 +355,51 @@ console.log('started fake');
   const projDir = path.join(fs.realpathSync(DATA), 'projects');
   for (const d of ['alpha', 'beta', '.hidden']) fs.mkdirSync(path.join(projDir, d), { recursive: true });
   const dirs = async (p) => (await fetch(`${base}/api/dirs?path=${encodeURIComponent(p)}`, authed())).json();
-  ok((await fetch(`${base}/api/dirs?path=/`)).status === 401, 'directory completion needs the token');
-  ok(JSON.stringify((await dirs(projDir + '/')).dirs) === JSON.stringify([`${projDir}/alpha/`, `${projDir}/beta/`]), 'completion lists the subdirectories, not hidden ones');
-  const al = await dirs(projDir + '/al');
-  ok(JSON.stringify(al.dirs) === JSON.stringify([`${projDir}/alpha/`]) && al.exists === false, '…that continue what is typed, and says a partial name is not a directory');
-  ok((await dirs(projDir + '/alpha')).exists === true, '…and that a whole one is');
-  const home = await dirs('~/');
-  ok(home.exists && home.dirs.every((d) => d.startsWith('~/')), '~ stands for the home directory, and stays ~ in the suggestions');
+  ok((await fetch(`${base}/api/dirs?path=/`)).status === 401, 'the directory explorer needs the token');
+  const pl = await dirs(projDir);
+  ok(JSON.stringify(pl.dirs) === JSON.stringify(['.hidden', 'alpha', 'beta']) && pl.path === projDir && pl.parent === path.dirname(projDir) && !pl.error, 'the explorer lists a directory\'s subdirectories (hidden ones too: the page filters), with its parent');
+  ok((await dirs(projDir + '/')).path === projDir, '…a trailing slash is the same directory');
+  ok((await dirs(path.join(projDir, 'nope'))).error === 'no such directory', '…a missing one says so');
+  const home = await dirs('~');
+  ok(home.shown === '~' && home.path === os.homedir(), '~ stands for the home directory, shown as ~');
+  ok((await dirs('/')).parent === null, '/ has no parent');
+  if (process.getuid?.() !== 0) {
+    const locked = path.join(projDir, 'locked'); fs.mkdirSync(locked); fs.chmodSync(locked, 0);
+    ok((await dirs(locked)).error === 'permission denied', '…and an unreadable one says permission denied');
+    fs.chmodSync(locked, 0o755); fs.rmdirSync(locked);
+  }
+  // Add project: a name and a directory; its icon then comes from an agent (BOARD_ICON_CMD's stand-in here: it
+  // answers with $DATA/iconreply, logging its prompt and directory to iconreply.log).
+  const iconReply = path.join(DATA, 'iconreply');
+  const added = (n) => state().then((s) => s.projects[n]);
+  const waitIcon = async (n) => { for (let i = 0; i < 50; i++) { const s = await state(); if (!s.projectIcons.includes(n)) return s.projects[n]; await new Promise((r) => setTimeout(r, 100)); } };
+  fs.writeFileSync(iconReply, 'FILE: public/favicon.png');
+  fs.mkdirSync(path.join(projDir, 'beta', 'public'), { recursive: true });
+  const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a4ab0000000049454e44ae426082', 'hex');
+  fs.writeFileSync(path.join(projDir, 'beta', 'public', 'favicon.png'), png);
+  ok((await post('/api/user/addProject', { name: 'Ghost', dir: path.join(projDir, 'nope') })).status === 400, 'adding a project in a missing directory is refused');
+  ok((await post('/api/user/addProject', { name: '../x', dir: projDir })).status === 400, '…and an odd name');
+  const ap = await post('/api/user/addProject', { name: 'Beta', dir: path.join(projDir, 'beta') });
+  const apState = await state();
+  ok(ap.status === 200 && apState.projects.Beta?.dir === path.join(projDir, 'beta') && apState.projectIcons.includes('Beta'), 'adding a project: it is there at once, its icon being drawn');
+  const beta = await waitIcon('Beta');
+  const iconLog = fs.readFileSync(iconReply + '.log', 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  ok(beta?.icon === `data:image/png;base64,${png.toString('base64')}`, "…a FILE: answer is the project's own image, as its icon");
+  ok(iconLog[0].cwd === path.join(projDir, 'beta') && /favicon/.test(iconLog[0].prompt), '…the agent ran in its directory, asked to look for its own icon (none described)');
+  ok((await post('/api/user/addProject', { name: 'Beta', dir: projDir })).status === 409, 'a project name already taken is refused');
+  fs.writeFileSync(iconReply, 'Here you go: <svg viewBox="0 0 64 64"><rect width="64" height="64" rx="12" fill="#357"/></svg>');
+  await post('/api/user/addProject', { name: 'Gamma site', dir: '~', icon: 'a red rocket' });
+  const gamma = await waitIcon('Gamma site');
+  ok(gamma.dir === os.homedir() && gamma.icon?.startsWith('data:image/svg+xml') && JSON.parse(fs.readFileSync(iconReply + '.log', 'utf8').trim().split('\n').at(-1)).prompt.includes('a red rocket'),
+    '…a described icon is drawn as an SVG (and ~ is home)');
+  fs.writeFileSync(iconReply, 'FILE: ../../token');
+  await post('/api/user/addProject', { name: 'Escape', dir: path.join(projDir, 'alpha') });
+  ok(!(await waitIcon('Escape')).icon && fs.readFileSync(path.join(DATA, 'events.log'), 'utf8').includes('project icon for Escape (found or guessed): failed: outside the project'), "…a file outside the project isn't used: the folder stays, noted in events.log");
+  fs.writeFileSync(iconReply, '<svg onload="x()"></svg>');
+  await post('/api/user/addProject', { name: 'Bad', dir: path.join(projDir, 'alpha') });
+  ok(!(await waitIcon('Bad')).icon, '…nor an SVG that could run script');
+  await post('/api/agent/project', { name: 'Bad', clear: true });
+  await post('/api/agent/project', { name: 'Escape', clear: true });
   ok((await fetch(base + '/api/user/spawn', { method: 'POST', body: JSON.stringify({ dir: projDir }) })).status === 401, 'spawning needs the token');
   ok((await post('/api/user/spawn', { dir: path.join(projDir, 'nope') })).status === 400, 'spawning in a missing directory is refused');
   ok((await post('/api/user/spawn', { dir: projDir, name: '../x' })).status === 400, '…and an odd agent name');

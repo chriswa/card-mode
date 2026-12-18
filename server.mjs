@@ -133,6 +133,7 @@ function publicState() {
     settings: { cardIcons: config.cardIcons === true, teeth: config.teeth === true, bugAgent: settingValue('bugAgent'), deckerMuted: config.deckerMuted === true, followOff: config.followOff === true },
     deckerAway: deckerAway(),
     stamping: [...drawing],
+    projectIcons: [...iconing],
     ...(deckerFocus && Date.now() - deckerFocus.at < FOCUS_MS ? { deckerFocus: { card: deckerFocus.card, at: new Date(deckerFocus.at).toISOString(),
       age: Date.now() - deckerFocus.at, sinceAge: Date.now() - deckerFocus.since, intent: deckerFocus.intent } } : {}),
     starting: [...starting.values()].map(({ key, name, project, at }) => ({ key, name, ...(project ? { project } : {}), at: new Date(at).toISOString() })) };
@@ -653,6 +654,111 @@ function safeSvg(text) {
   return svg && svg.length < 20000 && !/<script|<foreignObject|\son\w+=|href=["']?(https?:|\/\/)/i.test(svg) ? svg : null;
 }
 
+// A project's badge icon as the page shows it (a data: URL), from an SVG (made safe as stamps are) or a PNG's
+// base64: { icon } or { error }. `board project --icon` and the icon agent both come through here.
+function projectIconData({ svg, png }) {
+  if (svg) {
+    const safe = safeSvg(String(svg));
+    return safe ? { icon: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(safe)}` } : { error: 'not a usable SVG (under 20 KB, no scripts, handlers or external links)' };
+  }
+  if (png) {
+    if (String(png).length > 300000) return { error: 'PNG too big (keep it under 200 KB)' };
+    return { icon: `data:image/png;base64,${String(png).replace(/[^A-Za-z0-9+/=]/g, '')}` };
+  }
+  return {};
+}
+
+// ---------- project icons (Add project) ----------
+// A project added from the page gets its icon from a throwaway headless Claude run in its directory, with only the
+// read-only file tools: it draws what the user described, else finds the project's own app icon or favicon (its
+// path), else guesses one from the name. In memory while it works (`projectIcons` in the state: the page spins
+// that project's icon); a failure keeps the folder and is noted in events.log. BOARD_ICON_CMD stands in (tests): run
+// in the project's directory with the prompt as its one argument, its stdout taken as the reply.
+const iconing = new Set();
+const ICON_TOOLS = 'Read,Glob,Grep';
+const ICON_MS = Number(process.env.BOARD_ICON_MS ?? 150000);
+let claudeCliCmd; // the claude CLI itself (claude-print-daemon has no tools)
+function findClaudeCli() {
+  if (claudeCliCmd !== undefined) return claudeCliCmd;
+  try { claudeCliCmd = execFileSync(process.env.SHELL || '/bin/zsh', ['-ilc', 'command -v claude'], { encoding: 'utf8', timeout: 10000 }).trim().split('\n').pop() || null; }
+  catch { claudeCliCmd = null; }
+  return claudeCliCmd;
+}
+function iconPrompt(name, desc) {
+  const draw = 'Reply with only one <svg> element: viewBox="0 0 64 64", a rounded square filling it in one mid-tone colour ' +
+    'with one simple white symbol on it (at most 8 shapes, no text, no script, no external references, no gradients), ' +
+    'bold enough to read at 20px.';
+  if (desc) return `Draw an icon for a software project called ${JSON.stringify(name)}. It should show: ${JSON.stringify(desc)}. ${draw}`;
+  return `You are in the directory of a software project called ${JSON.stringify(name)}. Find the project's own app icon, logo ` +
+    'or favicon to use as its icon. Look in the likely places first (favicon.*, icon.*, logo.*, public/, static/, assets/, ' +
+    'resources/, images/, res/, build/, docs/, web/, *.xcassets/AppIcon.appiconset/, mipmap-*/), never inside node_modules, ' +
+    '.git, vendor or dependency folders. Prefer an SVG, then a square PNG (the largest up to 512px), then ICO or ICNS; not a ' +
+    "screenshot or a photo, and not some library's logo. If you find one, reply with only: FILE: <its path relative to this " +
+    `directory>. If there is none, guess an icon from the project's name (a quick look at its README may help). ${draw}`;
+}
+function runIconAgent(prompt, dir) {
+  const stub = process.env.BOARD_ICON_CMD;
+  const cmd = stub || findClaudeCli();
+  if (!cmd) return Promise.resolve({ error: 'no claude command found' });
+  const args = stub ? [prompt] : ['-p', '--model', 'haiku', '--restricted', '--safe-mode', '--strict-mcp-config', '--tools', ICON_TOOLS,
+    '--allowedTools', ICON_TOOLS, '--permission-mode', 'dontAsk', '--no-session-persistence', '--output-format', 'json', prompt];
+  // Not as a child of whatever Claude Code session started this board.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|ANTHROPIC)/.test(k) && k !== 'AI_AGENT'));
+  return new Promise((resolve) => execFile(cmd, args, { cwd: dir, env, timeout: ICON_MS, maxBuffer: 1 << 22 }, (err, stdout, stderr) => {
+    if (err) return resolve({ error: err.killed ? 'timed out' : String(stderr || err.message).trim().split('\n')[0].slice(0, 200) });
+    let text = String(stdout);
+    if (!stub) { try { const j = JSON.parse(text); if (j.is_error) return resolve({ error: String(j.result ?? 'failed').slice(0, 200) }); text = String(j.result ?? ''); } catch {} }
+    resolve({ text });
+  }));
+}
+// sips (macOS) makes a 128px PNG of an image it can read (ICO, ICNS, a big PNG, JPEG…).
+function toPng(file) {
+  if (process.platform !== 'darwin') return Promise.resolve(null);
+  const out = path.join(os.tmpdir(), `card-mode-icon-${crypto.randomUUID()}.png`);
+  return new Promise((resolve) => execFile('/usr/bin/sips', ['-s', 'format', 'png', '-Z', '128', file, '--out', out], { timeout: 20000 }, (err) => {
+    let b = null;
+    try { if (!err) b = fs.readFileSync(out); } catch {}
+    fs.rmSync(out, { force: true });
+    resolve(b);
+  }));
+}
+// The agent's reply as an icon: FILE: <path> (inside the project, an image), or an SVG. { icon } or { error }.
+async function iconFromReply(text, dir) {
+  const file = /^\s*FILE:\s*(.+?)\s*$/m.exec(text)?.[1]?.replace(/^[`"']+|[`"']+$/g, '');
+  if (file) {
+    let real, root;
+    try { real = fs.realpathSync(path.resolve(dir, file)); root = fs.realpathSync(dir); } catch { return { error: `no such file: ${file}` }; }
+    if (real !== root && !real.startsWith(root + path.sep)) return { error: `outside the project: ${file}` };
+    const st = fs.statSync(real);
+    if (!st.isFile() || st.size > 5 * 1024 * 1024) return { error: `not a usable file: ${file}` };
+    const ext = path.extname(real).toLowerCase();
+    if (ext === '.svg') return projectIconData({ svg: fs.readFileSync(real, 'utf8') });
+    if (!['.png', '.ico', '.icns', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.tiff'].includes(ext)) return { error: `not an image: ${file}` };
+    let png = ext === '.png' && st.size <= 200000 ? fs.readFileSync(real) : await toPng(real);
+    if (!png) return { error: `couldn't read ${file} as an image` };
+    if (png.subarray(1, 4).toString() !== 'PNG') return { error: `not a PNG: ${file}` };
+    return projectIconData({ png: png.toString('base64') });
+  }
+  if (/<svg/i.test(text)) return projectIconData({ svg: text });
+  return { error: `no FILE: line or SVG in the reply (${JSON.stringify(text.trim().slice(0, 80))})` };
+}
+function drawProjectIcon(name, dir, desc) {
+  iconing.add(name);
+  broadcast();
+  runIconAgent(iconPrompt(name, desc), dir)
+    .then((r) => (r.error ? r : iconFromReply(r.text, dir)))
+    .catch((e) => ({ error: String(e?.message ?? e) }))
+    .then((r) => {
+      iconing.delete(name);
+      const p = state.projects?.[name];
+      const use = r.icon && p && p.dir === dir && !p.icon; // not if it was removed, or given an icon meanwhile
+      if (use) p.icon = r.icon;
+      note(`project icon for ${name} (${desc ? `drawn from ${JSON.stringify(desc)}` : 'found or guessed'}): ${use ? 'done' : r.icon ? 'not used (the project changed meanwhile)' : `failed: ${r.error}`}`);
+      if (use) save();
+      broadcast();
+    });
+}
+
 // ---------- restarting itself ----------
 // After a setting that needs it: under launchd, exiting is enough (it starts us again); otherwise
 // start a fresh copy once this one has let go of the port.
@@ -716,7 +822,7 @@ function restartSoon() {
 }
 
 // ---------- spawning agents from the board ----------
-// The page's New agent form and fork buttons run a spawner: `<data>/spawn` (~/.card-mode/spawn) if it is an
+// The page's project + and fork buttons run a spawner: `<data>/spawn` (~/.card-mode/spawn) if it is an
 // executable file, else the built-in tmux one in spawn/. Contract (spawn/README.md): `spawn --dir <dir>
 // [--project <name>] [--name <agent>] [--fork <claude-session-id>]`, exit 0 = started (stdout shown), else
 // stderr is the error. Fire and forget: the new session registers itself through /card-mode. `spawn kill
@@ -750,23 +856,21 @@ function spawnedSessions() { // Claude session id -> { attach? }
   return spawnedCache.map;
 }
 const expandHome = (p) => String(p).replace(/^~(?=\/|$)/, os.homedir());
-// The directory form's completion: the subdirectories that continue what's typed (`~` for home), and whether
-// what's typed is a directory already.
+// The Add project explorer: one directory's subdirectories (/api/dirs?path=~/code; `~` is home). Every one, hidden
+// ones too (the page shows those only once a dot is typed), up to 2000. `shown`: the path with home as ~.
 function listDirs(typed) {
-  const full = expandHome(typed);
-  const exists = !!typed && path.isAbsolute(full) && !!fs.statSync(full, { throwIfNoEntry: false })?.isDirectory();
-  if (!path.isAbsolute(full)) return { exists: false, dirs: [] };
-  const parent = full.endsWith('/') ? full : path.dirname(full) + '/';
-  const prefix = full.endsWith('/') ? '' : path.basename(full);
-  const shown = typed.slice(0, typed.length - prefix.length); // what's typed up to the last slash, as typed
-  let dirs = [];
+  const full = path.resolve(expandHome(typed || '~'));
+  const home = os.homedir();
+  const shown = full === home || full.startsWith(home + '/') ? '~' + full.slice(home.length) : full;
+  const out = { path: full, shown, parent: full === '/' ? null : path.dirname(full), dirs: [] };
   try {
-    dirs = fs.readdirSync(parent, { withFileTypes: true })
-      .filter((d) => d.name.startsWith(prefix) && (prefix.startsWith('.') || !d.name.startsWith('.'))
-        && (d.isDirectory() || (d.isSymbolicLink() && fs.statSync(path.join(parent, d.name), { throwIfNoEntry: false })?.isDirectory())))
-      .map((d) => `${shown}${d.name}/`).sort().slice(0, 50);
-  } catch {}
-  return { exists, dirs };
+    out.dirs = fs.readdirSync(full, { withFileTypes: true })
+      .filter((d) => d.isDirectory() || (d.isSymbolicLink() && fs.statSync(path.join(full, d.name), { throwIfNoEntry: false })?.isDirectory()))
+      .map((d) => d.name).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' })).slice(0, 2000);
+  } catch (e) {
+    out.error = e.code === 'ENOENT' || e.code === 'ENOTDIR' ? 'no such directory' : e.code === 'EACCES' || e.code === 'EPERM' ? 'permission denied' : String(e.message);
+  }
+  return out;
 }
 // After a reboot, the built-in spawner brings back the sessions it started (a replacement looks after its own).
 setTimeout(() => {
@@ -898,12 +1002,12 @@ const server = http.createServer(async (req, res) => {
       req.on('close', () => streams.delete(res));
       return;
     }
-    // The New agent form's directory box: completion and a does-it-exist check (/api/dirs?path=~/re).
+    // The Add project explorer's listing (listDirs).
     if (url.pathname === '/api/dirs' && req.method === 'GET') return json(res, 200, listDirs(url.searchParams.get('path') ?? ''));
     // /api/user/<action>/<card?>
     if (parts[0] === 'api' && parts[1] === 'user' && req.method === 'POST') {
       const b = await body(req);
-      // Start a new agent (the New agent form), or fork one (`fork`: the agent's key; its session, directory and
+      // Start a new agent (a project's + in the filter list), or fork one (`fork`: the agent's key; its session, directory and
       // project are used). Runs the spawner (runSpawner) and says how it went.
       if (parts[2] === 'spawn') {
         let name = b.name ? String(b.name).trim() : '';
@@ -937,6 +1041,22 @@ const server = http.createServer(async (req, res) => {
         if (key && !state.agents[key]) starting.set(key, { key, name, project, at: Date.now() });
         broadcast();
         return json(res, 200, { ok: true, output: r.output, name, permissionMode: mode ?? null });
+      }
+      // Add a project (the Add project button at the foot of the filter list): a name and its directory, then its icon
+      // drawn in the background (drawProjectIcon; `icon`: what to draw, else its own icon is looked for).
+      if (parts[2] === 'addProject') {
+        const name = String(b.name ?? '').trim(), desc = String(b.icon ?? '').trim().slice(0, 300);
+        if (!/^[\w. -]{1,40}$/.test(name)) return json(res, 400, { error: 'a project name is letters, digits, spaces, ., - or _ (up to 40)' });
+        if (Object.hasOwn(state.projects ?? {}, name) || Object.values(state.agents).some((a) => a.project === name)) return json(res, 409, { error: `there's already a project called ${name}` });
+        if (!b.dir || typeof b.dir !== 'string') return json(res, 400, { error: 'choose a directory' });
+        const dir = path.resolve(expandHome(b.dir));
+        if (!fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return json(res, 400, { error: `no such directory: ${dir}` });
+        state.projects ??= {};
+        state.projects[name] = { name, dir };
+        note(`project ${name} added (${dir})`);
+        changed();
+        drawProjectIcon(name, dir, desc);
+        return json(res, 200, { name, dir });
       }
       if (parts[2] === 'restamp') { // draw this card's stamp again (the user clicked it)
         const c = card(parts[3]);
@@ -1167,16 +1287,9 @@ const server = http.createServer(async (req, res) => {
       const b = await body(req);
       const name = String(b.name || '').trim();
       if (!name) return json(res, 400, { error: 'name required' });
-      let icon;
-      if (b.svg) {
-        const svg = safeSvg(String(b.svg));
-        if (!svg) return json(res, 400, { error: 'not a usable SVG (under 20 KB, no scripts, handlers or external links)' });
-        icon = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-      } else if (b.png) {
-        if (String(b.png).length > 300000) return json(res, 400, { error: 'PNG too big (keep it under 200 KB)' });
-        icon = `data:image/png;base64,${String(b.png).replace(/[^A-Za-z0-9+/=]/g, '')}`;
-      }
-      // dir: the project's directory (absolute), where the New agent form starts its agents.
+      const { icon, error } = projectIconData(b);
+      if (error) return json(res, 400, { error });
+      // dir: the project's directory (absolute), where its + in the filter list starts agents.
       if (b.dir !== undefined && (typeof b.dir !== 'string' || !path.isAbsolute(b.dir))) return json(res, 400, { error: 'dir must be an absolute path' });
       state.projects ??= {};
       if (b.clear) delete state.projects[name];

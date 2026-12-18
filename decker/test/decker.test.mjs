@@ -460,3 +460,29 @@ test('prepareStop saves pending words and news; a new Decker replays them', asyn
   assert.equal(turns, 1, '…as a turn, at once');
   assert.equal(e.news[0].card, 'c4');
 });
+
+test('state(): one state for the page, the first that holds (stopping > away > listening > speaking > thinking > asking > on-card > idle)', () => {
+  const d = new Decker({ board: {}, speaker: {}, model: {}, files: { log() {} }, quietMs: 5000 });
+  const now = 1e12;
+  assert.deepEqual(d.state(now), { state: 'idle', held: 0, skipped: 0, stack: 0, detail: 'news is told as it arrives' });
+  d.news.push({ level: 'urgent', card: 'c9', seq: 1 });
+  assert.equal(d.state(now).held, 1);
+  assert.match(d.state(now).detail, /quiet 5s/, 'idle with news: about to be told');
+  d.board_ = { cards: [{ id: 'c1', agent: 'wren' }] };
+  d.current = 'c1';
+  let s = d.state(now);
+  assert.equal(s.state, 'on-card'); assert.equal(s.card, 'c1'); assert.equal(s.agent, 'wren');
+  assert.match(s.detail, /held until this card moves forward/); assert.doesNotMatch(s.detail, /knows/);
+  d.flaggedSeq = 1;
+  assert.match(d.state(now).detail, /knows a new card waits/, 'on a card, the model told a card waits');
+  d.openQuestion = { text: 'Dismiss it?', card: 'c1', at: now - 1000 };
+  assert.equal(d.state(now).state, 'asking', 'a fresh question holds the floor');
+  assert.equal(d.state(now + 15000).state, 'on-card', '…until quietMs×3 has passed');
+  d.busy = true; assert.equal(d.state(now).state, 'thinking');
+  d.speech = {}; assert.equal(d.state(now).state, 'speaking');
+  d.cutAt = now - 1000; assert.equal(d.state(now).state, 'listening', 'just cut off: their words follow');
+  d.cutAt = 0; d.dictating = true; assert.equal(d.state(now).state, 'listening');
+  d.away = 'speaker off'; s = d.state(now);
+  assert.equal(s.state, 'away'); assert.equal(s.detail, 'speaker off');
+  d.stopping = Promise.resolve(); assert.equal(d.state(now).state, 'stopping');
+});

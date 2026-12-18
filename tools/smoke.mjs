@@ -740,8 +740,11 @@ console.log('started fake');
     ok(s.settings.deckerMuted === false && s.settings.followOff === false, 'Decker and Follow are on by default, even after the old opt-in settings said off');
     ok(await until(async () => (await st2()).deckerAway === "Voice Operator isn't running"), 'Decker runs, and tells the page it can\'t be heard: Voice Operator isn\'t running');
     ok(fs.existsSync(path.join(D2, 'decker', 'decker.pid')), '…as the board\'s child');
+    ok(await until(async () => { const d = (await st2()).deckerState; return d?.state === 'away' && d.detail === "Voice Operator isn't running" && d.held === 0 && d.skipped === 0; }),
+      'Decker\'s state reaches /api/state: away (the board\'s reasons), with its counts (held, skipped), which only Decker\'s own report carries');
     await set2('deckerMuted', true);
     ok((await st2()).deckerAway === null, 'muted: no away reason (nothing to hear)');
+    ok((await st2()).deckerState?.state === 'muted', '…and its state is muted');
     ok(await until(() => !fs.existsSync(path.join(D2, 'decker', 'decker.pid'))), '…and Decker is stopped');
     // Every broadcast from unmuting on says Decker can't be heard (here it never can): none passes through "audible"
     // before Decker reports, which would flash the bar's buttons bright.
@@ -755,6 +758,7 @@ console.log('started fake');
     ok(await until(async () => seen.slice(from).some((x) => x.deckerAway === "Voice Operator isn't running")), 'unmuted: Decker starts again and reports');
     const after = seen.slice(from).filter((x) => x.settings.deckerMuted === false);
     ok(after.length > 0 && after[0].deckerAway && after.every((x) => x.deckerAway), `…and the unmute broadcast already says it can't be heard ("${after[0]?.deckerAway}"), as does every one after`);
+    ok(after.every((x) => ['off', 'starting', 'away'].includes(x.deckerState?.state)), `…and its state never passes through one that can be heard (${[...new Set(after.map((x) => x.deckerState?.state))].join(', ')})`);
     ac.abort();
     await set2('deckerMuted', true);
     const cfg = JSON.parse(fs.readFileSync(path.join(D2, 'config.json'), 'utf8'));

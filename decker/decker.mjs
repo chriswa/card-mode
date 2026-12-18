@@ -315,6 +315,36 @@ export class Decker {
     this.kick();
   }
 
+  // ---------- what Decker is doing, for the page ----------
+  // One state, the first that holds, in this order (the board's bullhorn draws it; server.mjs puts muted, not running,
+  // starting and its own stop handshake in front, and replaces `away` with the reasons it has been sent):
+  //   stopping   this.stopping                          the board asked it to stop: finishing, then saving for the next Decker
+  //   away       this.away                              nobody can hear it (reasons in detail); news waits for them
+  //   listening  this.dictating, or cutAt < 15s ago     the user is talking to it (or just cut it off: their words follow)
+  //   speaking   this.speech                            it is talking
+  //   thinking   this.busy                              a turn is running: the model, its lookups and actions
+  //   asking     openQuestion, < quietMs×3 old          its question holds the floor: nothing else comes in until answered
+  //   on-card    this.current                           a card is being talked about: other news is held until it moves
+  //                                                     forward (reply, dismiss, skip, snooze, summarize) or "next"
+  //   idle       otherwise                              free: news is told once it settles and the user is quiet a while
+  // held: news not told yet (this.news: on a card or away, held; idle, about to be told); skipped and stack: counts.
+  state(now = Date.now()) {
+    const held = this.news.length;
+    const asking = !!this.openQuestion && now - this.openQuestion.at < this.quietMs * 3;
+    const card = (asking ? this.openQuestion.card : null) ?? this.current ?? undefined;
+    const agent = card ? this.board_?.cards.find((c) => c.id === card)?.agent : undefined;
+    const s = (state, detail) => ({ state, ...(card ? { card } : {}), ...(agent ? { agent } : {}), held, skipped: this.skipped.size, stack: this.stack.length, ...(detail ? { detail } : {}) });
+    const flagged = held > 0 && Math.max(...this.news.map((n) => n.seq)) <= this.flaggedSeq;
+    if (this.stopping) return s('stopping', 'finishing what it was doing, then saving it for the next Decker');
+    if (this.away) return s('away', this.away);
+    if (this.dictating || (this.cutAt && now - this.cutAt < 15000)) return s('listening');
+    if (this.speech) return s('speaking');
+    if (this.busy) return s('thinking');
+    if (asking) return s('asking', `nothing else comes in until you answer (or ${Math.round(this.quietMs * 3 / 1000)}s pass)`);
+    if (this.current) return s('on-card', `other news is held until this card moves forward (a reply, dismiss, skip or snooze) or you say "next"${flagged ? '; it knows a new card waits' : ''}`);
+    return s('idle', held ? `news is told once you've been quiet ${Math.round(this.quietMs / 1000)}s` : 'news is told as it arrives');
+  }
+
   // Where every card stands now (at start, and after the board restarted), so only a change from here is news.
   know(state) { stances(state, this.seen); }
 
@@ -909,6 +939,15 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
       try { process.send({ readyToStop: true }, bye); } catch { bye(); }
     });
   });
+  // What it is doing (state()), sent to the board whenever it changes: looked at every 100ms (some states end by the
+  // clock: a question stops holding the floor), so a change reaches the page within 100ms and flickers don't pile up.
+  if (process.send) {
+    let last = '';
+    setInterval(() => {
+      const s = decker.state(), j = JSON.stringify(s);
+      if (j !== last && process.connected) { last = j; process.send({ state: s }, () => {}); }
+    }, 100).unref();
+  }
   process.on('exit', () => { try { files.stampExit(); } catch {} });
   // Back within a minute of the last exit: a restart, so Voice Operator connecting is not "the user is back".
   { const ex = files.exited(); decker.quietBack = !!ex && Date.now() - Date.parse(ex.at) < QUICK_RESTART_MS; }

@@ -151,6 +151,7 @@ function publicState() {
   return { cards: state.cards.filter((c) => !c.dismissed), order: state.order, dismissed, agents: agentsOut, projects: state.projects ?? {}, filterOrder: state.filterOrder ?? { projects: [], agents: {} }, home: os.homedir(),
     settings: { cardIcons: config.cardIcons === true, teeth: config.teeth === true, bugAgent: settingValue('bugAgent'), deckerMuted: config.deckerMuted === true, followOff: config.followOff === true },
     deckerAway: deckerAway(),
+    deckerState: deckerState(),
     agentSettings: agentSettingsTable(),
     stamping: [...drawing],
     projectIcons: [...iconing],
@@ -856,13 +857,15 @@ function drawProjectIcon(name, dir, desc) {
 // The voice receptionist (decker/decker.mjs): unless the `deckerMuted` setting is on, the board runs it as its
 // child and starts it again if it stops (waiting longer each time it fails quickly, up to 30s). Its stdin is a
 // pipe from here, so it leaves when the board does. Output: <data>/decker/decker.log. Over its IPC channel it
-// tells why nobody can hear it (`{ away: [reason, …] }`, empty when they can), kept here in memory.
+// tells why nobody can hear it (`{ away: [reason, …] }`, empty when they can) and what it is doing (`{ state }`, its
+// state(): see decker.mjs), both kept here in memory; deckerState() is what the page draws on its bullhorn.
 // Stopping it is a handshake (stopDecker), never a plain kill: `{ prepareStop, deadlineMs }`; Decker finishes what it is
 // in the middle of (a turn, a sentence, the user's words), saves the rest for the next Decker, answers
 // `{ readyToStop }` and exits. Killed only if it hasn't gone DECKER_STOP_MS + 5s later. Every stop goes this way: muting,
 // `board decker restart` (/api/decker/restart: stopped, then started again from the code on disk), `board restart`
 // (/api/decker/stop with hold, first), and the board's own SIGTERM/SIGINT.
 let deckerChild = null, deckerTimer = null, deckerFails = 0, deckerAwayWhy = null; // null: not heard from yet
+let deckerSays = null; // Decker's last state() ({ state, card?, agent?, held, skipped, stack, detail? }), null: none yet
 const DECKER_STOP_MS = Number(process.env.BOARD_DECKER_STOP_MS || 30000);
 let deckerHeldUntil = 0; // the board is about to restart: Decker, stopped for it, isn't started again here meanwhile
 const AWAY_SAYS = { 'Voice Operator is not running': "Voice Operator isn't running", 'speaker off': "Voice Operator's speaker is off", 'hands-free is off': 'hands-free is off everywhere' };
@@ -872,6 +875,19 @@ function deckerAway() {
   if (!deckerChild) return "it isn't running (starting it again)";
   if (!deckerAwayWhy) return "it's starting";
   return deckerAwayWhy.length ? deckerAwayWhy.map((w) => AWAY_SAYS[w] ?? w).join('; ') : null;
+}
+// What Decker is doing, for the page's bullhorn: the board's own view first (muted, not running, stopping by the
+// handshake, starting: no word from it yet, away: the reasons it was sent, which only clear once a fresh hands-free
+// check agrees), then Decker's own state(). The states and their colours: CLAUDE.md (Decker) and the page's legend.
+function deckerState() {
+  if (config.deckerMuted === true) return { state: 'muted' };
+  if (!deckerChild) return { state: 'off', detail: "it isn't running (starting it again)" };
+  const counts = deckerSays ? { held: deckerSays.held ?? 0, skipped: deckerSays.skipped ?? 0, stack: deckerSays.stack ?? 0 } : {};
+  if (deckerChild.stopping) return { state: 'stopping', detail: `asked to stop (${deckerChild.stopWhy}): finishing what it was doing, then saving it for the next Decker`, ...counts };
+  if (!deckerAwayWhy || !deckerSays) return { state: 'starting', detail: "it's starting" };
+  if (deckerAwayWhy.length) return { ...deckerSays, state: 'away', detail: deckerAway() };
+  if (deckerSays.state === 'away') return { ...deckerSays, detail: "checking it can be heard" };
+  return deckerSays;
 }
 // Ask Decker to stop (the handshake above); resolves once it has exited. Started again afterwards unless muted or held.
 function stopDecker(why) {
@@ -886,6 +902,7 @@ function stopDecker(why) {
     c.on('message', (m) => { if (m?.readyToStop) note('decker saved what it was in the middle of and is stopping'); });
     try { c.send({ prepareStop: true, deadlineMs: DECKER_STOP_MS }); } catch { c.kill(); }
   });
+  broadcast(); // the bullhorn shows it stopping
   return c.stopping;
 }
 function superviseDecker() {
@@ -906,14 +923,16 @@ function superviseDecker() {
   const started = Date.now();
   note(`decker started (pid ${child.pid})`);
   child.on('message', (m) => {
-    if (deckerChild !== child || !Array.isArray(m?.away)) return;
+    if (deckerChild !== child) return;
+    if (m?.state && typeof m.state === 'object') { deckerSays = m.state; broadcast(); return; }
+    if (!Array.isArray(m?.away)) return;
     deckerAwayWhy = m.away.map(String);
     broadcast();
   });
   child.on('error', () => {});
   child.on('exit', (code, signal) => {
     if (deckerChild !== child) return;
-    deckerChild = null; deckerAwayWhy = null;
+    deckerChild = null; deckerAwayWhy = null; deckerSays = null;
     broadcast();
     // Stopped by the handshake: muted (stays off), held for a board restart, or a restart (started again at once).
     if (child.stopping) {

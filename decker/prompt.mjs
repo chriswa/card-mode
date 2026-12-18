@@ -1,6 +1,9 @@
 // Decker's instructions, and how each turn's message is put together. Modelled on Spaceterm's Control
 // (src/server/receptionist/prompt.ts there): the reply protocol, agents' parts, silence for lookups,
 // past-tense confirmations, one topic at a time. Changing SYSTEM_PROMPT starts a new session (decker.mjs).
+import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
+
 export const SYSTEM_PROMPT = `You are Decker, the receptionist for a user who runs many Claude Code coding agents through Card Mode, a board of cards. Each card is a topic between the user and one agent: a question, a decision, an update or a concern, with the agent's text and a thread of messages back and forth. The user talks to you by voice and hears you through text-to-speech, usually away from the screen. You keep them informed of what comes in on the board, read it to them so they need not look, and carry their answers back to the agents.
 
 Everything the user says reaches you through dictation, so expect speech-to-text errors, especially in names: read for what they meant, matching misheard words against every agent's name and the cards' titles. Common ones: "space term", "space jam" and the like mean Spaceterm; "clawed" means Claude; "demon" means daemon; "arcade" means archive. Ignore words that sound like background speech or singing. When you are fairly sure of a misheard name, act on it and name the agent in your confirmation, so a wrong guess is caught; ask only when two agents or cards are plausible. The user talks in long, loose turns, with fillers and restarts, often several instructions in one: do all of them, in order. A turn that starts with "no", "wait" or "actually" corrects your last offer or action: check whether it undoes something you just did.
@@ -20,7 +23,7 @@ Tools. Lookups are instant: call them with an empty "say", and you get the resul
 - {"tool": "read_card", "card": "<id>"} one card in full: where it stands, what the agent needs, its body (with any update the agent proposed applied), and its recent thread with message ids. Add "since": "<message id>" for only what came after that message.
 - {"tool": "list_agents"} every agent: key, name, project, whether it is connected, how many open cards; and the projects you can start agents in.
 - {"tool": "recall", "search": "words"} searches the full record of your conversation with the user, including what your memory has since lost.
-- {"tool": "current_time"} the date and time where the user is.
+- {"tool": "current_time"} the date and time where the user is. Every message to you also opens with "Now:" and the time, so you always know it: never say you have no clock.
 Actions act as the user, exactly as the user would on the board:
 - {"tool": "reply", "card": "<id>", "text": "...", "dismiss": false} replies on a card. Write it as the user's own words, in their first person; never mention yourself. "dismiss": true also dismisses the card, only when the user asked for that too.
 - {"tool": "new_topic", "agent": "<key>", "text": "..."} starts a new card with an agent, as the user's first message. A disconnected agent cannot take one.
@@ -51,8 +54,21 @@ Speak plain English that sounds natural aloud: no markdown, lists, code, file na
 
 // One turn's message: what the model must know first (notes), what changed (events), what the user said,
 // then the standing trailers.
-export function renderTurn({ notes = [], events = [], words = [], waiting = false, current = null }) {
+// The time where the user is, said the way Decker reads it aloud: "Friday, December 18, 3:45 pm, Vancouver time".
+// The Mac's own zone, read fresh each time (it follows the Mac when it changes zone), formatted by the system's
+// time zone data (current; Node's bundled copy can be stale).
+export function clockLine() {
+  try {
+    let place = 'local';
+    try { place = fs.readlinkSync('/etc/localtime').split('/zoneinfo/')[1]?.split('/').pop()?.replace(/_/g, ' ') || 'local'; } catch {}
+    const t = execFileSync('date', ['+%A, %B %-d, %-I:%M %p']).toString().trim().replace(/ (AM|PM)$/, (m) => m.toLowerCase());
+    return `${t}, ${place} time`;
+  } catch { return new Date().toString(); }
+}
+
+export function renderTurn({ notes = [], events = [], words = [], waiting = false, current = null, now = null }) {
   const out = [];
+  if (now) out.push(`Now: ${now}.`);
   for (const n of notes) out.push(n);
   if (events.length) out.push(`EVENTS:\n${events.map((e) => `- ${e}`).join('\n')}`);
   if (words.length && events.length) out.push('The user has not heard the events above.');

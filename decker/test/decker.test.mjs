@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spoken, speechParts, joined, heardOf } from '../speech.mjs';
 import { parseReply, check, unbacked, optionMenu, snoozeUntil, Decker } from '../decker.mjs';
-import { renderTurn } from '../prompt.mjs';
+import { renderTurn, clockLine } from '../prompt.mjs';
 import { classify, fromBoard, stances, queueOrder } from '../news.mjs';
 
 test('spoken: markdown becomes plain sentences', () => {
@@ -209,4 +209,10 @@ test('jumping to a card by name, then back: the card left waits on the stack; it
   e.lastTalk = Date.now() - 100;
   e.hear('dismiss it');
   assert.deepEqual(e.stack, [], 'after a long silence the stack is dropped');
+});
+
+test('the clock: every turn can open with the time, read aloud as "Friday, December 18, 3:45 pm, Vancouver time"', () => {
+  assert.match(clockLine(), /^[A-Z][a-z]+day, [A-Z][a-z]+ \d{1,2}, \d{1,2}:\d\d [ap]m, .+ time$/);
+  assert.ok(renderTurn({ words: ['hi'], now: 'X' }).startsWith('Now: X.'));
+  assert.equal(parseReply('{"tools":[{"tool":"get_time"}],"say":[]}').tools[0].tool, 'current_time');
 });

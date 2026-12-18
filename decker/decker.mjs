@@ -16,7 +16,7 @@ import crypto from 'node:crypto';
 import readline from 'node:readline';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { SYSTEM_PROMPT, renderTurn } from './prompt.mjs';
+import { SYSTEM_PROMPT, renderTurn, clockLine } from './prompt.mjs';
 import { speechParts, heardOf } from './speech.mjs';
 import { classify, fromBoard, stances, cardLine, queueOrder, waitsOnUser } from './news.mjs';
 import { makeModel, Busy } from './model.mjs';
@@ -30,7 +30,8 @@ const LOOKUPS = new Set(['list_cards', 'read_card', 'list_agents', 'recall', 'cu
 const ACTIONS = new Set(['reply', 'new_topic', 'dismiss', 'accept', 'set_priority', 'summarize', 'start_agent', 'skip', 'snooze', 'ask_agent']);
 // Names the model reaches for instead of the real ones (it has guessed these, and one wrong name sinks the whole reply).
 const ALIASES = { new_card: 'new_topic', start_card: 'new_topic', create_card: 'new_topic', start_topic: 'new_topic', create_topic: 'new_topic', new_card_for: 'new_topic',
-  reply_card: 'reply', reply_to_card: 'reply', answer_card: 'reply', answer: 'reply', respond: 'reply' };
+  reply_card: 'reply', reply_to_card: 'reply', answer_card: 'reply', answer: 'reply', respond: 'reply',
+  time: 'current_time', get_time: 'current_time', clock: 'current_time', now: 'current_time' };
 // Actions that move the card forward: done on the card being talked about (or with none being talked about), Decker
 // confirms and goes straight on to the next one in the queue.
 const PROGRESS = new Set(['reply', 'dismiss', 'skip', 'snooze', 'summarize']);
@@ -383,7 +384,7 @@ export class Decker {
       if (!words.length && !news.length && !waiting && !notes.some((n) => /^THE USER (IS BACK|CUT YOU OFF)/.test(n))) { this.notes.unshift(...notes); return; }
       const ctx = { state, cards, names: Object.fromEntries(Object.entries(state.agents).map(([k, a]) => [k, a.name])) };
       if (words.length && this.compacting && Date.now() - this.compacting < 120000) this.speakNow([{ from: 'decker', text: 'Compacting.' }], ctx, upTo);
-      let prompt = renderTurn({ notes, events, words, waiting, current: this.current });
+      let prompt = renderTurn({ notes, events, words, waiting, current: this.current, now: clockLine() });
       // What this turn's actions did, over all its steps: a confirmation the user hears must be backed by one.
       const done = [], ran = [];
       const doneLine = () => `DONE: ${done.map((d) => d.done ?? d).join('; ')}.`;
@@ -583,7 +584,7 @@ export class Decker {
         const hits = this.files.conversation().filter((m) => words.every((w) => String(m.text).toLowerCase().includes(w))).slice(-8);
         return hits.length ? `recall "${t.search}":\n${hits.map((m) => `${m.at} ${m.role.toUpperCase()}: ${clip(m.text, 400)}`).join('\n')}` : `recall "${t.search}": nothing found.`;
       }
-      case 'current_time': return `current_time: ${execFileSync('date', ['+%A, %B %-d %Y, %-I:%M %p (%Z)']).toString().trim()}`;
+      case 'current_time': return `current_time: ${clockLine()}`;
     }
   }
 

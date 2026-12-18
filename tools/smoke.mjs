@@ -399,6 +399,54 @@ try {
   ok(sage?.name === 'Sage' && sage.color === 'pink' && sage.project === 'demo' && sage.session === 'sess-gone', 'resume brings a forgotten agent back under its name, colour and project');
   ok((await post('/api/agent/resume', { session: 'x', agent: 'ghost' })).status === 404, '…but not one it knows nothing about');
 
+  // The user renames an agent (/api/user/renameAgent, board user rename): everything moves; the agent isn't asked,
+  // its old key keeps working for its session, and its inbox says so.
+  { const wait = async (cond, ms = 8000) => { for (let t = 0; t < ms; t += 100) { if (await cond()) return true; await new Promise((r) => setTimeout(r, 100)); } return false; };
+    const regP = (name, session, agent = '') => { try { return execFileSync(process.execPath, [path.join(ROOT, 'tools/board.mjs'), 'register', '--name', name, '--project', 'earwig', '--icon', path.join(ROOT, 'samples/juniper.png')],
+      { env: { ...env, BOARD_AGENT: agent, CLAUDE_SESSION_ID: session, CLAUDE_CODE_SESSION_ID: '' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(); } catch (e) { return `ERR ${e.stderr}`; } };
+    ok(regP('Primary', 'sess-primary') === 'primary', 'register Primary (to be renamed)');
+    const pc = board('primary', 'create', '--title', 'Radio check', '--needs-you', 'Hear me?');
+    await post('/api/user/agentSettings/primary', { key: 'autoCompactEarly', value: 200000 });
+    await post('/api/user/filterOrder', { project: 'earwig', agents: ['primary'] });
+    await post('/api/agent/context', { agent: 'primary', tokens: 42000 });
+    // Its listener, armed before the rename, under the old key.
+    let heard = '';
+    const listener = spawn(process.execPath, [path.join(ROOT, 'tools/board.mjs'), 'next'], { env: { ...env, BOARD_AGENT: 'primary' } });
+    listener.stdout.on('data', (d) => { heard += d; });
+    await wait(async () => (await state()).agents.primary?.status === 'connected');
+    ok((await post('/api/user/renameAgent/primary', { name: '1abc' })).status === 400, 'a rename to an invalid name is refused');
+    ok((await post('/api/user/renameAgent/primary', { name: 'Alice' })).status === 409, "…and to another agent's name (409)");
+    ok((await post('/api/user/renameAgent/nobody', { name: 'Zed' })).status === 404, '…and of an unknown agent');
+    ok(board(null, 'user', 'rename', 'primary', 'Raiden') === 'raiden', 'board user rename renames it (prints the new key)');
+    let s = await state();
+    ok(s.agents.raiden?.name === 'Raiden' && !s.agents.primary && s.agents.raiden.project === 'earwig' && s.agents.raiden.session === 'sess-primary', 'the agent is now Raiden (key raiden), same project and session; Primary is gone');
+    ok(s.cards.find((c) => c.id === pc)?.agent === 'raiden', '…its cards moved');
+    ok(s.agents.raiden.icon && (await fetch(`${base}/icons/raiden.png?t=${token()}`)).status === 200 && !fs.existsSync(path.join(DATA, 'icons', 'primary.png')), '…its icon moved');
+    ok(s.agents.raiden.settings?.autoCompactEarly === 200000 && s.agents.raiden.context === 42000, '…its settings and context moved');
+    ok(JSON.stringify(s.filterOrder.agents.earwig) === '["raiden"]', '…and its place in the filter order');
+    ok(/the user renamed agent Primary \(primary\) to Raiden \(raiden\)/.test(fs.readFileSync(path.join(DATA, 'events.log'), 'utf8')), '…noted in events.log');
+    ok(await wait(() => heard.includes('BOARD renamed: The user renamed you to Raiden (key raiden). Use --agent raiden')), `the listener armed under the old key hears it (${JSON.stringify(heard.trim())})`);
+    listener.kill();
+    // The old key still works for everything its session does.
+    const pc2 = board('primary', 'create', '--title', 'Still me', '--needs-you', 'Hear me now?');
+    ok(typeof pc2 === 'string' && (await card(pc2))?.agent === 'raiden', 'the old key still creates cards, as Raiden');
+    ok(!board('primary', 'reply', pc, 'over', '--done', 'checked').failed && (await card(pc)).thread.at(-1).text === 'over', '…and replies');
+    await post(`/api/user/reply/${pc}`, { text: 'roger' });
+    ok(board('primary', 'inbox').includes('roger'), "…and reads Raiden's inbox");
+    ok((await post('/api/agent/context', { agent: 'primary', tokens: 43000 })).status === 200 && (await state()).agents.raiden.context === 43000, "…and its hooks module's context report lands on Raiden");
+    await post('/api/user/compact/raiden', {});
+    ok((await pollCompact('primary'))?.id, '…and its compact poll sees Raiden\'s');
+    await post('/api/user/compact/raiden', { cancel: true });
+    ok((await post('/api/user/renameAgent/bob', { name: 'Primary' })).status === 409, "another agent can't be renamed to the old name while it still means Raiden");
+    // Registering under the old name again (its own session) keeps the user's name.
+    ok(regP('Primary', 'sess-primary', 'primary') === 'raiden' && (await state()).agents.raiden?.name === 'Raiden' && !(await state()).agents.primary, "re-registering under the old name keeps the user's name (prints raiden)");
+    // Another session taking the old name is a new agent; the alias goes.
+    ok(regP('Primary', 'sess-other') === 'primary' && (await state()).agents.raiden && (await state()).agents.primary?.session === 'sess-other', 'another session can take the old name: a new agent');
+    ok((await card(board('primary', 'create', '--title', 'New one', '--done', 'x'))).agent === 'primary', "…and the old key is its, not Raiden's, from then on");
+    // Renaming back to its own old name, and a change of capitals only.
+    board('primary', 'leave'); board('raiden', 'leave');
+    ok((await post('/api/user/renameAgent/raiden', { name: 'RAIDEN' })).status === 200 && (await state()).agents.raiden?.name === 'RAIDEN', 'a change of capitals keeps the key'); }
+
   // Spawning agents from the board. A fake spawner at <data>/spawn (the private board's stand-in for
   // ~/.card-mode/spawn) records its arguments; "--name Fail" makes it fail.
   const spawnLog = path.join(DATA, 'spawn-args.jsonl');

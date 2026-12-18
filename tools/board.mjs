@@ -60,7 +60,8 @@
 //   board next                                       wait for the user's next events, print them, exit
 //        one line each: BOARD <type> on <card> "<title>" [<msg id>]: …   Types: new-topic, new-topic-and-dismiss,
 //        reply, reply-and-dismiss, revived, answer, summarize, dismissed, bug-report; another agent's
-//        BOARD message from <Name> (<key>): <text> (from an agent, not the user); and the board's own
+//        BOARD message from <Name> (<key>): <text> (from an agent, not the user); BOARD renamed: <text> (the
+//        user renamed you: use the new key it gives from then on); and the board's own
 //        stale-working (a card still says --working but you haven't touched it for 5 minutes: reply, or
 //        refresh the line with board working; repeated every 5 minutes, up to 10 times)
 //   board watch                                      the same, forever (for a Monitor)
@@ -190,7 +191,9 @@ page does: agents must never use them.
   board user snooze <card> (--for 15m|2h|3d | --until <date/time> | --wake)   snooze a card (the agent isn't told);
        it wakes by itself (card-changed, snooze null)
   board user message <agent> <text> [--card C]   a side question to an agent, off the card: it answers with
-       board message decker, which the feed shows as decker-message`;
+       board message decker, which the feed shows as decker-message
+  board user rename <agent> <name>      rename an agent (its key or name); it's told, and its old key keeps working
+       for its session; prints the new key`;
 const cardStatus = (c) => c.needs ? 'needs-you' : c.waiting ? 'waiting-on-agent' : c.working ? 'working' : c.dismissProposal ? 'done' : null;
 const fail = (msg) => { console.error(`board: ${msg}`); process.exit(1); };
 const errorOf = (e) => { try { return JSON.parse(e.message).error ?? e.message; } catch { return e.message; } };
@@ -271,6 +274,15 @@ async function userCommand(sub, rest, o) {
       const text = rest.slice(1).join(' ');
       if (!rest[0] || !text.trim()) fail('board user message <agent> <text> [--card C]');
       await post(`/api/user/message/${rest[0]}`, { text, ...(o.card ? { card: o.card } : {}) });
+      return;
+    }
+    case 'rename': {
+      const name = rest.slice(1).join(' ').trim();
+      if (!rest[0] || !name) fail('board user rename <agent> <name>');
+      const s = await st(), want = rest[0].toLowerCase();
+      const k = s.agents[want] ? want : Object.keys(s.agents).find((x) => s.agents[x].name.toLowerCase() === want);
+      if (!k) fail(`no agent "${rest[0]}" on the board`);
+      console.log((await post(`/api/user/renameAgent/${k}`, { name })).key);
       return;
     }
     case 'summarize': await post(`/api/user/summarize/${rest[0]}`, {}); return;
@@ -467,6 +479,7 @@ switch (cmd) {
     // Refused (409) when another connected agent already has the name: the board's message says what to do.
     const r = await post('/api/agent/register', { name: o.name, color: o.color, icon, project: o.project, from: me() || undefined, session: process.env.CLAUDE_SESSION_ID || process.env.CLAUDE_CODE_SESSION_ID || undefined }).catch((e) => fail(errorOf(e)));
     console.log(r.key);
+    if (r.note) console.error(`board: ${r.note}`); // the user renamed you: registering under your old name keeps their name
     break;
   }
   // The board server runs detached, owned by no session; any agent can (re)start it.
@@ -525,6 +538,8 @@ switch (cmd) {
         for (const e of events) {
           // Another agent's message: not the user's, and on no card.
           if (e.type === 'message') { console.log(`BOARD message from ${e.fromName ?? e.from} (${e.from}): ${e.text}`); continue; }
+          // The user renamed you (on no card).
+          if (e.type === 'renamed') { console.log(`BOARD renamed: ${e.text}`); continue; }
           const what = e.type === 'answer' ? `${e.action?.name ?? 'action'} ${JSON.stringify(e.action?.context ?? {})}`
             : e.type === 'summarize' ? `through ${e.through}${e.whileWorking ? ` (you're still working on it: until you reply without --working, every reply needs --body with the card rewritten)` : ''}` : e.text ?? '';
           // [mNN]: the message's id, for --through when you fold the thread.

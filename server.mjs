@@ -334,7 +334,7 @@ function agentStatus(k) {
   // answered is just an agent at work.)
   // (The board's own reminders and other agents' messages don't count: an agent deep in a long job hasn't stopped
   // listening to you.)
-  const stuck = state.inbox.some((e) => e.agent === k && e.type !== 'stale-working' && e.type !== 'message' && t - Date.parse(e.at) > 120000);
+  const stuck = state.inbox.some((e) => e.agent === k && e.type !== 'stale-working' && e.type !== 'message' && e.type !== 'renamed' && t - Date.parse(e.at) > 120000);
   return stuck ? 'unresponsive' : 'connected';
 }
 let lastStatuses = '';
@@ -374,7 +374,7 @@ setInterval(() => {
   for (const k of Object.keys(state.agents)) {
     const l = liveOf(k);
     const open = state.cards.some((c) => !c.dismissed && c.agent === k);
-    if (agentStatus(k) === 'disconnected' && !open && (l.left || t - l.seen > 10 * 60000)) { note(`forgot agent ${k} (no open cards${l.left ? ', said leave' : ', quiet 10 min'})`); delete state.agents[k]; live.delete(k); save(); }
+    if (agentStatus(k) === 'disconnected' && !open && (l.left || t - l.seen > 10 * 60000)) { note(`forgot agent ${k} (no open cards${l.left ? ', said leave' : ', quiet 10 min'})`); delete state.agents[k]; live.delete(k); for (const [o, v] of Object.entries(state.aliases ?? {})) if (v.to === k) delete state.aliases[o]; save(); }
   }
   // A compact nobody picked up (the session's hooks module isn't running: an old plugin, or the session
   // closed) or never reported back gives up after 10 minutes; a failure is shown for 2.
@@ -423,6 +423,33 @@ function toAgent(event) {
   state.inbox.push({ id: id('e'), at: now(), agent: card(event.card)?.agent, ...event });
   while (waiters.length) waiters.shift()();
 }
+
+// ---------- renaming agents ----------
+// An agent renames itself by registering under a new name (/api/agent/register); the user renames one from the page
+// (/api/user/renameAgent). Either way its cards, inbox, icon, liveness, context, directory, settings and place in the
+// filter list move to the new key and the old agent is gone. (Ownership, spawned.json, goes by Claude session, so it follows.)
+// Returns the old agent's record.
+function moveAgent(from, key, { keepIcon = false } = {}) {
+  for (const c of state.cards) if (c.agent === from) { c.agent = key; delete c.iconFor; }
+  for (const e of state.inbox) if (e.agent === from) e.agent = key;
+  let movedIcon = false;
+  const oldIcon = path.join(ICONS, `${from}.png`);
+  if (!keepIcon && state.agents[from].icon && fs.existsSync(oldIcon)) { fs.mkdirSync(ICONS, { recursive: true }); fs.renameSync(oldIcon, path.join(ICONS, `${key}.png`)); movedIcon = true; }
+  if (live.has(from)) { if (!live.has(key)) live.set(key, live.get(from)); live.delete(from); } // the new name's own listener wins
+  if (state.agents[from].context && !state.agents[key]) state.agents[key] = { context: state.agents[from].context };
+  if (state.agents[from].cwd && !state.agents[key]?.cwd) state.agents[key] = { ...state.agents[key], cwd: state.agents[from].cwd };
+  if (state.agents[from].settings && !state.agents[key]?.settings) state.agents[key] = { ...state.agents[key], settings: state.agents[from].settings };
+  for (const l of Object.values(state.filterOrder?.agents ?? {})) { const i = l.indexOf(from); if (i >= 0) { if (l.includes(key)) l.splice(i, 1); else l[i] = key; } }
+  if (config.bugAgent === from) { config.bugAgent = key; fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 1) + '\n'); }
+  for (const a of Object.values(state.aliases ?? {})) if (a.to === from) a.to = key; // older names follow too
+  const old = state.agents[from];
+  delete state.agents[from];
+  return { old, movedIcon };
+}
+// An agent the user renamed doesn't know its new key: its session keeps calling with the old one (`--agent`, its
+// `board next`, its hooks module's link). `state.aliases`: old key -> { to, session? }, so the old key still means
+// it, while no agent holds that key and the agent is on the board (dropped when it's forgotten).
+const resolveAgent = (k) => typeof k === 'string' && !Object.hasOwn(state.agents, k) && state.aliases?.[k] && Object.hasOwn(state.agents, state.aliases[k].to) ? state.aliases[k].to : k;
 
 // ---------- user actions ----------
 const user = {
@@ -954,7 +981,10 @@ function body(req) {
       s += d;
       if (s.length > MAX_BODY) { reject(Object.assign(new Error('too large'), { status: 413 })); req.destroy(); }
     });
-    req.on('end', () => { try { resolve(s ? JSON.parse(s) : {}); } catch { resolve({}); } });
+    // An agent's calls under a key the user renamed it away from mean the agent it is now (resolveAgent).
+    const agentCall = req.url.startsWith('/api/agent/') && !req.url.startsWith('/api/agent/register');
+    const remap = (b) => { if (agentCall && b && typeof b.agent === 'string') b.agent = resolveAgent(b.agent); return b; };
+    req.on('end', () => { try { resolve(remap(s ? JSON.parse(s) : {})); } catch { resolve({}); } });
   });
 }
 const authorized = (req, url) => {
@@ -994,6 +1024,7 @@ const server = http.createServer(async (req, res) => {
   try {
     // The page itself (no data in it) is open; the board's data and actions need the token.
     if ((parts[0] === 'api' || parts[0] === 'icons') && !authorized(req, url)) return json(res, 401, { error: 'token required' });
+    if (url.pathname.startsWith('/api/agent/') && url.searchParams.has('agent')) url.searchParams.set('agent', resolveAgent(url.searchParams.get('agent')));
     if (url.pathname === '/api/state') return json(res, 200, publicState());
     // The user's feed (see feedDiff): events after `since`, waiting up to `wait` seconds (55 at most) for some.
     // Without `since`: no events, just where the feed is now. `reset`: the client missed some (another boot, or
@@ -1140,6 +1171,33 @@ const server = http.createServer(async (req, res) => {
         delete c.iconFor; delete c.iconV;
         changed();
         return json(res, 200, {});
+      }
+      // Rename an agent (Rename… in its ⋯ menu, `board user rename`): as when it renames itself (moveAgent), but it
+      // isn't asked: its old key stays an alias for it (resolveAgent), so its session carries on unchanged, and its
+      // inbox gets a `renamed` event saying the new key. A key another agent holds, or keeps as an alias, is refused.
+      if (parts[2] === 'renameAgent') {
+        const k = parts[3];
+        if (!k || !Object.hasOwn(state.agents, k)) return json(res, 404, { error: 'unknown agent' });
+        const name = String(b.name ?? '').trim(), key = agentKey(name), a = state.agents[k];
+        if (!/^[A-Za-z][A-Za-z0-9 _-]{0,29}$/.test(name)) return json(res, 400, { error: 'a name is letters, digits, spaces, - or _ (up to 30), starting with a letter' });
+        if (name === a.name) return json(res, 200, { key: k, name });
+        const holder = Object.hasOwn(state.agents, key) && key !== k ? state.agents[key] : null;
+        const kept = state.aliases?.[key] && state.aliases[key].to !== k && Object.hasOwn(state.agents, state.aliases[key].to) ? state.agents[state.aliases[key].to] : null;
+        if (holder || kept || (starting.has(key) && key !== k)) {
+          return json(res, 409, { error: holder ? `${holder.name} is already another agent's name` : kept ? `${name} was ${kept.name}'s name: it still answers to it this session` : `an agent called ${name} is starting` });
+        }
+        if (key !== k) {
+          const { old, movedIcon } = moveAgent(k, key);
+          state.agents[key] = { ...old, ...state.agents[key], key, name, icon: movedIcon };
+          state.aliases ??= {};
+          delete state.aliases[key]; // its own old name, taken back
+          state.aliases[k] = { to: key, ...(old.session ? { session: old.session } : {}) };
+        } else state.agents[k].name = name; // only the capitals change: the key stays
+        note(`the user renamed agent ${a.name} (${k}) to ${name} (${key})`);
+        toAgent({ type: 'renamed', agent: key, from: k, key, name,
+          text: `The user renamed you to ${name} (key ${key}). Use --agent ${key} from now on (BOARD_AGENT too); your old key keeps working for this session.` });
+        changed();
+        return json(res, 200, { key, name });
       }
       // One of an agent's own settings (AGENT_SETTINGS), from its Settings… in the ⋯ menu.
       if (parts[2] === 'agentSettings') {
@@ -1301,7 +1359,7 @@ const server = http.createServer(async (req, res) => {
     // /api/agent/inbox?wait=N[&agent=key]: that agent's events (all of them without `agent`).
     if (url.pathname === '/api/agent/inbox') {
       const who = url.searchParams.get('agent');
-      const mine = (e) => !who || e.agent === who;
+      const mine = (e) => !who || e.agent === resolveAgent(who); // (renamed by the user mid-wait: still its events)
       const wait = Math.min(Number(url.searchParams.get('wait') || 0), 55) * 1000;
       const deadline = Date.now() + wait;
       const l = who ? liveOf(who) : null;
@@ -1328,8 +1386,21 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/agent/register' && req.method === 'POST') {
       const b = await body(req);
-      const key = agentKey(b.name);
+      let key = agentKey(b.name);
       if (!key) return json(res, 400, { error: 'name required' });
+      // A name the user renamed this agent away from (state.aliases): its own session registering under it again (or
+      // one that doesn't say its session) is that agent re-registering, so it keeps the user's name, and is told so.
+      // Another session taking the old name is a new agent: the alias goes.
+      let mapped = null;
+      const alias = !Object.hasOwn(state.agents, key) && state.aliases?.[key];
+      if (alias) {
+        const to = state.agents[alias.to], s = b.session ? String(b.session) : undefined;
+        if (to && (!s || !to.session || to.session === s)) {
+          note(`${key} registered again under its old name; kept the user's name ${to.name} (${alias.to})`);
+          mapped = { from: key, name: to.name };
+          key = alias.to; b.name = to.name;
+        } else delete state.aliases[key];
+      }
       // project: optional, what the agent is working on (a repo name); shown on its cards before the agent.
       let project = b.project === undefined ? state.agents[key]?.project : String(b.project || '') || undefined;
       // A rename (`from`: the key this session registered under before): the old agent's cards, icon, context
@@ -1337,7 +1408,7 @@ const server = http.createServer(async (req, res) => {
       // Without `from`, the same Claude session (`session`, its CLAUDE_SESSION_ID) registering under another name is
       // a rename too: agents often re-register without saying who they were. (One session, one agent.)
       const session = b.session ? String(b.session) : undefined;
-      const fromKey = b.from ? String(b.from) : session ? Object.keys(state.agents).find((k) => k !== key && state.agents[k].session === session) : undefined;
+      const fromKey = b.from ? resolveAgent(String(b.from)) : session ? Object.keys(state.agents).find((k) => k !== key && state.agents[k].session === session) : undefined;
       const from = fromKey && fromKey !== key && Object.hasOwn(state.agents, fromKey) ? fromKey : null;
       // A name another connected agent holds (a different Claude session) is refused: a new agent picks its own name
       // rather than taking over someone else's cards. The same session again, `from` that very key (it says it is that
@@ -1350,17 +1421,10 @@ const server = http.createServer(async (req, res) => {
       if (b.icon) { fs.mkdirSync(ICONS, { recursive: true }); fs.writeFileSync(path.join(ICONS, `${key}.png`), Buffer.from(b.icon, 'base64')); }
       let movedIcon = false;
       if (from) {
-        for (const c of state.cards) if (c.agent === from) { c.agent = key; delete c.iconFor; }
-        for (const e of state.inbox) if (e.agent === from) e.agent = key;
-        const oldIcon = path.join(ICONS, `${from}.png`);
-        if (!b.icon && state.agents[from].icon && fs.existsSync(oldIcon)) { fs.mkdirSync(ICONS, { recursive: true }); fs.renameSync(oldIcon, path.join(ICONS, `${key}.png`)); movedIcon = true; }
-        if (live.has(from)) { if (!live.has(key)) live.set(key, live.get(from)); live.delete(from); } // the new name's own listener wins
-        if (state.agents[from].context && !state.agents[key]) state.agents[key] = { context: state.agents[from].context };
-        if (b.project === undefined && !project) project = state.agents[from].project;
-        if (state.agents[from].cwd && !state.agents[key]?.cwd) state.agents[key] = { ...state.agents[key], cwd: state.agents[from].cwd };
-        if (state.agents[from].settings && !state.agents[key]?.settings) state.agents[key] = { ...state.agents[key], settings: state.agents[from].settings };
+        const r = moveAgent(from, key, { keepIcon: !!b.icon });
+        movedIcon = r.movedIcon;
+        if (b.project === undefined && !project) project = r.old.project;
         note(`renamed agent ${from} to ${key}`);
-        delete state.agents[from];
       }
       const prev = state.agents[key];
       state.agents[key] = { key, name: b.name, color: b.color || 'blue', icon: !!b.icon || movedIcon || !!prev?.icon,
@@ -1372,7 +1436,7 @@ const server = http.createServer(async (req, res) => {
       { const l = liveOf(key); l.seen = l.acted = Date.now(); delete l.left; }
       starting.delete(key); // the placeholder the board showed for it, if it started it
       changed();
-      return json(res, 200, { key });
+      return json(res, 200, { key, ...(mapped ? { name: mapped.name, note: `The user renamed you to ${mapped.name}: you are still ${mapped.name} (key ${key}), not ${mapped.from}. Use --agent ${key}; to take another name, register with the name you want.` } : {}) });
     }
     // A project's badge icon (any colours): an agent sets it when the user asks (`board project`).
     if (url.pathname === '/api/agent/project' && req.method === 'POST') {
@@ -1486,7 +1550,7 @@ const server = http.createServer(async (req, res) => {
       const from = typeof b.agent === 'string' && Object.hasOwn(state.agents, b.agent) ? b.agent : undefined;
       if (!from) return json(res, 400, { error: 'say which agent you are (--agent): only a registered agent can send messages' });
       const want = String(b.to ?? '').trim().toLowerCase();
-      const to = Object.hasOwn(state.agents, want) ? want : Object.keys(state.agents).find((k) => state.agents[k].name.toLowerCase() === want);
+      const to = Object.hasOwn(state.agents, resolveAgent(want)) ? resolveAgent(want) : Object.keys(state.agents).find((k) => state.agents[k].name.toLowerCase() === want);
       // To Decker (the user's side question, /api/user/message): onto the user-side feed, for Decker to say.
       if (!to && want === 'decker') {
         if (!deckerChild && !(Date.now() - (feed.polledAt ?? 0) < 90000)) return json(res, 404, { error: 'Decker is not running, so nobody would hear it: answer on the card instead' });

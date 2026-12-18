@@ -315,6 +315,16 @@ export class Decker {
     this.kick();
   }
 
+  // Primed without having said so (its question lapsed, the card was settled on the page): "Watching cards." on its
+  // own, once the user and Decker have been quiet a while, so that the last thing said always tells the state.
+  cueIfPrimed(now = Date.now()) {
+    if (this.endedPrimed || this.busy || this.speech || this.words.length || this.dictating || this.stopping || this.away) return;
+    if (!this.lastTalk || now - this.lastTalk < this.quietMs) return; // not before it has said anything since starting
+    if (this.state(now).state !== 'idle' || this.news.length) return;
+    this.endedPrimed = true;
+    this.say([{ text: CUE }], { names: {} }, 0, { sticky: false }).catch(() => {});
+  }
+
   // ---------- what Decker is doing, for the page ----------
   // One state, the first that holds, in this order (the board's bullhorn draws it; server.mjs puts muted, not running,
   // starting and its own stop handshake in front, and replaces `away` with the reasons it has been sent):
@@ -666,6 +676,9 @@ export class Decker {
   async say(say, ctx, upTo, { sticky = true } = {}) {
     const parts = speechParts(say, ctx.names);
     if (!parts.length) return;
+    // Primed (free to tell new events: no card in hand, no question asked): every reply ends with the cue, added here,
+    // not left to the model, so it's always there.
+    if (sticky && primedCue(parts, this)) parts.push({ who: 'decker', text: CUE, cue: true });
     const before = this.speaking;
     let finished;
     this.speaking = new Promise((r) => { finished = r; });
@@ -682,6 +695,8 @@ export class Decker {
   // What the user didn't hear of a reply (cut off, or none of it): kept until said. A second cut while the first is
   // still unsaid keeps the first.
   setUnheard(text, { nothing = false, card = this.current } = {}) {
+    text = String(text).replace(/\s*Watching cards\.\s*$/, '');
+    if (!text.trim()) return;
     const old = this.unheard;
     this.unheard = { text: old ? `${clip(old.text, 500)} … ${clip(text, 500)}` : clip(text, 800), card, at: Date.now(), turns: 0, shown: 0, nothing: nothing && !old, merged: !!old };
   }
@@ -723,6 +738,8 @@ export class Decker {
       const last = parts.at(-1).text.trim();
       this.openQuestion = !h.cut && /\?["”']?$/.test(last) ? { text: last.split(/(?<=[.!])\s+/).at(-1), card: this.current, at: Date.now() } : null;
     }
+    // The cue heard to the end: the user knows it's watching. Anything else said since: they assume it holds.
+    this.endedPrimed = !h.cut && (parts.at(-1)?.cue === true || parts.at(-1)?.text === CUE);
     this.files.record('decker', h.heard);
     if (h.cut && this.stopCut) {
       // Cut off by the restart itself, not by the user: the next Decker says so (restore).
@@ -875,6 +892,15 @@ export function optionMenu(say, words = []) {
   return null;
 }
 
+// The "Watching cards." cue ends a reply when Decker will be free to tell new events once it's said: no card in hand,
+// not stopping or away, the reply doesn't end on a question (which holds the floor) and doesn't already say it.
+export const CUE = 'Watching cards.';
+export function primedCue(parts, d) {
+  if (!parts.length || d.current || d.stopping || d.away) return false;
+  const last = parts.at(-1).text.trim();
+  return !/\?["”']?$/.test(last) && !/\bwatching (the )?cards\b/i.test(last);
+}
+
 const describe = (t) => `${t.tool}${t.card ? ` ${t.card}` : ''}${t.agent ? ` ${t.agent}` : ''}${t.project ? ` ${t.project}` : ''}${t.name ? ` ${t.name}` : ''}`;
 
 // The "say" parts: every agent that speaks and card named must exist.
@@ -944,6 +970,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
   if (process.send) {
     let last = '';
     setInterval(() => {
+      decker.cueIfPrimed();
       const s = decker.state(), j = JSON.stringify(s);
       if (j !== last && process.connected) { last = j; process.send({ state: s }, () => {}); }
     }, 100).unref();

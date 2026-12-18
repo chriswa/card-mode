@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spoken, speechParts, joined, heardOf } from '../speech.mjs';
-import { parseReply, check, unbacked, optionMenu, snoozeUntil, Decker } from '../decker.mjs';
+import { primedCue, parseReply, check, unbacked, optionMenu, snoozeUntil, Decker } from '../decker.mjs';
 import { renderTurn, clockLine, SYSTEM_PROMPT, reminder, unsaidNote } from '../prompt.mjs';
 import { TOOLS, ALIASES, problems, usageLine, shortList, example } from '../tools.mjs';
 import { classify, fromBoard, stances, queueOrder } from '../news.mjs';
@@ -485,4 +485,26 @@ test('state(): one state for the page, the first that holds (stopping > away > l
   d.away = 'speaker off'; s = d.state(now);
   assert.equal(s.state, 'away'); assert.equal(s.detail, 'speaker off');
   d.stopping = Promise.resolve(); assert.equal(d.state(now).state, 'stopping');
+});
+
+test('the "Watching cards." cue: only when primed, not after a question, never twice', () => {
+  const p = (text) => [{ who: 'decker', text }];
+  assert.equal(primedCue(p('Told Wren.'), {}), true);
+  assert.equal(primedCue(p('Dismiss it?'), {}), false);
+  assert.equal(primedCue(p('Told Wren.'), { current: 'c1' }), false);
+  assert.equal(primedCue(p('Told Wren.'), { away: 'speaker off' }), false);
+  assert.equal(primedCue(p('Done. Watching cards.'), {}), false);
+});
+
+test('the cue on its own: primed without having said so, once quiet; not twice, not before speaking at all', async () => {
+  const said = [];
+  const d = Object.create(Decker.prototype);
+  Object.assign(d, { endedPrimed: false, busy: false, speech: null, words: [], dictating: false, stopping: false, away: null,
+    lastTalk: 0, quietMs: 5000, news: [], current: null, openQuestion: null, skipped: new Set(), stack: [],
+    say: async (parts) => { said.push(parts[0].text); } });
+  d.cueIfPrimed(100000); assert.deepEqual(said, []);              // never spoke since starting
+  d.lastTalk = 98000; d.cueIfPrimed(100000); assert.deepEqual(said, []); // not quiet long enough
+  d.cueIfPrimed(104000); assert.deepEqual(said, ['Watching cards.']);
+  d.cueIfPrimed(110000); assert.equal(said.length, 1);          // once
+  d.endedPrimed = false; d.current = 'c1'; d.cueIfPrimed(120000); assert.equal(said.length, 1); // holding: no cue
 });

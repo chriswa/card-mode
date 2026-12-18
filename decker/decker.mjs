@@ -8,62 +8,42 @@
 //   node decker/decker.mjs --text      type to Decker; it "speaks" by printing (text-speaker.mjs)
 //
 // Its files are in <board data>/decker: session.json (the model session), cursor.json (where it is in the
-// feed), conversation.jsonl (everything said, never trimmed: `recall` searches it), log.jsonl (every turn).
+// feed), conversation.jsonl (everything said, never trimmed: `recall` searches it), log.jsonl (every turn),
+// restart.json (what it was in the middle of when the board stopped it: prepareStop), exited.json (when it last left).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import readline from 'node:readline';
-import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { SYSTEM_PROMPT, renderTurn, clockLine } from './prompt.mjs';
-import { speechParts, heardOf } from './speech.mjs';
+import { SYSTEM_PROMPT, renderTurn, clockLine, reminder, unsaidNote } from './prompt.mjs';
+import { speechParts, heardOf, joined } from './speech.mjs';
 import { classify, fromBoard, stances, cardLine, queueOrder, waitsOnUser } from './news.mjs';
 import { makeModel, Busy } from './model.mjs';
 import { textSpeaker } from './text-speaker.mjs';
-import { PROJECT_TOOLS, helperLine } from './project-tools.mjs';
+import { helperLine } from './project-tools.mjs';
+import { TOOLS, LOOKUPS, ACTIONS, ALIASES, problems, usageLine } from './tools.mjs';
+import { localTime, snoozeUntil } from './clock.mjs';
+export { localTime, snoozeUntil };
 
 const PROMPT_HASH = crypto.createHash('sha256').update(SYSTEM_PROMPT).digest('hex').slice(0, 16);
 const MAX_STEPS = 5;
 const FOCUS_BEAT_MS = Number(process.env.DECKER_FOCUS_BEAT_MS ?? 700); // focus, then reply or dismiss (see act)
 const RECAP = 10; // exchanges carried into a new session
-const LOOKUPS = new Set(['list_cards', 'read_card', 'list_agents', 'recall', 'current_time', 'next_card']);
-const ACTIONS = new Set(['reply', 'new_topic', 'dismiss', 'accept', 'set_priority', 'summarize', 'start_agent', 'skip', 'snooze', 'ask_agent', ...Object.keys(PROJECT_TOOLS)]);
-// Names the model reaches for instead of the real ones (it has guessed these, and one wrong name sinks the whole reply).
-const ALIASES = { new_card: 'new_topic', start_card: 'new_topic', create_card: 'new_topic', start_topic: 'new_topic', create_topic: 'new_topic', new_card_for: 'new_topic',
-  reply_card: 'reply', reply_to_card: 'reply', answer_card: 'reply', answer: 'reply', respond: 'reply',
-  time: 'current_time', get_time: 'current_time', clock: 'current_time', now: 'current_time' };
 // Actions that move the card forward: done on the card being talked about (or with none being talked about), Decker
 // confirms and goes straight on to the next one in the queue.
 const PROGRESS = new Set(['reply', 'dismiss', 'skip', 'snooze', 'summarize']);
-const AGENT_NAME = /^[A-Za-z][A-Za-z0-9 _-]{0,29}$/; // the board's rule (/api/user/spawn)
-const keyOf = (name) => String(name).toLowerCase().replace(/[^a-z0-9-]/g, '');
 // Said to Decker on their own, these only stop it talking: no turn, nothing for the model to answer.
 // "Next", "go on", "what's new": the user asks for the next card, so one held card's news comes with their words.
 const NEXT = /\b(?:next|go on|move on|keep going|carry on|what'?s new|anything (?:else|new))\b/i;
 const HUSH = /^(?:ok(?:ay)?[, ]+)?(?:stop|stop talking|stop it|quiet|be quiet|silence|hush|shush|shut up|enough|that's enough|thats enough|that'll do|never ?mind|cancel)[.!]*$/i;
-// A time as the user's local wall time, from the OS's UTC offset (Node's zone data can be stale).
-const OFFSET = (() => { try { const o = execFileSync('date', ['+%z']).toString().trim(); return (o[0] === '-' ? -1 : 1) * (Number(o.slice(1, 3)) * 60 + Number(o.slice(3, 5))); } catch { return 0; } })();
-export const localTime = (iso) => { const t = new Date(Date.parse(iso) + OFFSET * 60e3); const h = t.getUTCHours(), m = t.getUTCMinutes();
-  return `${t.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })}, ${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
-// snooze's "for" (15m, 2h, 3d) or "until" (local, "2026-12-16 09:00", or with a zone) as { until (ISO), relative }, or null.
-export function snoozeUntil({ for: dur, until }) {
-  if (dur !== undefined) {
-    const m = String(dur).trim().match(/^(\d+)\s*(m|h|d)$/);
-    return m ? { until: new Date(Date.now() + Number(m[1]) * { m: 60e3, h: 3600e3, d: 86400e3 }[m[2]]).toISOString(), relative: true } : null;
-  }
-  let text = String(until ?? '').trim();
-  if (!text) return null;
-  if (!/[zZ]|[+-]\d\d:?\d\d$/.test(text)) {
-    if (!text.includes('T')) text = text.replace(' ', 'T');
-    const a = Math.abs(OFFSET);
-    text += `${OFFSET < 0 ? '-' : '+'}${String(Math.floor(a / 60)).padStart(2, '0')}:${String(a % 60).padStart(2, '0')}`;
-  }
-  const t = new Date(text);
-  return isNaN(t) || t <= Date.now() ? null : { until: t.toISOString(), relative: false };
-}
+// Dismissing is the user's call (B2): the words that ask for it, and the yes that answers "Dismiss it?".
+const DISMISS_ASK = /\b(?:dismiss\w*|clear|archive\w*|arcade|done with|finished with|get rid of|close (?:it|that|this|them|the card|that card|this card)|trash|bin it|delete|remove)\b/i;
+const YES = /^\W*(?:yes|yeah|yep|yup|ya|sure|ok(?:ay)?|please|do it|go ahead|go for it|sounds good|absolutely|definitely|right|correct|uh[- ]huh|mm[- ]hmm|fine|that'?s fine)\b/i;
+const UNSAID_TURNS = 3, UNSAID_MS = 5 * 60000; // how long the part of a reply the user never heard rides along (B1)
+const RESTORE_MS = 10 * 60000; // saved state older than this (Decker was off a while) is not replayed
+const QUICK_RESTART_MS = 60000; // back within this of the last exit: a restart, not "the user is back"
 const clip = (s, n) => { s = String(s ?? ''); return s.length > n ? `${s.slice(0, n)}…` : s; };
-const cardStatus = (c) => c.needs ? 'needs you' : c.waiting ? 'waiting on the agent' : c.working ? `working: ${c.working}` : c.dismissProposal ? 'done' : 'open';
 
 // ---------- the board ----------
 export function boardClient({ port = Number(process.env.BOARD_PORT || 48231), dataDir }) {
@@ -110,6 +90,8 @@ export function store(dir) {
     session: () => read('session.json'), saveSession: (s) => write('session.json', s),
     cursor: () => read('cursor.json'), saveCursor: (c) => write('cursor.json', c),
     queue: () => read('queue.json'), saveQueue: (q) => write('queue.json', q), // the cards the user skipped
+    stopState: () => read('restart.json'), saveStop: (v) => write('restart.json', v), clearStop: () => fs.rmSync(path.join(dir, 'restart.json'), { force: true }),
+    exited: () => read('exited.json'), stampExit: () => write('exited.json', { at: new Date().toISOString() }),
     record: (role, text) => append('conversation.jsonl', { role, text }),
     log: (v) => append('log.jsonl', v),
     conversation: () => { try { return fs.readFileSync(path.join(dir, 'conversation.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } },
@@ -150,6 +132,21 @@ export class Decker {
     this.advance = false;    // the current card moved forward: go on to the next one now
     this.turnNews = [];      // news given out in the running turn
     this.compacting = 0;    // when a compaction for size started (0: none known)
+    this.remind = null;      // why the model's memory was (or is about to be) compacted: the next ask carries a reminder
+    this.lastContext = 0;    // the context the last turn ended on (tokens), to see a big drop
+    this.autoCompactAt = 0;  // when the daemon's idle compaction is due (ms)
+    this.unheard = null;     // the part of a reply the user never heard: { text, card, at, turns, shown, nothing, merged }
+    this.openQuestion = null; // the question Decker's last reply ended on, while unanswered: { text, card, at }
+    this.offeredDismiss = null; // Decker's last reply asked "Dismiss it?": { card, at }
+    this.prevTurn = null;    // the last turn with the user's words: { words, dropped, askedBack, at }
+    this.boardChanges = [];  // what the user did on the board themselves since Decker's last message (lines)
+    this.ownActs = new Map(); // cards Decker just acted on (card -> ms): their feed events are its own, not the user's
+    this.making = 0; this.madeAt = 0; // new cards Decker is making (their card-new events are its own)
+    this.stopping = null;    // prepareStop's promise, once the board asked it to stop
+    this.dictating = false; this.cutAt = 0; // the user is talking to Decker (Voice Operator's state), or cut in lately
+    this.restartCut = null;  // speech cut off by the stop itself: { heard, unheard }
+    this.quietBack = false;  // started within a minute of the last exit: coming back is a restart, not the user back
+    this.pendingRestore = null; // restored state waiting for Voice Operator (applied when it can be heard)
   }
 
   // ---------- inputs ----------
@@ -158,6 +155,7 @@ export class Decker {
     if (!text) return;
     if (this.stack.length && Date.now() - this.lastTalk > this.stackMs) { this.files.log?.({ kind: 'stack-dropped', stack: this.stack }); this.stack = []; }
     this.lastTalk = Date.now();
+    this.openQuestion = null; this.cutAt = 0; this.dictating = false;
     // Talking over Decker cuts it off; talking while it thinks makes its answer stale (dropped, nothing done).
     if (this.speech) this.speech.cancel(at);
     if (HUSH.test(text)) {
@@ -165,7 +163,8 @@ export class Decker {
       if (this.turn) this.turn.superseded = true;
       this.files.record('user', text);
       // After the cut-off itself is noted (the speech settles first), so the model reads them in order.
-      Promise.resolve(this.speaking).then(() => this.notes.push(`The user said "${text}" and you stopped talking.`));
+      // Stopped on purpose: what it didn't get to say isn't brought back.
+      Promise.resolve(this.speaking).then(() => { this.notes.push(`The user said "${text}" and you stopped talking.`); this.unheard = null; });
       return;
     }
     if (this.turn) this.turn.superseded = true;
@@ -183,6 +182,15 @@ export class Decker {
       }
       if (e.type === 'unreachable') { this.files.log({ kind: 'board-unreachable', error: e.error }); continue; }
       if (e.type === 'agent-new') this.agentJoined(e.agent);
+      // What the user did on the board themselves rides along with Decker's next message (never a turn of its own).
+      const mine = this.ownEvent(e);
+      const change = !mine && userChange(e);
+      if (change && this.boardChanges.length < 12) this.boardChanges.push(change);
+      if (e.type === 'dismissed' || e.type === 'deleted') {
+        if (this.current === e.card) this.current = null;
+        this.stack = this.stack.filter((x) => x !== e.card);
+        if (this.offeredDismiss?.card === e.card) this.offeredDismiss = null;
+      }
       const c = classify(e, this.seen);
       // Its agent wrote again, or it turned back to the user: a skipped card is skipped no more.
       if (e.card && this.skipped.has(e.card) && (c.level || (e.type === 'message' && e.by === 'agent'))) this.unskip(e.card);
@@ -218,7 +226,7 @@ export class Decker {
   async deliverFirst(key, { name, project, text }) {
     if (!text) { this.notes.push(`${name} (${key}), the agent you started in ${project}, joined the board.`); return; }
     try {
-      const r = await this.board.post('/api/user/new', { agent: key, text });
+      const r = await this.creating(() => this.board.post('/api/user/new', { agent: key, text }));
       this.focusCard(r.id);
       this.notes.push(`DONE: ${name} (${key}), the agent you started in ${project}, joined the board; card ${r.id} carries the user's first message to it.`);
     } catch (e) {
@@ -237,7 +245,46 @@ export class Decker {
   }
 
   // Voice Operator cut Decker off: the user began talking `at` (ms). Their words follow as a transcript.
-  cutIn(at) { if (this.speech) this.speech.cancel(at); }
+  cutIn(at) { this.cutAt = Date.now(); if (this.speech) this.speech.cancel(at); }
+
+  // The user spoke but no words were caught (an empty transcript that didn't just cut Decker off, or one Voice
+  // Operator flags `unheard`): no turn; Decker says it didn't catch that, with its open question again if it just
+  // asked one (briefly), and the record says "(unheard)".
+  missed({ interrupted = false } = {}) {
+    this.cutAt = 0; this.dictating = false;
+    this.lastTalk = Date.now();
+    this.files.record('user', '(unheard)');
+    this.files.log({ kind: 'unheard-words', interrupted });
+    if (this.busy || this.stopping) { this.notes.push('The user said something you could not make out (no words were caught).'); return; }
+    const q = this.openQuestion && Date.now() - this.openQuestion.at < 120000 ? this.openQuestion.text : '';
+    const again = q && q.split(/\s+/).length <= 25 ? ` ${q}` : '';
+    // A cut-off settles first (its note is written), then this is said.
+    Promise.resolve(this.speaking).then(() => this.say([{ from: 'decker', text: `Sorry, I didn't catch that.${again}` }], { names: {} }, this.seq, { sticky: false }));
+  }
+
+  // A feed event Decker caused itself (it acted on that card a moment ago, or is making a card).
+  ownEvent(e) {
+    if (!e.card) return false;
+    const at = this.ownActs.get(e.card);
+    if (at && Date.now() - at < 15000) return true;
+    return e.type === 'card-new' && (this.making > 0 || Date.now() - this.madeAt < 3000);
+  }
+  async creating(fn) {
+    this.making++;
+    try { const r = await fn(); if (r?.id) this.ownActs.set(r.id, Date.now()); return r; } finally { this.making--; this.madeAt = Date.now(); }
+  }
+
+  // Whether the user asked to dismiss `card`: this turn's words ask for it, or they said yes right after Decker asked
+  // "Dismiss it?" about that card, or they asked in their last turn and Decker asked back (which one?) or that turn
+  // was dropped (they spoke over it).
+  dismissAllowed(card, words) {
+    const said = words.join(' ');
+    if (DISMISS_ASK.test(said)) return true;
+    const o = this.offeredDismiss;
+    if (o && YES.test(said) && (!o.card || o.card === card)) return true;
+    const p = this.prevTurn;
+    return !!p && (p.dropped || p.askedBack) && Date.now() - p.at < 180000 && DISMISS_ASK.test(p.words);
+  }
 
   // Cut off, then no words came (a cough, a noise): carry on from where it stopped.
   resume() {
@@ -261,7 +308,10 @@ export class Decker {
     const mins = Math.round((Date.now() - this.awaySince) / 60000);
     this.files.log({ kind: 'back', after: this.away });
     this.away = null;
-    this.notes.push(`THE USER IS BACK${mins >= 1 ? ` after ${mins} minute${mins === 1 ? '' : 's'}` : ''}: they could not hear you meanwhile.`);
+    // Just restarted: Voice Operator connecting is not the user coming back.
+    if (this.quietBack) this.quietBack = false;
+    else this.notes.push(`THE USER IS BACK${mins >= 1 ? ` after ${mins} minute${mins === 1 ? '' : 's'}` : ''}: they could not hear you meanwhile.`);
+    if (this.pendingRestore) { const s = this.pendingRestore; this.pendingRestore = null; this.apply(s); }
     this.kick();
   }
 
@@ -283,14 +333,17 @@ export class Decker {
   // user's own question comes as soon as they aren't talking.
   kick() {
     clearTimeout(this.timer);
-    if (this.busy) return;
+    if (this.busy || this.stopping) return;
     if (this.words.length) { this.runTurn(); return; }
     if (this.away) return; // news waits for the user to be back
     if (this.force) { this.force = false; this.runTurn(); return; }
     if (this.advance && !this.news.length && !this.board_?.cards.some((c) => waitsOnUser(c))) this.advance = false;
     if (!this.news.length && !this.advance) return;
     const now = Date.now();
-    if (!this.speech) {
+    // Decker's question to the user holds the floor: nothing else comes in until they answer or it has gone unanswered
+    // a while.
+    const holding = this.openQuestion && now - this.openQuestion.at < this.quietMs * 3;
+    if (!this.speech && !holding) {
       if (this.news.some((n) => n.level === 'answer') && now - this.lastTalk >= this.settleMs) { this.runTurn(); return; }
       if (this.advance) { this.advance = false; this.runTurn({ release: 'next' }); return; }
       const latest = Math.max(...this.news.map((n) => n.at));
@@ -370,11 +423,13 @@ export class Decker {
   // release: 'next' (the next card, asked for or going on) or 'idle' (only a card with news the user hasn't heard).
   async runTurn({ release = false } = {}) {
     this.busy = true;
-    const turn = { superseded: false };
+    const turn = { superseded: false, dropped: false, askedBack: false };
     this.turn = turn;
-    const words = this.words.splice(0), notes = this.notes.splice(0);
+    const words = this.words.splice(0), notes = this.notes.splice(0), board = this.boardChanges.splice(0);
+    turn.words = words;
     const news = this.turnNews = [];
     const upTo = this.seq;
+    const began = Date.now();
     this.heardAny = false;
     let progressed = false;
     try {
@@ -391,17 +446,28 @@ export class Decker {
       if (release || asked) { const r = this.release(state, { next: asked || release === 'next', tellEmpty: asked, skipCurrent: asked }); events.push(...r.lines); notes.push(...r.notes); }
       const waiting = this.news.length > 0 && news.length === answers.length;
       if (waiting) this.flaggedSeq = Math.max(...this.news.map((n) => n.seq));
-      if (!words.length && !news.length && !waiting && !notes.some((n) => /^THE USER (IS BACK|CUT YOU OFF)/.test(n))) { this.notes.unshift(...notes); return; }
-      const ctx = { state, cards, names: Object.fromEntries(Object.entries(state.agents).map(([k, a]) => [k, a.name])) };
+      if (!words.length && !news.length && !waiting && !notes.some((n) => /^(?:THE USER (IS BACK|CUT YOU OFF)|YOU RESTARTED)/.test(n))) { this.notes.unshift(...notes); this.boardChanges.unshift(...board); return; }
+      const ctx = { state, cards, names: Object.fromEntries(Object.entries(state.agents).map(([k, a]) => [k, a.name])), dismissAllowed: (card) => this.dismissAllowed(card, words) };
       if (words.length && this.compacting && Date.now() - this.compacting < 120000) this.speakNow([{ from: 'decker', text: 'Compacting.' }], ctx, upTo);
-      let prompt = renderTurn({ notes, events, words, waiting, current: this.current, now: clockLine() });
+      // What the user never heard of an earlier reply rides along until it has been said (or 3 turns, or 5 minutes).
+      // On the turn right after the cut-off, its own note (heard / not heard) says it; after that, STILL UNSAID.
+      let unsaid = null;
+      const u = this.unheard;
+      if (u && (u.turns >= UNSAID_TURNS || Date.now() - u.at > UNSAID_MS)) { this.files.log({ kind: 'unsaid-dropped', text: u.text, turns: u.turns }); this.unheard = null; }
+      else if (u) {
+        u.turns++; u.shown++;
+        const i = notes.findIndex((n) => /^(?:THE USER CUT YOU OFF|YOU RESTARTED)/.test(n));
+        if (i >= 0 && !u.merged) notes[i] += words.length ? ' Answer what they just said, then bring back what mattered from the unheard part in a sentence, unless their words made it moot.' : '';
+        else unsaid = unsaidNote(u, words.length > 0);
+      }
+      let prompt = renderTurn({ notes, events, words, waiting, current: this.current, now: clockLine(), board, unsaid });
       // What this turn's actions did, over all its steps: a confirmation the user hears must be backed by one.
       const done = [], ran = [];
       const doneLine = () => `DONE: ${done.map((d) => d.done ?? d).join('; ')}.`;
       const runActions = async (tools) => {
         const failed = [];
         for (const t of tools) {
-          try { done.push(await this.act(t, ctx)); ran.push(t); if (PROGRESS.has(t.tool) && t.card && (!this.current || t.card === this.current)) { progressed = true; this.movedOn = t.card; } } catch (e) { failed.push(`${describe(t)} failed: ${e.message}`); }
+          try { done.push(await this.act(t, ctx)); ran.push(t); if (PROGRESS.has(t.tool) && t.card && (!this.current || t.card === this.current)) { progressed = true; this.movedOn = t.card; } } catch (e) { failed.push(`- ${describe(t)} failed: ${e.message}`); }
         }
         return failed;
       };
@@ -411,25 +477,35 @@ export class Decker {
         if (turn.superseded) { this.dropped(answer.result); return; }
         const parsed = parseReply(answer.result);
         if (parsed.error) { prompt = `YOUR REPLY WAS NOT VALID (${parsed.error}). NOTHING WAS DONE OR SAID. Reply with exactly one JSON object.`; continue; }
-        const bad = check(parsed, ctx);
-        if (bad.length) { prompt = `NOTHING WAS DONE AND NOTHING YOU SAID WAS SPOKEN: ${bad.join('; ')}.`; continue; }
-        const lookups = parsed.tools.filter((t) => LOOKUPS.has(t.tool));
-        const actions = parsed.tools.filter((t) => ACTIONS.has(t.tool));
-        if (lookups.length) {
-          // Actions alongside lookups run too (dropping them once let "Dismissed it." be said of a card left open);
-          // only what it said waits, for the reply that has the results.
-          const failed = actions.length ? await runActions(actions) : [];
-          const results = await Promise.all(lookups.map((t) => this.lookup(t, ctx).catch((e) => `${t.tool} failed: ${e.message}`)));
-          prompt = `${actions.length && done.length ? `${doneLine()}\n` : ''}${failed.length ? `FAILED: ${failed.join('; ')}.\n` : ''}TOOL RESULTS:\n${results.join('\n\n')}` +
-            `${parsed.say.length ? '\n\n(What you said was not spoken: a reply with lookups is not heard. Say it in your next reply.)' : ''}`;
+        // Each tool is checked on its own: the sound ones run, each bad one is reported with how to call it.
+        const refused = [], sound = [];
+        for (const t of parsed.tools) {
+          const bad = problems(t, ctx);
+          if (!bad.length) { sound.push(t); continue; }
+          const guard = bad.every((b) => b.startsWith('NOTHING WAS DONE'));
+          refused.push(`- ${describe(t)}: ${bad.join('; ')}${guard || !TOOLS[t.tool] ? '' : `. Its usage: ${usageLine(t.tool).slice(2)}`}`);
+        }
+        const sayBad = checkSay(parsed.say, ctx);
+        const lookups = sound.filter((t) => LOOKUPS.has(t.tool));
+        const actions = sound.filter((t) => ACTIONS.has(t.tool));
+        const before = done.length;
+        // Actions alongside lookups (or beside a bad tool) run too (dropping them once let "Dismissed it." be said of a
+        // card left open); only what it said waits, for the reply that has the results.
+        const failed = [...refused, ...(actions.length ? await runActions(actions) : [])];
+        if (failed.length || sayBad.length || lookups.length) {
+          const results = lookups.length ? await Promise.all(lookups.map((t) => this.lookup(t, ctx).catch((e) => `${t.tool} failed: ${e.message}`))) : [];
+          const out = [];
+          if (done.length > before) out.push(doneLine());
+          else if (failed.length) out.push('NOTHING WAS DONE AND NOTHING YOU SAID WAS SPOKEN.');
+          if (failed.length) out.push(`FAILED (not done):\n${failed.join('\n')}`);
+          if (sayBad.length) out.push(`Your "say" was not spoken: ${sayBad.join('; ')}.`);
+          if (results.length) out.push(`TOOL RESULTS:\n${results.join('\n\n')}`);
+          if (failed.length || sayBad.length) out.push(`Nothing you said was spoken. Reply again with what the user should hear: confirm only what was done (do not do it again), and fix or drop what failed.`);
+          else if (parsed.say.length) out.push('(What you said was not spoken: a reply with lookups is not heard. Say it in your next reply.)');
+          prompt = out.join('\n');
           continue;
         }
         if (turn.superseded) { this.dropped(answer.result); return; }
-        const failed = await runActions(actions);
-        if (failed.length) {
-          prompt = `${done.length ? `${doneLine()}\n` : ''}FAILED: ${failed.join('; ')}.\nNothing you said was spoken. Reply again with what the user should hear (do not repeat what was done).`;
-          continue;
-        }
         // A confirmation of something this turn didn't do is never spoken.
         const claims = unbacked(parsed.say, ran);
         if (claims.length) {
@@ -442,10 +518,24 @@ export class Decker {
           prompt = `${done.length ? `${doneLine()}\n` : ''}NOTHING YOU SAID WAS SPOKEN: you listed the user's options ("${menu}"). Never list them unless the user asks what they can say or how to deal with a card. If the card clearly just needs dismissing, ask only "Dismiss it?"; otherwise stop after the card and let them decide. Reply again without the list.`;
           continue;
         }
+        // A card the user dismissed on the board while the model was thinking: its news is not told (checked now, as
+        // it would be spoken, not when it came in).
+        const gone = await this.dismissedMeanwhile(parsed.say, state, ran);
+        if (gone.length) {
+          this.news = this.news.filter((n) => !gone.includes(n.card));
+          for (const id of gone) this.untold.delete(id);
+          prompt = `${done.length ? `${doneLine()}\n` : ''}NOTHING YOU SAID WAS SPOKEN: the user dismissed ${gone.join(', ')} on the board meanwhile. Reply again without its news.`;
+          continue;
+        }
         if (done.length) this.notes.push(doneLine());
         // start_agent's confirmation names the agent, which only the board's answer knows: said here, first.
         const spoken = done.filter((d) => d.say).map((d) => ({ from: 'decker', text: d.say }));
-        await this.say([...spoken, ...parsed.say], ctx, upTo);
+        const h = await this.say([...spoken, ...parsed.say], ctx, upTo);
+        if (h && !h.cut) {
+          turn.askedBack = /\?["”']?\s*$/.test(parsed.say.at(-1)?.text ?? '');
+          // The unheard part was in front of the model and it has spoken since, uncut: taken as said.
+          if (this.unheard && this.unheard.at < began && this.unheard.shown > 0) { this.files.log({ kind: 'unsaid-said', text: this.unheard.text }); this.unheard = null; }
+        }
         return;
       }
       if (done.length) this.notes.push(doneLine());
@@ -470,25 +560,49 @@ export class Decker {
       // The card talked about moved forward: on to the next (unless this turn already brought one up).
       if (progressed) { this.current = null; if (!news.some((n) => n.card && n.level !== 'answer')) this.advance = true; }
       if (!this.advance) this.movedOn = null;
+      if (words.length) this.prevTurn = { words: words.join(' '), dropped: turn.dropped, askedBack: turn.askedBack, at: Date.now() };
       this.busy = false; this.turn = null;
       setTimeout(() => this.kick(), 0);
     }
   }
 
+  // The cards a reply speaks of that were open when the turn began and are dismissed now, not by this turn's actions.
+  async dismissedMeanwhile(say, state, ran) {
+    const ids = [...new Set(say.map((p) => p.card).filter((id) => id && state.cards.some((c) => c.id === id)))];
+    if (!ids.length) return [];
+    const own = new Set(ran.filter((t) => t.tool === 'dismiss' || (t.tool === 'reply' && t.dismiss)).map((t) => t.card));
+    let now;
+    try { now = await this.board.get('/api/state'); } catch { return []; }
+    return ids.filter((id) => !own.has(id) && !now.cards.some((c) => c.id === id));
+  }
+
   // The user spoke before the answer was heard: none of it is done or said, and the model is told so.
   dropped(text) {
+    if (this.turn) this.turn.dropped = true;
     const parsed = parseReply(text);
     const actions = parsed.error ? [] : parsed.tools.filter((t) => ACTIONS.has(t.tool));
     this.notes.push(`NOT DONE: the user spoke before your last reply was heard, so none of it was said${actions.length ? ` or done. Actions not done: ${actions.map((t) => JSON.stringify(t)).join(' ')}` : ''}.`);
   }
 
+  // After a compaction (or a cold resume) the model has only a summary of the conversation: the next message opens
+  // with a short reminder (prompt.mjs reminder). Known before the ask when the daemon said one is under way (size)
+  // or due (its idle compaction), else seen in the answer (`compaction`, `source: 'resume'`, or a big drop in the
+  // context), for the message after. Every sighting goes in log.jsonl.
+  reminderText() {
+    const recent = this.files.conversation().filter((m) => m.role === 'user' || m.role === 'decker').slice(-3);
+    return reminder({ recent, unsaid: this.unheard ? unsaidNote(this.unheard, true) : null });
+  }
   async ask(prompt) {
     const saved = this.files.session();
     const fresh = !saved || saved.promptHash !== PROMPT_HASH;
+    if (this.autoCompactAt && Date.now() >= this.autoCompactAt && !this.remind) { this.remind = 'idle compaction due'; this.files.log({ kind: 'memory-loss', why: this.remind }); }
+    this.autoCompactAt = 0;
+    const reminded = !fresh && this.remind;
     if (fresh) {
       const recap = this.files.conversation().filter((m) => m.role === 'user' || m.role === 'decker').slice(-RECAP * 2);
       if (recap.length) prompt = `EARLIER CONVERSATION:\n${recap.map((m) => `${m.role === 'user' ? 'USER' : 'YOU'}: ${m.text}`).join('\n')}\n\n${prompt}`;
-    }
+    } else if (reminded) prompt = `${this.reminderText()}\n\n${prompt}`;
+    this.remind = null;
     let answer;
     for (let tries = 0; ; tries++) {
       // The instructions go with every ask, not only a new session's: a session compacted while idle and then resumed
@@ -500,20 +614,32 @@ export class Decker {
     this.files.saveSession({ sessionId: answer.session_id, promptHash: PROMPT_HASH });
     this.compacting = answer.next_compaction?.trigger === 'size' ? Date.now() : 0;
     if (answer.compaction) this.files.log({ kind: 'compaction', ...answer.compaction });
+    // Seen in this answer: the memory went before it, so the next message reminds (unless this one already did).
+    const ctxNow = Number(answer.context_tokens) || 0;
+    const why = answer.compaction && !answer.compaction.error ? `compaction (${answer.compaction.trigger ?? '?'})`
+      : answer.source === 'resume' && !fresh ? 'session resumed cold'
+      : this.lastContext > 15000 && ctxNow && ctxNow < this.lastContext / 2 ? `context dropped from ${this.lastContext} to ${ctxNow} tokens` : null;
+    if (ctxNow) this.lastContext = ctxNow;
+    if (why) this.files.log({ kind: 'memory-loss', why, reminded: !!reminded });
+    if (why && !reminded) this.remind = why;
+    // Under way or due: the next message reminds.
+    if (answer.next_compaction?.trigger === 'size') { this.remind = 'size compaction started'; this.files.log({ kind: 'memory-loss', why: this.remind }); }
+    else if (answer.next_compaction?.trigger === 'auto') this.autoCompactAt = Date.parse(answer.next_compaction.at) || 0;
     return answer;
   }
 
   // ---------- speaking ----------
   // Said while the turn goes on (not awaited); what the turn says next waits for it.
-  speakNow(say, ctx, upTo) { this.say(say, ctx, upTo); }
+  speakNow(say, ctx, upTo) { this.say(say, ctx, upTo, { sticky: false }); }
 
-  async say(say, ctx, upTo) {
+  // sticky: what the user doesn't hear of it is brought back later (B1); not for "Compacting." and the like.
+  async say(say, ctx, upTo, { sticky = true } = {}) {
     const parts = speechParts(say, ctx.names);
     if (!parts.length) return;
     const before = this.speaking;
     let finished;
     this.speaking = new Promise((r) => { finished = r; });
-    try { await before; return await this.sayParts(parts, upTo); } finally { finished(); }
+    try { await before; return await this.sayParts(parts, upTo, { sticky }); } finally { finished(); }
   }
 
   // Decker mentions a card (speaks of it, reads it, acts on it, starts it): the board draws lines beside it on every
@@ -523,7 +649,14 @@ export class Decker {
     return this.board.post('/api/user/focus', { card, intent }).catch((e) => this.files.log({ kind: 'focus-failed', card, error: e.message }));
   }
 
-  async sayParts(parts, upTo) {
+  // What the user didn't hear of a reply (cut off, or none of it): kept until said. A second cut while the first is
+  // still unsaid keeps the first.
+  setUnheard(text, { nothing = false, card = this.current } = {}) {
+    const old = this.unheard;
+    this.unheard = { text: old ? `${clip(old.text, 500)} … ${clip(text, 500)}` : clip(text, 800), card, at: Date.now(), turns: 0, shown: 0, nothing: nothing && !old, merged: !!old };
+  }
+
+  async sayParts(parts, upTo, { sticky = true } = {}) {
     // Voice Operator doesn't say when each part starts, so the first card spoken of is focused as the reply goes
     // to speech (Decker talks about one card at a time).
     this.focusCard(parts.find((p) => p.card)?.card);
@@ -537,11 +670,13 @@ export class Decker {
       // Nobody heard any of it: its news stays unheard, and the model is told.
       this.files.log({ kind: 'unheard', why: result.muted ? 'speaker off' : result.failed });
       this.notes.push(`THE USER DID NOT HEAR YOUR LAST REPLY (${result.muted ? 'their speaker is off' : result.failed}). Anything in it that matters must be said again once they can hear you.`);
+      if (sticky) this.setUnheard(joined(parts), { nothing: true });
       if (result.muted) this.setAway('speaker off');
       return;
     }
     const h = heardOf(parts, result.completed ? Infinity : result.offset);
-    if (h.heard.replace('*INTERRUPTED*', '').trim()) this.heardAny = true;
+    const heardSome = !!h.heard.replace('*INTERRUPTED*', '').trim();
+    if (heardSome) this.heardAny = true;
     // A card's news is heard once its agent's part is heard to the end (only news older than this reply).
     for (const i of h.whole) {
       const k = parts[i].card;
@@ -551,103 +686,110 @@ export class Decker {
       if ((this.untold.get(k)?.seq ?? Infinity) <= upTo) this.untold.delete(k);
       this.news = this.news.filter((n) => n.card !== k || n.seq > upTo); // told in the conversation: no need to queue it
     }
+    // What Decker last asked: "Dismiss it?" (the only yes that dismisses), and any question, which holds the floor.
+    if (heardSome) {
+      const offer = h.whole.map((i) => parts[i]).filter((p) => p.who === 'decker' && /\bdismiss\b[^.!?]*\?/i.test(p.text)).at(-1);
+      this.offeredDismiss = offer ? { card: offer.card ?? this.current, at: Date.now() } : null;
+      const last = parts.at(-1).text.trim();
+      this.openQuestion = !h.cut && /\?["”']?$/.test(last) ? { text: last.split(/(?<=[.!])\s+/).at(-1), card: this.current, at: Date.now() } : null;
+    }
     this.files.record('decker', h.heard);
-    if (h.cut) this.notes.push(`THE USER CUT YOU OFF. They heard: "${h.heard}". They did not hear: "${h.unheard}".`);
+    if (h.cut && this.stopCut) {
+      // Cut off by the restart itself, not by the user: the next Decker says so (restore).
+      this.restartCut = { heard: h.heard, unheard: h.unheard };
+      if (sticky) this.setUnheard(h.unheard, { nothing: !heardSome });
+    } else if (h.cut) {
+      this.notes.push(`THE USER CUT YOU OFF. They heard: "${h.heard}". They did not hear: "${h.unheard}".`);
+      if (sticky) this.setUnheard(h.unheard, { nothing: !heardSome });
+    }
     return h;
   }
 
-  async lookup(t, { state, cards }) {
-    switch (t.tool) {
-      case 'next_card': {
-        const r = this.release(await this.board.get('/api/state'), { next: true, tellEmpty: true }); // as it is now, after this reply's actions
-        return r.lines.length ? `next_card:\n${r.lines.join('\n')}${r.notes.length ? `\n${r.notes.join('\n')}` : ''}` : `next_card: ${r.notes.join(' ') || 'nothing is waiting.'}`;
-      }
-      case 'list_cards': {
-        // Snoozed cards only when asked for ("snoozed": true lists just those).
-        const asleep = (c) => !!c.snooze && Date.parse(c.snooze.until) > Date.now();
-        const open = state.cards.filter((c) => asleep(c) === !!t.snoozed);
-        const ids = [...state.order.filter((x) => open.some((c) => c.id === x)), ...open.filter((c) => !state.order.includes(c.id)).map((c) => c.id)];
-        if (!ids.length) return t.snoozed ? 'list_cards: no snoozed cards.' : 'list_cards: no open cards.';
-        return `list_cards (${ids.length} ${t.snoozed ? 'snoozed' : 'open'}):\n${ids.map((x) => { const c = open.find((y) => y.id === x);
-          return `${c.id} · ${state.agents[c.agent]?.name ?? c.agent} (${c.agent}) · P${c.priority} · ${cardStatus(c)}${t.snoozed ? ` · snoozed until ${localTime(c.snooze.until)}` : ''}${c.pendingEdit ? ' · update proposed' : ''} · "${c.title || 'untitled'}"`; }).join('\n')}`;
-      }
-      case 'read_card': {
-        const c = cards.find((x) => x.id === t.card);
-        if (c) this.focusCard(c.id);
-        const p = c.pendingEdit;
-        let thread = c.thread;
-        if (t.since) { const i = thread.findIndex((m) => m.id === t.since); if (i >= 0) thread = thread.slice(i + 1); }
-        const shown = thread.slice(-12);
-        return [`read_card ${c.id}: "${p?.title ?? c.title}" — ${state.agents[c.agent]?.name ?? c.agent} (${c.agent}), P${c.priority}, ${c.dismissed ? 'dismissed' : cardStatus(c)}`,
-          c.needs ? `Needs from the user: ${c.needs}` : '', p ? 'The agent proposed an update (shown applied below; accept takes it).' : '',
-          c.ask && !c.ask.answered ? 'It has a form to answer on the page, which you cannot read.' : '',
-          c.snooze && Date.parse(c.snooze.until) > Date.now() ? `Snoozed until ${localTime(c.snooze.until)}.` : '',
-          this.presented.has(c.id) && c.id !== this.current ? `(${this.backTo(c.id)})` : '',
-          `Body:\n${clip(p?.body ?? c.body, 6000) || '(empty)'}`,
-          thread.length > shown.length || c.history.length ? `(${c.history.length + thread.length - shown.length} earlier messages not shown)` : '',
-          shown.length ? `Thread:\n${shown.map((m) => `[${m.id}] ${m.role === 'agent' ? 'AGENT' : 'USER'}: ${clip(m.text, 2000)}`).join('\n')}` : 'No messages.'].filter(Boolean).join('\n');
-      }
-      case 'list_agents': {
-        const rows = Object.entries(state.agents).map(([k, a]) => `${a.name} (${k}) · ${a.status}${a.project ? ` · project ${a.project}` : ''} · ${state.cards.filter((c) => c.agent === k).length} open cards`);
-        const projects = Object.values(state.projects ?? {}).filter((p) => p.dir).map((p) => p.name).sort();
-        return `${rows.length ? `list_agents:\n${rows.join('\n')}` : 'list_agents: no agents.'}\nProjects to start agents in: ${projects.join(', ') || 'none yet'}`;
-      }
-      case 'recall': {
-        const words = String(t.search ?? '').toLowerCase().split(/\s+/).filter(Boolean);
-        const hits = this.files.conversation().filter((m) => words.every((w) => String(m.text).toLowerCase().includes(w))).slice(-8);
-        return hits.length ? `recall "${t.search}":\n${hits.map((m) => `${m.at} ${m.role.toUpperCase()}: ${clip(m.text, 400)}`).join('\n')}` : `recall "${t.search}": nothing found.`;
-      }
-      case 'current_time': return `current_time: ${clockLine()}`;
-    }
-  }
+  lookup(t, ctx) { return Promise.resolve(TOOLS[t.tool].run(t, this, ctx)); }
 
   // A reply or a dismiss: the card is focused first and the change waits a beat (FOCUS_BEAT_MS), so following
   // screens are on it when it changes: the user sees the message land (the card growing up from its reply box)
   // or the card fly away. Other actions on a card focus it as they're done.
   async act(t, ctx) {
+    if (t.card) this.ownActs.set(t.card, Date.now()); // its feed events are Decker's, not the user's
     const before = (t.tool === 'reply' || t.tool === 'dismiss') && t.card;
     if (before) { await this.focusCard(t.card, t.tool); await new Promise((r) => setTimeout(r, FOCUS_BEAT_MS)); }
     const r = await this.actOn(t, ctx);
-    if (t.card && !before && t.tool !== 'new_topic' && t.tool !== 'start_agent') this.focusCard(t.card);
+    if (t.card) this.ownActs.set(t.card, Date.now());
+    if (t.card && !before && t.tool !== 'new_card' && t.tool !== 'start_agent') this.focusCard(t.card);
     return r;
   }
-  async actOn(t, ctx) {
-    if (Object.hasOwn(PROJECT_TOOLS, t.tool)) return PROJECT_TOOLS[t.tool].act(t, this, { ...ctx, now: clockLine });
-    const { state } = ctx;
-    const name = (k) => state.agents[k]?.name ?? k;
-    const cardAgent = (id) => name(state.cards.find((c) => c.id === id)?.agent);
-    switch (t.tool) {
-      case 'reply': await this.board.post(`/api/user/reply/${t.card}`, { text: t.text, dismiss: !!t.dismiss }); return `replied on ${t.card} (to ${cardAgent(t.card)})${t.dismiss ? ' and dismissed it' : ''}`;
-      case 'new_topic': { const r = await this.board.post('/api/user/new', { agent: t.agent, text: t.text, dismiss: !!t.dismiss }); if (!t.dismiss) this.focusCard(r.id); return `started card ${r.id} with ${name(t.agent)}`; }
-      case 'dismiss': await this.board.post(`/api/user/dismiss/${t.card}`); return `dismissed ${t.card}`;
-      case 'accept': await this.board.post(`/api/user/takeEdit/${t.card}`); await this.board.post(`/api/user/takePriority/${t.card}`); return `accepted the update on ${t.card}`;
-      case 'set_priority': await this.board.post(`/api/user/setPriority/${t.card}`, { priority: t.priority }); return `set ${t.card} to P${t.priority}`;
-      case 'summarize': await this.board.post(`/api/user/summarize/${t.card}`); return `asked ${cardAgent(t.card)} to summarize ${t.card}`;
-      case 'skip': {
-        this.skip(t.card);
-        return `skipped ${t.card}: it comes back after the other cards`;
-      }
-      case 'snooze': {
-        const s = snoozeUntil(t);
-        await this.board.post(`/api/user/snooze/${t.card}`, s);
-        return `snoozed ${t.card} until ${localTime(s.until)}`;
-      }
-      case 'ask_agent': { // the user's side question, off the card: the answer comes back as an event
-        const c = state.cards.find((x) => x.id === t.card) ?? { agent: t.agent };
-        const r = await this.board.post(`/api/user/message/${c.agent}`, { text: t.text, card: t.card });
-        return `asked ${r.name} about ${t.card}, off the card; its answer comes as an event`;
-      }
-      case 'start_agent': {
-        // In the permission mode Settings gives new agents (the board applies it); named by the board unless the
-        // user gave a name.
-        const project = t.project ?? path.basename(path.resolve(String(t.dir).replace(/^~(?=$|\/)/, os.homedir())));
-        const body = { project, dir: t.project ? state.projects[t.project].dir : t.dir, ...(t.name ? { name: t.name } : {}) };
-        const r = await this.board.post('/api/user/spawn', body);
-        const name = r.name ?? t.name, key = keyOf(name);
-        this.expectAgent(key, { name, project, text: t.text ? String(t.text) : undefined });
-        return { done: `started a new agent, ${name} (${key}), in ${project}${t.text ? '; the user\'s first message becomes a card with it once it joins the board' : ''}; it joins in a minute or so`, say: `Starting ${name} in ${project}.` };
-      }
+  actOn(t, ctx) { return TOOLS[t.tool].run(t, this, { ...ctx, now: clockLine }); }
+
+  // ---------- stopping and starting again ----------
+  // The board is about to stop Decker (a restart, a mute): no new turns; the running one finishes (its model call, its
+  // actions, what it says); the user, if they're talking, is let finish; then what it was in the middle of is saved
+  // (restart.json) for the next Decker. By the deadline it saves anyway: speech still going is stopped (and what was
+  // heard saved), a turn still running is let go (its words saved).
+  prepareStop({ deadlineMs = 30000 } = {}) {
+    if (this.stopping) return this.stopping;
+    clearTimeout(this.timer);
+    const until = Date.now() + deadlineMs;
+    this.files.log({ kind: 'prepare-stop', deadlineMs });
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const talking = () => this.dictating || (this.cutAt && Date.now() - this.cutAt < 15000);
+    this.stopping = (async () => {
+      while (Date.now() < until - 1500 && (this.busy || this.speech || talking())) await sleep(100);
+      if (this.speech) { this.stopCut = true; this.speech.cancel(Date.now()); await Promise.race([this.speaking, sleep(1000)]); }
+      if (this.busy && this.turn) this.turn.superseded = true;
+      this.saveStop();
+    })();
+    return this.stopping;
+  }
+  saveStop() {
+    const words = [...(this.busy && this.turn ? this.turn.words ?? [] : []), ...this.words];
+    const s = { at: new Date().toISOString(), words, notes: this.notes, cut: this.restartCut, current: this.current,
+      presented: this.current && this.presented.has(this.current) ? [[this.current, this.presented.get(this.current)]] : [],
+      news: this.news.map(({ level, card, agent, line }) => ({ level, card, agent, line })), unheard: this.unheard,
+      openQuestion: this.openQuestion, offeredDismiss: this.offeredDismiss, boardChanges: this.boardChanges };
+    this.files.saveStop?.(s);
+    this.files.log({ kind: 'saved-for-restart', words: words.length, news: s.news.length, cut: !!s.cut, unheard: !!s.unheard });
+  }
+  // At start: what the last Decker saved, taken up (once Voice Operator can hear it: `later`). Its words are replayed
+  // as a turn at once; speech the restart cut off is a turn too, the model told what was heard.
+  restore({ later = false } = {}) {
+    const s = this.files.stopState?.();
+    if (!s) return;
+    this.files.clearStop?.();
+    if (!(Date.now() - Date.parse(s.at) < RESTORE_MS)) { this.files.log({ kind: 'restore-stale', at: s.at }); return; }
+    if (later) this.pendingRestore = s; else this.apply(s);
+  }
+  apply(s) {
+    this.files.log({ kind: 'restored', words: s.words?.length ?? 0, news: s.news?.length ?? 0, cut: !!s.cut });
+    this.notes.push(...(s.notes ?? []));
+    for (const n of s.news ?? []) this.news.push({ ...n, at: Date.now() - this.settleMs, seq: ++this.seq });
+    if (s.current) this.current = s.current;
+    for (const [k, v] of s.presented ?? []) this.presented.set(k, v);
+    if (s.unheard) this.unheard = { ...s.unheard, at: Date.now() };
+    if (s.openQuestion) this.openQuestion = { ...s.openQuestion, at: Date.now() };
+    if (s.offeredDismiss) this.offeredDismiss = s.offeredDismiss;
+    this.boardChanges.push(...(s.boardChanges ?? []));
+    if (s.cut) { this.notes.push(`YOU RESTARTED mid-sentence (the board restarted you, not the user): they heard "${s.cut.heard}", not "${s.cut.unheard}".`); this.force = true; }
+    if (s.words?.length) this.words.push(...s.words);
+    this.kick();
+  }
+}
+
+// What the user did on the board themselves, as a line for Decker's next message, or null (not theirs, or not worth it).
+export function userChange(e) {
+  const t = e.title ? ` "${clip(e.title, 60)}"` : '';
+  switch (e.type) {
+    case 'card-new': return e.by === 'user' ? `started ${e.card}${t} with ${e.agentName ?? e.agent}` : null;
+    case 'message': return e.by === 'user' ? `replied on ${e.card}${t}` : null;
+    case 'dismissed': return `dismissed ${e.card}${t}`;
+    case 'deleted': return `deleted ${e.card}${t}`;
+    case 'card-changed': {
+      const c = e.changes ?? {};
+      if (c.snooze) return `snoozed ${e.card}${t}`;
+      if ('priority' in c) return `set ${e.card}${t} to P${c.priority}`;
+      return null;
     }
+    default: return null;
   }
 }
 
@@ -673,7 +815,7 @@ export function parseReply(text) {
 // ("I told Wren about it", "Juniper's card is dismissed") are left alone.
 const CLAIMS = [
   { re: /(?:^|[.!?]\s+)dismissed\b/i, needs: 'dismiss', by: (t) => t.tool === 'dismiss' || (t.tool === 'reply' && t.dismiss) },
-  { re: /(?:^|[.!?]\s+)(?:told|asked)\b/i, needs: 'reply, new_topic, ask_agent, ask_helper or summarize', by: (t) => t.tool === 'reply' || t.tool === 'new_topic' || t.tool === 'ask_agent' || t.tool === 'summarize' || t.tool === 'ask_helper' },
+  { re: /(?:^|[.!?]\s+)(?:told|asked)\b/i, needs: 'reply, new_card, ask_agent, ask_helper or summarize', by: (t) => t.tool === 'reply' || t.tool === 'new_card' || t.tool === 'ask_agent' || t.tool === 'summarize' || t.tool === 'ask_helper' },
   { re: /(?:^|[.!?]\s+)accepted\b/i, needs: 'accept', by: (t) => t.tool === 'accept' },
   { re: /(?:^|[.!?]\s+)snoozed\b/i, needs: 'snooze', by: (t) => t.tool === 'snooze' },
   { re: /(?:^|[.!?]\s+)skipped\b/i, needs: 'skip', by: (t) => t.tool === 'skip' },
@@ -705,37 +847,19 @@ export function optionMenu(say, words = []) {
 
 const describe = (t) => `${t.tool}${t.card ? ` ${t.card}` : ''}${t.agent ? ` ${t.agent}` : ''}${t.project ? ` ${t.project}` : ''}${t.name ? ` ${t.name}` : ''}`;
 
-// Every card id and agent key the reply names must exist, before anything is done or said.
-export function check({ tools, say }, { state, cards }) {
+// The "say" parts: every agent that speaks and card named must exist.
+export function checkSay(say, { state, cards }) {
   const bad = [];
-  const agent = (k) => Object.hasOwn(state.agents, k);
-  const anyCard = (id) => cards.some((c) => c.id === id);
-  const near = (id) => { const open = state.cards.map((c) => c.id); return open.length ? ` (open cards: ${open.slice(0, 12).join(', ')})` : ''; };
-  for (const t of tools) {
-    if (!LOOKUPS.has(t.tool) && !ACTIONS.has(t.tool)) { bad.push(`there is no tool "${t.tool}" (the tools are: ${[...LOOKUPS, ...ACTIONS].join(', ')}; a new card is new_topic with "agent" and "text")`); continue; }
-    if (['read_card', 'reply', 'dismiss', 'accept', 'set_priority', 'summarize'].includes(t.tool) && !anyCard(t.card)) bad.push(`no card "${t.card}"${near()}`);
-    if (t.tool === 'new_topic' && !agent(t.agent)) bad.push(`no agent "${t.agent}" (agents: ${Object.keys(state.agents).join(', ')})`);
-    if ((t.tool === 'reply' || t.tool === 'new_topic') && !String(t.text ?? '').trim()) bad.push(`${t.tool} needs "text"`);
-    if (['skip', 'snooze', 'ask_agent'].includes(t.tool) && !anyCard(t.card)) bad.push(`no card "${t.card}"${near()}`);
-    if (t.tool === 'snooze' && !snoozeUntil(t)) bad.push('snooze needs "for" (like 15m, 2h or 3d) or "until" (a future local time, like 2026-12-16 09:00)');
-    if (t.tool === 'ask_agent' && !String(t.text ?? '').trim()) bad.push('ask_agent needs "text"');
-    if (t.tool === 'start_agent') {
-      if (!t.project === !t.dir) bad.push('start_agent needs "project" or "dir", not both');
-      else if (t.project && !state.projects?.[t.project]?.dir) bad.push(`no project "${t.project}" to start an agent in (projects: ${Object.values(state.projects ?? {}).filter((p) => p.dir).map((p) => p.name).join(', ') || 'none'})`);
-      else if (t.dir !== undefined && (typeof t.dir !== 'string' || !/^[~/]/.test(t.dir))) bad.push('start_agent "dir" must be a full path');
-      if (t.name !== undefined && !AGENT_NAME.test(String(t.name))) bad.push('an agent "name" is letters, digits, spaces, - or _, starting with a letter');
-      else if (t.name !== undefined && Object.hasOwn(state.agents, keyOf(t.name))) bad.push(`there is already an agent named ${state.agents[keyOf(t.name)].name}: choose another name, or leave "name" out`);
-      if (t.text !== undefined && typeof t.text !== 'string') bad.push('start_agent "text" must be text');
-    }
-    if (Object.hasOwn(PROJECT_TOOLS, t.tool)) bad.push(...PROJECT_TOOLS[t.tool].check(t, { state, cards }));
-    if (t.tool === 'set_priority' && !(Number.isInteger(t.priority) && t.priority >= 0 && t.priority <= 9)) bad.push('set_priority needs "priority" 0-9');
-  }
   for (const p of say) {
     const from = p.from ?? 'decker';
-    if (from !== 'decker' && !agent(from)) bad.push(`no agent "${from}" to speak (agents: ${Object.keys(state.agents).join(', ')})`);
-    if (p.card !== undefined && !anyCard(p.card)) bad.push(`no card "${p.card}"`);
+    if (from !== 'decker' && !Object.hasOwn(state.agents, from)) bad.push(`no agent "${from}" to speak (agents: ${Object.keys(state.agents).join(', ')})`);
+    if (p.card !== undefined && !cards.some((c) => c.id === p.card)) bad.push(`no card "${p.card}"`);
   }
   return bad;
+}
+// Everything wrong with a reply, its tools (tools.mjs problems) and its "say", in one list.
+export function check({ tools, say }, ctx) {
+  return [...tools.flatMap((t) => problems(t, ctx)), ...checkSay(say, ctx)];
 }
 
 // ---------- run it ----------
@@ -767,7 +891,8 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
     speaker = vo.voiceSpeaker({ jobsFile: path.join(files.dir, 'speech-jobs.json') });
     // Leaving mid-speech: stop it, so it can't play later, after the user's next words (Voice Operator holds
     // speech while they talk).
-    const leave = () => Promise.race([speaker.stopAll(), new Promise((r) => setTimeout(r, 1500))]).finally(() => process.exit(0));
+    // Leaving without the handshake (a signal, the board gone): what it was in the middle of is saved all the same.
+    const leave = () => { try { if (!decker.stopping) decker.saveStop(); } catch {} return Promise.race([speaker.stopAll(), new Promise((r) => setTimeout(r, 1500))]).finally(() => process.exit(0)); };
     for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, leave);
     speaker.leave = leave;
   }
@@ -775,6 +900,19 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
     settleMs: num('DECKER_SETTLE_MS', 2000), quietMs: num('DECKER_QUIET_MS', 5000), reaskMs: num('DECKER_REASK_MS', 10 * 60000), startTimeoutMs: num('DECKER_START_TIMEOUT_MS', 180000), helperMs: num('DECKER_HELPER_MS', 180000), stackMs: num('DECKER_STACK_MS', 30 * 60000),
     onError: (e) => (text ? console.error(`decker: ${e.message}`) : say(`error: ${e.message}`)),
     onAway: (reasons) => tellBoard(reasons) });
+  // The board stops Decker with a handshake (server.mjs stopDecker): { prepareStop } over IPC; Decker finishes what it
+  // is in the middle of, saves the rest, answers { readyToStop } and leaves.
+  if (process.send) process.on('message', (m) => {
+    if (!m?.prepareStop) return;
+    decker.prepareStop({ deadlineMs: Number(m.deadlineMs) || 30000 }).then(() => {
+      const bye = () => (speaker?.leave ? speaker.leave() : process.exit(0));
+      try { process.send({ readyToStop: true }, bye); } catch { bye(); }
+    });
+  });
+  process.on('exit', () => { try { files.stampExit(); } catch {} });
+  // Back within a minute of the last exit: a restart, so Voice Operator connecting is not "the user is back".
+  { const ex = files.exited(); decker.quietBack = !!ex && Date.now() - Date.parse(ex.at) < QUICK_RESTART_MS; }
+  decker.restore({ later: !text });
   const cursor = files.cursor();
   // The cards' stances are kept with the place in the feed, so news missed while Decker was away still counts.
   if (cursor?.stances) for (const [k, v] of cursor.stances) decker.seen.set(k, v);
@@ -795,10 +933,18 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
       if (m.type === 'disconnected') { say('Voice Operator went away'); decker.setAway('Voice Operator is not running'); return; }
       if (m.type === 'speaker') { say(`speaker ${m.on ? 'on' : 'off'}`); decker.setAway(m.on ? null : 'speaker off'); return; }
       if (m.type === 'cut-in') { decker.cutIn(Number.isFinite(m.at) ? m.at : Date.now() - (m.msAgo ?? 0)); return; }
+      // The user is talking to Decker (a dictation addressed to it): a stop waits for their words.
+      if (m.type === 'state') { decker.dictating = m.to === 'decker'; return; }
       if (m.type === 'transcript') {
         if (m.command === 'quiet') { decker.cutIn(Date.now()); return; }
         const words = String(m.body || m.text || '').trim();
-        if (!words) { if (m.interrupted) decker.resume(); return; }
+        if (!words) {
+          // The user spoke and no words were caught: Voice Operator says so (`unheard`, since Dec 18), and an older one
+          // sends an empty transcript that didn't cut Decker off. Empty after a cut-in, unflagged: a cough, carry on.
+          if (m.unheard === true || !m.interrupted) decker.missed({ interrupted: !!m.interrupted });
+          else { decker.cutAt = 0; decker.resume(); }
+          return;
+        }
         decker.hear(words);
       }
     } });

@@ -3,7 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spoken, speechParts, joined, heardOf } from '../speech.mjs';
 import { parseReply, check, unbacked, optionMenu, snoozeUntil, Decker } from '../decker.mjs';
-import { renderTurn, clockLine } from '../prompt.mjs';
+import { renderTurn, clockLine, SYSTEM_PROMPT, reminder, unsaidNote } from '../prompt.mjs';
+import { TOOLS, ALIASES, problems, usageLine, shortList, example } from '../tools.mjs';
 import { classify, fromBoard, stances, queueOrder } from '../news.mjs';
 import { nameFromDir, helperLine } from '../project-tools.mjs';
 import { askHelper, helpersDir, helperPrompt } from '../helper.mjs';
@@ -39,10 +40,11 @@ test('heardOf: cut at an offset, the word in progress marked', () => {
 });
 
 test('guessed tool names: aliases map to the real tools, unknown ones list the real names', () => {
-  const r = parseReply('{"tools":[{"tool":"start_card","agent":"a","text":"x"},{"tool":"reply_to_card","card":"c1","text":"y"},{"name":"list_cards"}],"say":[]}');
-  assert.deepEqual(r.tools.map((t) => t.tool), ['new_topic', 'reply', 'list_cards']);
+  const r = parseReply('{"tools":[{"tool":"start_card","agent":"a","text":"x"},{"tool":"reply_to_card","card":"c1","text":"y"},{"name":"list_cards"},{"tool":"new_topic","agent":"a","text":"z"},{"tool":"answer","card":"c1","text":"w"}],"say":[]}');
+  assert.deepEqual(r.tools.map((t) => t.tool), ['new_card', 'reply', 'list_cards', 'new_card', 'reply'], 'new_topic is new_card now, kept as an alias');
   const bad = check(parseReply('{"tools":[{"tool":"tell"}],"say":[]}'), { state: { agents: {}, cards: [] }, cards: [] });
-  assert.match(bad[0], /new_topic with "agent" and "text"/);
+  assert.match(bad[0], /new_card with "agent" and "text"/);
+  assert.match(bad[0], /\{"tool": "help"\}/);
 });
 
 test('parseReply and check', () => {
@@ -60,7 +62,7 @@ test('unbacked: a confirmation needs an action this turn', () => {
   assert.deepEqual(unbacked([{ from: 'decker', text: 'Dismissed the last one. Next is Marlow.' }], []), [{ said: 'Dismissed the last one.', needs: 'dismiss' }]);
   assert.deepEqual(unbacked([{ from: 'decker', text: 'Dismissed the last one.' }], [{ tool: 'dismiss', card: 'c1' }]), []);
   assert.deepEqual(unbacked([{ text: 'Told Juniper. Dismissed it.' }], [{ tool: 'reply', card: 'c1', dismiss: true }]), []);
-  assert.equal(unbacked([{ text: 'Okay. Told Marlow.' }], [])[0].needs, 'reply, new_topic, ask_agent, ask_helper or summarize');
+  assert.equal(unbacked([{ text: 'Okay. Told Marlow.' }], [])[0].needs, 'reply, new_card, ask_agent, ask_helper or summarize');
   assert.deepEqual(unbacked([{ text: 'Welcome back. I told Wren about it, and Juniper\'s card is dismissed. I have not dismissed the other.' }], []), [], 'recaps and denials are not confirmations');
   assert.deepEqual(unbacked([{ from: 'wren', text: 'Dismissed the old plan.' }], []), [], "an agent's own words are its own");
 });
@@ -271,4 +273,190 @@ test('the helper\'s answer is news for Decker alone, told as soon as the user is
   d.helperAnswered('where is y?', { error: 'timed out', timedOut: true });
   assert.deepEqual(d.news.map((n) => [n.level, n.agent]), [['answer', 'helper:1'], ['answer', 'helper:2']]);
   assert.match(d.news[1].line, /TIMED OUT on your question "where is y\?"/);
+});
+
+// ---------- the tool registry (A) ----------
+test('registry: every tool has its kind, fields, help and short line; the instructions and the reminder list every one', () => {
+  for (const [k, t] of Object.entries(TOOLS)) {
+    assert.ok(t.kind === 'lookup' || t.kind === 'action', `${k}: kind`);
+    assert.equal(typeof t.fields, 'object', `${k}: fields`);
+    assert.ok(typeof t.help === 'string' && t.help.length > 10, `${k}: help`);
+    assert.ok(typeof t.short === 'string' && t.short.length > 5, `${k}: short`);
+    assert.equal(typeof t.run, 'function', `${k}: run`);
+    for (const [f, spec] of Object.entries(t.fields)) assert.ok(spec.type && spec.example !== undefined, `${k}.${f}: type and example`);
+    assert.ok(SYSTEM_PROMPT.includes(example(k)), `the instructions list ${k}`);
+    assert.ok(shortList().includes(`- ${k}`), `the reminder lists ${k}`);
+  }
+  for (const a of ['start_card', 'new_topic', 'reply_to_card', 'answer', 'time', 'get_time', 'clock', 'now']) assert.ok(TOOLS[ALIASES[a]], `alias ${a}`);
+  assert.ok(TOOLS.new_card && !TOOLS.new_topic, 'new_topic is new_card');
+});
+
+test('registry: one tool checked at a time; missing fields name the field; usage lists required and optional', () => {
+  const ctx = { state: { agents: { wren: { name: 'Wren' } }, cards: [{ id: 'c1' }] }, cards: [{ id: 'c1' }, { id: 'c9', dismissed: true }] };
+  assert.deepEqual(problems({ tool: 'reply', card: 'c1', text: 'hi' }, ctx), []);
+  assert.deepEqual(problems({ tool: 'reply', card: 'c9', text: 'hi' }, ctx), [], 'a dismissed card can be replied to (it comes back)');
+  assert.deepEqual(problems({ tool: 'reply', card: 'c1' }, ctx), ['reply needs "text"']);
+  assert.match(problems({ tool: 'reply', card: 'c2', text: 'x' }, ctx)[0], /no card "c2" \(open cards: c1\)/);
+  assert.deepEqual(problems({ tool: 'new_card', agent: 'nobody', text: 'x' }, ctx), ['no agent "nobody" (agents: wren)']);
+  assert.deepEqual(problems({ tool: 'reply', card: 'c1', text: 'x', dismiss: 'yes' }, ctx), ['reply "dismiss" must be true or false']);
+  assert.match(usageLine('reply'), /^- \{"tool": "reply", "card": "<id>", "text": "\.\.\.", "dismiss": false\} \(required: card, text; optional: dismiss\) replies on a card/);
+  assert.match(usageLine('list_agents'), /^- \{"tool": "list_agents"\} every agent/);
+});
+
+test('help: every tool with its fields', async () => {
+  const out = await TOOLS.help.run({}, {}, {});
+  for (const k of Object.keys(TOOLS)) assert.ok(out.includes(`{"tool": "${k}"`), k);
+  assert.match(out, /\(required: card, text; optional: dismiss\)/);
+});
+
+// ---------- dismissing is the user's call (B2) ----------
+test('the dismiss guard: only when the user asked this turn, or said yes to "Dismiss it?" on that card', () => {
+  const ctx = (d, words) => ({ state: { agents: {}, cards: [{ id: 'c1' }, { id: 'c2' }] }, cards: [{ id: 'c1' }, { id: 'c2' }], dismissAllowed: (card) => d.dismissAllowed(card, words) });
+  const d = mkDecker();
+  assert.match(problems({ tool: 'dismiss', card: 'c1' }, ctx(d, ['okay thanks']))[0], /^NOTHING WAS DONE: the user did not ask to dismiss c1\. Ask "Dismiss it\?"/);
+  assert.deepEqual(problems({ tool: 'dismiss', card: 'c1' }, ctx(d, ['yeah get rid of that one'])), []);
+  assert.deepEqual(problems({ tool: 'dismiss', card: 'c1' }, ctx(d, ['clear it'])), []);
+  assert.equal(problems({ tool: 'reply', card: 'c1', text: 'thanks', dismiss: true }, ctx(d, ['tell him thanks'])).length, 1, 'a reply with dismiss: true too');
+  assert.deepEqual(problems({ tool: 'reply', card: 'c1', text: 'thanks' }, ctx(d, ['tell him thanks'])), [], '…but not a plain reply');
+  assert.equal(problems({ tool: 'dismiss', card: 'c1' }, ctx(d, ['yes'])).length, 1, 'yes to nothing');
+  d.offeredDismiss = { card: 'c1', at: Date.now() };
+  assert.deepEqual(problems({ tool: 'dismiss', card: 'c1' }, ctx(d, ['yes please'])), [], 'yes, right after "Dismiss it?" on c1');
+  assert.equal(problems({ tool: 'dismiss', card: 'c2' }, ctx(d, ['yes please'])).length, 1, '…not another card');
+  const e = mkDecker();
+  e.prevTurn = { words: 'dismiss the one from wren', askedBack: true, dropped: false, at: Date.now() };
+  assert.deepEqual(problems({ tool: 'dismiss', card: 'c2' }, ctx(e, ['the second one'])), [], 'asked last turn, Decker asked which: the answer dismisses');
+});
+
+test('Decker remembers "Dismiss it?" and any open question from what the user heard', async () => {
+  const d = mkDecker({ log() {}, record() {} }, { speaker: { speak: () => ({ done: Promise.resolve({ completed: true }), cancel() {} }) }, board: { post: async () => ({}) } });
+  await d.say([{ from: 'wren', text: 'All done with the sidebar.', card: 'c1' }, { from: 'decker', text: 'Dismiss it?' }], { names: { wren: 'Wren' } }, 0);
+  assert.deepEqual([d.offeredDismiss?.card, d.openQuestion?.text], ['c1', 'Dismiss it?']);
+  await d.say([{ from: 'decker', text: 'Told Wren.' }], { names: {} }, 0);
+  assert.equal(d.offeredDismiss, null); assert.equal(d.openQuestion, null);
+});
+
+// ---------- lapses: the unsaid part sticks (B1), missed words (C1), the floor (C4) ----------
+const cutSpeaker = (offset) => ({ speak: () => ({ done: Promise.resolve({ completed: false, offset }), cancel() {} }) });
+test('cut off: what they never heard is kept, merged with an earlier cut, cleared by "stop"', async () => {
+  const files = { log() {}, record() {} };
+  const d = mkDecker(files, { speaker: cutSpeaker(10), board: { post: async () => ({}) } });
+  await d.say([{ from: 'decker', text: 'First part. The important bit about the deploy.' }], { names: {} }, 0);
+  assert.match(d.unheard.text, /The important bit about the deploy\./);
+  assert.ok(d.notes.some((n) => n.startsWith('THE USER CUT YOU OFF')));
+  await d.say([{ from: 'decker', text: 'Answering you. And something else entirely.' }], { names: {} }, 0);
+  assert.match(d.unheard.text, /deploy\..*… .*something else/, 'the first remainder survives the second cut');
+  const nothing = mkDecker(files, { speaker: cutSpeaker(0), board: { post: async () => ({}) } });
+  await nothing.say([{ from: 'decker', text: 'All of it.' }], { names: {} }, 0);
+  assert.ok(nothing.unheard.nothing);
+  assert.match(unsaidNote(nothing.unheard), /they heard none of your last reply: "All of it\."/);
+  assert.match(unsaidNote(d.unheard), /^STILL UNSAID \(they never heard it\): .*Answer what they just said, then bring back what mattered from it in a sentence, unless their words made it moot\.$/);
+  d.hear('stop');
+  await d.speaking; await new Promise((r) => setTimeout(r, 0));
+  assert.equal(d.unheard, null, '"stop": not brought back');
+});
+
+test('missed words: "(unheard)" recorded; Decker says it did not catch that, repeating its open question', async () => {
+  const said = [], recorded = [];
+  const d = mkDecker({ log() {}, record: (r, t) => recorded.push([r, t]) }, { speaker: { speak: (parts) => { said.push(parts.map((p) => p.text).join(' ')); return { done: Promise.resolve({ completed: true }), cancel() {} }; } }, board: { post: async () => ({}) } });
+  d.busy = false;
+  d.openQuestion = { text: 'Dismiss it?', at: Date.now() };
+  d.missed();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(said, ["Sorry, I didn't catch that. Dismiss it?"]);
+  assert.deepEqual(recorded[0], ['user', '(unheard)']);
+});
+
+test('an open question holds the floor: news waits until the user answers or quietMs×3', () => {
+  const d = mkDecker({ log() {} }, { quietMs: 1000 });
+  d.busy = false;
+  let ran = 0; d.runTurn = () => { ran++; };
+  d.news.push({ level: 'answer', agent: 'a', line: 'x', at: 0, seq: 1 });
+  d.openQuestion = { text: 'Which one?', at: Date.now() };
+  d.kick();
+  assert.equal(ran, 0, 'held');
+  d.openQuestion.at = Date.now() - 3500;
+  d.kick();
+  assert.equal(ran, 1, 'unanswered for quietMs×3: let through');
+  clearTimeout(d.timer);
+});
+
+// ---------- the user's own changes on the board (D2), read_card says dismissed (D3) ----------
+test('board changes the user made ride along; Decker\'s own are not theirs', async () => {
+  const d = mkDecker();
+  d.feed([{ type: 'dismissed', card: 'c5', title: 'Old plan' }, { type: 'message', by: 'user', card: 'c6', title: 'Tool list', msg: 'm1', text: 'yes' },
+    { type: 'card-changed', card: 'c7', title: 'T', changes: { priority: 2 }, status: null }, { type: 'card-new', by: 'user', card: 'c8', title: '', agent: 'wren', agentName: 'Wren' },
+    { type: 'card-changed', card: 'c9', title: 'S', changes: { snooze: '2030-01-01T00:00:00Z' } }, { type: 'message', by: 'agent', card: 'c6', msg: 'm2', text: 'ok', status: 'working' }]);
+  assert.deepEqual(d.boardChanges, ['dismissed c5 "Old plan"', 'replied on c6 "Tool list"', 'set c7 "T" to P2', 'started c8 with Wren', 'snoozed c9 "S"']);
+  d.boardChanges = [];
+  d.ownActs.set('c5', Date.now());
+  d.feed([{ type: 'dismissed', card: 'c5', title: 'Old plan' }]);
+  assert.deepEqual(d.boardChanges, [], 'Decker dismissed it itself');
+  d.current = 'c10'; d.feed([{ type: 'dismissed', card: 'c10' }]);
+  assert.equal(d.current, null, 'the card being talked about, dismissed on the board: settled');
+  assert.match(renderTurn({ words: ['hi'], board: ['dismissed c5 "Old plan"'] }), /Since then, the user on the board: dismissed c5 "Old plan"\./);
+});
+
+test('read_card says dismissed; list_cards lists dismissed ones when asked', () => {
+  const c = { id: 'c3', agent: 'a', title: 'Gone', body: 'b', thread: [], history: [], priority: 5, dismissed: true, dismissedAt: '2026-12-18T20:00:00Z' };
+  const d = mkDecker(); d.focusCard = () => {};
+  const out = TOOLS.read_card.run({ card: 'c3' }, d, { state: { agents: { a: { name: 'A' } }, cards: [] }, cards: [c] });
+  assert.match(out, /DISMISSED/); assert.match(out, /This card is dismissed/);
+  const list = TOOLS.list_cards.run({ dismissed: true }, d, { state: { agents: { a: { name: 'A' } }, cards: [], order: [], dismissed: [c] } });
+  assert.match(list, /recently dismissed.*\nc3 · A \(a\) · dismissed .* · "Gone"/);
+});
+
+// ---------- compaction reminder (A5) ----------
+test('after a compaction the next message carries the reminder: format, tools, rules, the last three messages, what is unsaid', async () => {
+  const logs = [], asked = [];
+  const conv = [{ role: 'user', text: 'one' }, { role: 'decker', text: 'two *INTERRUPTED*' }, { role: 'user', text: '(unheard)' }, { role: 'decker', text: 'four' }];
+  let answer = { result: '{}', session_id: 's', context_tokens: 50000, next_compaction: { trigger: 'size' } };
+  const files = { log: (v) => logs.push(v), session: () => ({ sessionId: 's', promptHash: (globalThis.__h ??= null) }), saveSession() {}, conversation: () => conv };
+  const d = mkDecker(files, { model: { ask: async (a) => { asked.push(a.prompt); return answer; } } });
+  // a matching prompt hash, so the session continues
+  const { createHash } = await import('node:crypto');
+  files.session = () => ({ sessionId: 's', promptHash: createHash('sha256').update(SYSTEM_PROMPT).digest('hex').slice(0, 16) });
+  await d.ask('first');
+  assert.equal(asked[0], 'first');
+  answer = { result: '{}', session_id: 's', context_tokens: 9000, compaction: { trigger: 'size' } };
+  d.unheard = { text: 'the deploy bit', turns: 0, shown: 0 };
+  await d.ask('second');
+  assert.match(asked[1], /^REMINDER \(your memory was compacted\)/);
+  assert.match(asked[1], /- reply \{card, text, dismiss\?\}/);
+  assert.match(asked[1], /last three messages:\nYOU \(cut off where marked\): two \*INTERRUPTED\*\nUSER: \(unheard\)\nYOU \(heard\): four/);
+  assert.match(asked[1], /STILL UNSAID \(they never heard it\): "the deploy bit"/);
+  assert.ok(asked[1].endsWith('second'));
+  answer = { result: '{}', session_id: 's', context_tokens: 9500 };
+  await d.ask('third');
+  assert.equal(asked[2], 'third', 'reminded already for that compaction: not again');
+  answer = { result: '{}', session_id: 's', context_tokens: 3000 };
+  d.lastContext = 40000;
+  await d.ask('fourth');
+  assert.ok(logs.some((l) => l.kind === 'memory-loss' && /context dropped/.test(l.why)), 'a big drop in context is seen, and logged');
+  await d.ask('fifth');
+  assert.match(asked[4], /^REMINDER/);
+  assert.ok(logs.filter((l) => l.kind === 'memory-loss').length >= 2);
+  assert.ok(reminder().length < 2600, 'short');
+});
+
+// ---------- stopping and starting again (C2, C3) ----------
+test('prepareStop saves pending words and news; a new Decker replays them', async () => {
+  let saved;
+  const files = { log() {}, record() {}, saveStop: (s) => { saved = JSON.parse(JSON.stringify(s)); }, stopState: () => saved, clearStop: () => {} };
+  const d = mkDecker(files);
+  d.busy = false;
+  d.words.push('dismiss the old one');
+  d.news.push({ level: 'urgent', card: 'c4', line: 'news', at: 0, seq: 1 });
+  d.stopping = null;
+  // a turn would start for those words: prepareStop stops new turns first
+  const p = d.prepareStop({ deadlineMs: 3000 });
+  d.kick();
+  await p;
+  assert.deepEqual(saved.words, ['dismiss the old one']);
+  assert.equal(saved.news[0].card, 'c4');
+  const e = mkDecker(files);
+  let turns = 0; e.busy = false; e.runTurn = () => { turns++; };
+  e.restore();
+  assert.deepEqual(e.words, ['dismiss the old one'], 'replayed');
+  assert.equal(turns, 1, '…as a turn, at once');
+  assert.equal(e.news[0].card, 'c4');
 });

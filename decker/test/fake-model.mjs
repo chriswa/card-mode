@@ -7,15 +7,25 @@ for await (const c of process.stdin) input += c;
 const req = JSON.parse(input);
 const p = req.prompt;
 if (process.env.FAKE_LOG) fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(req) + '\n');
+if (p.includes('THE USER SAYS: slow thought')) await new Promise((r) => setTimeout(r, 1500)); // a turn still thinking when the board stops Decker
 const says = (m) => p.includes(`THE USER SAYS: ${m}`);
 const card = (name) => p.match(new RegExp(`(c\\d+) ${name} \\(`))?.[1];
 let reply;
 const on = (w) => p.match(new RegExp(`THE USER SAYS: ${w} (c\\d+)`))?.[1];
 const asked = p.match(/THE USER SAYS: (dismiss|pretend to dismiss) (c\d+)/);
 const addAs = p.match(/THE USER SAYS: add project (\S+) as (.+)/);
-if (p.includes('THE HELPER ANSWERS')) reply = { tools: [{ tool: 'add_project', dir: p.match(/THE HELPER ANSWERS[^\n]*Confident: (\S+)/)[1] }], say: [{ from: 'decker', text: 'Added laser-printer.' }] };
+const yesOn = p.match(/THE USER SAYS: yes (c\d+)/)?.[1];
+const thanks = p.match(/THE USER SAYS: thanks for (c\d+)/)?.[1];
+const oneBad = p.match(/THE USER SAYS: one bad tool (c\d+)/)?.[1];
+if (p.includes('the user did not ask to dismiss')) reply = { tools: [], say: [{ from: 'decker', text: 'Dismiss it?', card: p.match(/did not ask to dismiss (c\d+)/)[1] }] };
+else if (p.startsWith('DONE: replied') && p.includes('FAILED (not done):\n- dismiss c99999')) reply = { tools: [], say: [{ from: 'decker', text: 'Told Alice fine on that card. The other card is not there.' }] };
+else if (oneBad) reply = { tools: [{ tool: 'dismiss', card: 'c99999' }, { tool: 'reply', card: oneBad, text: 'Fine' }], say: [{ from: 'decker', text: 'Done both.' }] };
+else if (thanks) reply = { tools: [{ tool: 'dismiss', card: thanks }], say: [{ from: 'decker', text: 'Dismissed the card.' }] }; // a dismiss the user never asked for
+else if (yesOn) reply = { tools: [{ tool: 'dismiss', card: yesOn }], say: [{ from: 'decker', text: 'Dismissed the card.' }] };
+else if (p.includes('YOU RESTARTED mid-sentence')) reply = { tools: [], say: [{ from: 'decker', text: 'Where was I. Picking up.' }] };
+else if (p.includes('THE HELPER ANSWERS')) reply = { tools: [{ tool: 'add_project', dir: p.match(/THE HELPER ANSWERS[^\n]*Confident: (\S+)/)[1] }], say: [{ from: 'decker', text: 'Added laser-printer.' }] };
 else if (p.includes('THE HELPER TIMED OUT')) reply = { tools: [], say: [{ from: 'decker', text: 'The helper timed out.' }] };
-else if (p.includes('FAILED: add_project')) reply = { tools: [], say: [{ from: 'decker', text: `Refused: ${p.match(/FAILED: add_project[^:]*: ([^\n]*)/)[1]}` }] };
+else if (/\n- add_project .*failed: /.test(p)) reply = { tools: [], say: [{ from: 'decker', text: `Refused: ${p.match(/\n- add_project .*?failed: ([^\n]*)/)[1]}` }] };
 else if (says('find the laser printer project')) reply = { tools: [{ tool: 'ask_helper', question: 'Where is the laser printer project?' }], say: [{ from: 'decker', text: 'Asked the helper.' }] };
 else if (says('find the slow project')) reply = { tools: [{ tool: 'ask_helper', question: 'be slow' }], say: [{ from: 'decker', text: 'Asked the helper.' }] };
 else if (addAs) reply = { tools: [{ tool: 'add_project', dir: addAs[1], name: addAs[2].trim() }], say: [{ from: 'decker', text: 'Added it.' }] };

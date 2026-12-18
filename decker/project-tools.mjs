@@ -1,8 +1,6 @@
 // Decker's project tools: finding a project the board doesn't know (ask_helper, a headless Claude that looks around
-// the user's files: helper.mjs) and adding it (add_project, the board's Add project). Each tool's name, help line,
-// check and action live here together, so they move as one; prompt.mjs puts the help lines and the flow into
-// Decker's instructions, decker.mjs calls check and act (act gets `now`, the clock line, from it: prompt.mjs imports
-// this file, so this one can't import it back).
+// the user's files: helper.mjs) and adding it (add_project, the board's Add project). Entries of Decker's one tool
+// registry (tools.mjs, which says what each field means), kept here with the flow prompt.mjs puts after them.
 import os from 'node:os';
 import path from 'node:path';
 import { askHelper, helpersDir } from './helper.mjs';
@@ -14,11 +12,11 @@ export const nameFromDir = (dir) => path.basename(String(dir)).replace(/[^\w. -]
 
 export const PROJECT_TOOLS = {
   ask_helper: {
-    help: '{"tool": "ask_helper", "question": "..."} puts a question about the user\'s computer to a helper that looks through their files without changing anything, such as where a project\'s folder is. It answers in a minute or two, as an event (THE HELPER ANSWERS); the action itself returns at once. Never use it for development work, which is for agents.',
-    check(t) {
-      return String(t.question ?? '').trim() ? [] : ['ask_helper needs "question"'];
-    },
-    async act(t, decker, { now }) {
+    kind: 'action',
+    fields: { question: { type: 'text', required: true, example: '"..."' } },
+    short: 'a question about the user\'s computer (where a project is) to a helper; answered later as an event',
+    help: 'puts a question about the user\'s computer to a helper that looks through their files without changing anything, such as where a project\'s folder is. It answers in a minute or two, as an event (THE HELPER ANSWERS); the action itself returns at once. Never use it for development work, which is for agents.',
+    async run(t, decker, { now }) {
       const question = String(t.question).trim();
       let setting;
       try { setting = (await decker.board.get('/api/settings')).settings?.find((s) => s.key === 'helpersDir')?.value; } catch {}
@@ -29,16 +27,17 @@ export const PROJECT_TOOLS = {
     },
   },
   add_project: {
-    help: '{"tool": "add_project", "dir": "<full path>", "name": "...", "icon": "..."} adds that folder to the board as a project, so agents can be started in it. "name" only if the user gave one (else the folder\'s name); "icon" only if they described one (else the board finds or draws it). The board refuses a folder that does not look like a project or is one already, and says why.',
+    kind: 'action',
+    fields: { dir: { type: 'path', required: true, example: '"<full path>"' }, name: { type: 'string', example: '"..."' }, icon: { type: 'string', example: '"..."' } },
+    short: 'adds a folder to the board as a project',
+    help: 'adds that folder to the board as a project, so agents can be started in it. "name" only if the user gave one (else the folder\'s name); "icon" only if they described one (else the board finds or draws it). The board refuses a folder that does not look like a project or is one already, and says why.',
     check(t, { state }) {
       const bad = [];
-      if (typeof t.dir !== 'string' || !/^[~/]/.test(t.dir)) bad.push('add_project needs "dir", a full path');
       if (t.name !== undefined && !PROJECT_NAME.test(String(t.name))) bad.push('a project "name" is letters, digits, spaces, ., - or _ (up to 40)');
       else if (t.name !== undefined && Object.hasOwn(state.projects ?? {}, t.name)) bad.push(`there is already a project called ${t.name}`);
-      if (t.icon !== undefined && typeof t.icon !== 'string') bad.push('add_project "icon" must be text');
       return bad;
     },
-    async act(t, decker) {
+    async run(t, decker) {
       const dir = path.resolve(String(t.dir).replace(/^~(?=$|\/)/, os.homedir()));
       const name = t.name ?? nameFromDir(dir);
       // strict: the board checks the folder looks like a project and isn't one already (the page's button doesn't).

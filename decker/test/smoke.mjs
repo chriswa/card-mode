@@ -267,10 +267,86 @@ try {
   ok(await until(() => out.includes("doesn't look like a project")), '…and one that does not look like a project');
   say('find the slow project');
   ok(await until(() => prompts().some((p) => p.includes('THE HELPER TIMED OUT on your question "be slow"')), 8000) && await until(() => out.includes('Decker: The helper timed out.')), 'a helper that takes too long: Decker hears it timed out');
+
+  // One bad tool fails alone: the good one in the same reply runs; the model hears what ran and what failed (with
+  // the bad one's usage), and nothing of the first reply is spoken.
+  decker.kill();
+  await sleep(200);
+  out = '';
+  const fresh = (wps = '0', extra = {}) => {
+    const d = spawn(process.execPath, [path.join(ROOT, 'decker/decker.mjs'), '--text'], {
+      env: { ...env, DECKER_MODEL_CMD: path.join(ROOT, 'decker/test/fake-model.mjs'), FAKE_LOG: LOG, DECKER_SETTLE_MS: '300', DECKER_QUIET_MS: '0', DECKER_TEXT_WPS: wps, ...extra },
+      stdio: ['pipe', 'pipe', 'pipe', 'ipc'] });
+    d.stdout.on('data', (x) => { out += x; });
+    return d;
+  };
+  decker = fresh();
+  await sleep(500);
+  const ob = board('alice', 'create', '--title', 'One bad', '--needs-you', 'Fine?');
+  await until(() => out.includes('A card needs you.'));
+  decker.stdin.write(`one bad tool ${ob}\n`);
+  ok(await until(() => out.includes('Decker: Told Alice fine on that card.')), 'one bad tool in a reply: the model replies again');
+  ok(JSON.parse(board(null, 'user', 'read', ob)).thread.at(-1)?.text === 'Fine', '…the good one (the reply) ran');
+  const obp = prompts().filter((p) => p.includes('FAILED (not done):\n- dismiss c99999')).at(-1);
+  ok(obp && obp.startsWith('DONE: replied on') && obp.includes('Its usage: {"tool": "dismiss", "card": "<id>"}') && obp.includes('Nothing you said was spoken'), '…told what ran, what failed with its usage, and that nothing was spoken');
+  ok(!out.includes('Decker: Done both.'), '…and the first reply\'s "say" was never spoken');
+
+  // The dismiss guard: a dismiss the user didn't ask for is refused; "yes" to "Dismiss it?" dismisses.
+  const dg = board('alice', 'create', '--title', 'Guarded', '--done', 'finished');
+  await sleep(800);
+  decker.stdin.write(`thanks for ${dg}\n`);
+  ok(await until(() => out.includes('Decker: Dismiss it?')), 'a dismiss the user never asked for: refused, and Decker asks "Dismiss it?"');
+  ok(JSON.parse(board(null, 'user', 'read', dg)).dismissed !== true, '…the card stays');
+  ok(prompts().some((p) => p.includes(`NOTHING WAS DONE: the user did not ask to dismiss ${dg}. Ask "Dismiss it?"`)), '…the model told why');
+  await sleep(300);
+  decker.stdin.write(`yes ${dg}\n`);
+  ok(await until(() => JSON.parse(board(null, 'user', 'read', dg)).dismissed === true), '"yes" right after "Dismiss it?": dismissed');
+
+  // The stop handshake (what the board does before a restart): speech cut by the stop is saved, and the next Decker
+  // says it restarted mid-sentence, with what was heard.
+  decker.kill();
+  await sleep(200);
+  out = '';
+  decker = fresh('10');
+  await sleep(500);
+  decker.stdin.write('read it long\n');
+  await until(() => out.includes('three'));
+  let ready = false;
+  decker.on('message', (m) => { if (m?.readyToStop) ready = true; });
+  let gone = false; decker.on('exit', () => { gone = true; });
+  decker.send({ prepareStop: true, deadlineMs: 1800 });
+  ok(await until(() => ready && gone, 6000), 'prepareStop: Decker answers readyToStop and leaves');
+  const saved = JSON.parse(fs.readFileSync(path.join(DATA, 'decker', 'restart.json'), 'utf8'));
+  ok(saved.cut && /\*INTERRUPTED\*/.test(saved.cut.heard) && /twenty/.test(saved.cut.unheard), '…the speech it was cut off in, saved: what was heard, what was not');
+  ok(fs.existsSync(path.join(DATA, 'decker', 'exited.json')), '…and when it left');
+  const before3 = prompts().length;
+  decker = fresh('0');
+  ok(await until(() => out.includes('Decker: Where was I. Picking up.')), 'the next Decker speaks first: it restarted mid-sentence');
+  const rp = prompts().slice(before3).find((p) => p.includes('YOU RESTARTED mid-sentence'));
+  ok(rp && /they heard ".*\*INTERRUPTED\*", not ".*twenty"/.test(rp), '…told what the user heard and what they did not');
+  ok(!fs.existsSync(path.join(DATA, 'decker', 'restart.json')), '…and the saved state is used once');
+
+  // A turn still thinking finishes before the stop; words the user says meanwhile are saved and replayed next time.
+  await sleep(500);
+  ready = false; gone = false;
+  decker.on('message', (m) => { if (m?.readyToStop) ready = true; });
+  decker.on('exit', () => { gone = true; });
+  const n0 = prompts().length;
+  decker.stdin.write('slow thought\n');
+  await until(() => prompts().length > n0);
+  decker.send({ prepareStop: true, deadlineMs: 8000 });
+  await sleep(200);
+  decker.stdin.write('and another thing\n');
+  ok(await until(() => ready && gone, 8000), 'a stop while the model thinks: it waits for the turn, then leaves');
+  ok(!prompts().slice(n0).some((p) => p.includes('THE USER SAYS: and another thing')), '…no new turn started while stopping');
+  ok(JSON.parse(fs.readFileSync(path.join(DATA, 'decker', 'restart.json'), 'utf8')).words.includes('and another thing'), '…the words said meanwhile, saved');
+  const n1 = prompts().length;
+  decker = fresh('0');
+  ok(await until(() => prompts().slice(n1).some((p) => p.includes('THE USER SAYS: and another thing'))), 'the next Decker replays them as a turn at once');
 } finally {
   decker?.kill();
   server.kill();
-  fs.rmSync(DATA, { recursive: true, force: true });
+  if (process.env.KEEP) console.log(DATA); else fs.rmSync(DATA, { recursive: true, force: true });
 }
 console.log(failures ? `${failures} failed` : 'all passed');
 process.exit(failures ? 1 : 0);

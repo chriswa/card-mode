@@ -72,9 +72,12 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   because a phone's home-screen app has its own storage and starts at the manifest's start_url; when
   `/` or the manifest is requested with a valid `?t=`, the server bakes the keyed manifest link into
   the page / the key into start_url. `<meta name=referrer content=no-referrer>` keeps it out of Referers). Static
-  files are public. LAN binding is opt-in (`lan` setting), plain HTTP.
+  files are public. **Listens on 127.0.0.1 only**, always (plain HTTP must never reach an untrusted Wi-Fi). Phones
+  come in through Tailscale: `tailscale serve --bg --tcp 48231 tcp://127.0.0.1:48231` (tailnet only, kept by
+  tailscaled), so tailnet requests arrive from loopback: **never trust loopback**, the token is the only gate. The
+  `lan` setting only shows the QR code (tailnet address, never the LAN's; warns if the forward is missing).
 - **Settings** live in `config.json`; the server's `SETTINGS` table is the list
-  the page shows. `lan` restarts the server; `cardIcons` (off by default)
+  the page shows. `cardIcons` (off by default)
   draws a **stamp** per card: a monochrome pictogram of the title, via
   `claude-print-daemon` or `claude -p --model haiku`, sanitised (no
   script/on*/external href). The page draws it as a CSS mask in its own ink

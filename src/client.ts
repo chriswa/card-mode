@@ -39,7 +39,7 @@ type AgentSettingValue = string | number;
 type AgentSetting = { key: string; label: string; kind: 'choice'; default: AgentSettingValue; choices: [AgentSettingValue, string, string][]; help?: string; value?: AgentSettingValue };
 type Settings = { settings: { key: string; label: string; restart: boolean; kind?: 'agent' | 'choice' | 'text'; default?: string; choices?: [string, string, string][]; value: boolean | string | null }[];
   agentDefaults?: AgentSetting[]; service: boolean; serviceInstalled: boolean;
-  platform: string; connect: { lan: boolean; urls: string[]; tailscaleControl?: string | null } | null };
+  platform: string; connect: { lan: boolean; port?: number; urls: string[]; forward?: boolean | null; tailscaleControl?: string | null } | null };
 type Page = 'agents' | 'cards' | 'dismissed'; // phone width: the pages you swipe between, left to right
 type State = { cards: Card[]; order: string[]; dismissed?: Card[]; agents?: Record<string, Agent>;
   projects?: Record<string, { name: string; icon?: string; dir?: string }>; home?: string;
@@ -592,7 +592,7 @@ function fit(ta: HTMLTextAreaElement) {
 }
 
 class TopicBoard extends LitElement {
-  static properties = { state: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, confirmCompact: { state: true }, confirmKill: { state: true }, agentSettingsFor: { state: true }, renameForm: { state: true }, reorder: { state: true }, agentMenu: { state: true }, spawnForm: { state: true }, addProject: { state: true }, quickSpawning: { state: true }, qrShown: { state: true }, qrVia: { state: true }, undim: { state: true }, locked: { state: true }, settingsOpen: { state: true }, agentsOpen: { state: true }, peek: { state: true } };
+  static properties = { state: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, confirmCompact: { state: true }, confirmKill: { state: true }, agentSettingsFor: { state: true }, renameForm: { state: true }, reorder: { state: true }, agentMenu: { state: true }, spawnForm: { state: true }, addProject: { state: true }, quickSpawning: { state: true }, qrShown: { state: true }, undim: { state: true }, locked: { state: true }, settingsOpen: { state: true }, agentsOpen: { state: true }, peek: { state: true } };
   // `declare`, not initialized fields: a class field would shadow Lit's reactive accessor.
   declare state: State;
   declare shown: Map<string, number>; // how many folded messages each card is showing
@@ -660,7 +660,6 @@ class TopicBoard extends LitElement {
     this.addProject = null;
     this.quickSpawning = [];
     this.qrShown = false;
-    this.qrVia = 'tailscale';
     // A click outside every card takes the cursor out of any reply box (which held its card).
     addEventListener('pointerdown', (e) => {
       if (e.composedPath().some((n) => n instanceof HTMLElement && n.tagName === 'ARTICLE' && n.id)) return;
@@ -1733,7 +1732,6 @@ class TopicBoard extends LitElement {
   // The delete confirmation (a modal over the board).
   declare confirmDelete: string | null;
   declare undim: boolean; // Settings → Outline busy cards (this browser): busy cards get a dashed outline instead of being dimmed
-  declare qrVia: 'tailscale' | 'wifi'; // which address the phone QR code holds, when there are both
   declare qrShown: boolean; // the phone QR code in Settings is showing (hidden until asked for)
   deleteModal() {
     const id = this.confirmDelete;
@@ -2567,33 +2565,30 @@ class TopicBoard extends LitElement {
     };
     const phone = st.connect;
     let qrBlock: unknown = nothing;
-    if (phone?.lan && phone.urls.length) {
-      // Two kinds of address: the Wi-Fi one (home only) and the Tailscale one (100.64.0.0/10: anywhere, through
-      // a tailnet), the latter only when this computer is on a tailnet. A switch picks which one the code holds,
-      // Tailscale first; without a Tailscale address its side is greyed out and says so.
-      const tailscale = (u: string) => { const [a, b] = new URL(u).hostname.split('.').map(Number); return a === 100 && b >= 64 && b < 128; };
-      const ts = phone.urls.filter(tailscale), wifi = phone.urls.filter((u) => !tailscale(u));
-      const via = ts.length && wifi.length ? this.qrVia : ts.length ? 'tailscale' : 'wifi';
-      const pick = (via === 'tailscale' ? ts : wifi);
-      // A tailnet with its own control server (Headscale, say): the Tailscale code names it (&tsc=…), so the
-      // phone app joins that tailnet with nothing to type but the sign-in. Only in the code, nowhere else.
-      const coded = via === 'tailscale' && phone.tailscaleControl ? `${pick[0]}&tsc=${encodeURIComponent(phone.tailscaleControl)}` : pick[0]!;
+    if (phone?.lan && !phone.urls.length) {
+      qrBlock = html`<p class="muted"><b>Tailscale not detected</b> on this computer: the board reaches a phone only through
+        Tailscale (it never listens on the Wi-Fi). Start Tailscale here, then reopen Settings.</p>`;
+    } else if (phone?.lan) {
+      // Only the tailnet address (100.64.0.0/10): the board listens on 127.0.0.1 alone, and Tailscale forwards the
+      // tailnet's port to it (server.mjs, tailnetAddresses). Without that forward the code would lead nowhere.
+      const url = phone.urls[0]!;
+      // A tailnet with its own control server (Headscale, say): the code names it (&tsc=…), so the phone app
+      // joins that tailnet with nothing to type but the sign-in. Only in the code, nowhere else.
+      const coded = phone.tailscaleControl ? `${url}&tsc=${encodeURIComponent(phone.tailscaleControl)}` : url;
       const qr = qrcode(0, 'M');
       qr.addData(coded);
       qr.make();
-      const others = phone.urls.filter((u) => u !== pick[0]);
-      const sw = wifi.length ? html`<div class="qr-via" role="radiogroup">
-          ${(['tailscale', 'wifi'] as const).map((v) => html`<button role="radio" aria-checked=${via === v} class=${via === v ? 'on' : ''}
-            ?disabled=${v === 'tailscale' && !ts.length} @click=${() => { this.qrVia = v; }}>${v === 'tailscale' ? 'Tailscale' : 'Wi-Fi'}</button>`)}</div>` : nothing;
-      const how = via === 'tailscale'
-        ? html`Works anywhere, through Tailscale (${new URL(pick[0]!).hostname}). In the Card Mode app, scan it and sign in to the tailnet when asked; the tailnet must let the phone reach this computer on port ${new URL(pick[0]!).port}.`
-        : html`Works on the same Wi-Fi (${new URL(pick[0]!).hostname}). Scan it with the phone's camera, or in the Card Mode app with no tailnet.${ts.length ? nothing : html` <b>Tailscale not detected</b> on this computer: with Tailscale running here, the board can also be reached from anywhere.`}`;
+      const { hostname, port } = new URL(url);
+      const others = phone.urls.slice(1);
+      const forward = phone.forward === false ? html`<p class="muted"><b>Not forwarded yet:</b> Tailscale must pass port ${port} on to
+        the board. Run this once on this computer (it stays on, tailnet only):<br><code>tailscale serve --bg --tcp ${port} tcp://127.0.0.1:${port}</code></p>` : nothing;
+      const how = html`Works anywhere, through Tailscale (${hostname}). In the Card Mode app, scan it and sign in to the tailnet when asked; the tailnet must let the phone reach this computer on port ${port}.`;
       // Behind a button: the code carries the board's key, and onlookers could scan it off the screen.
-      qrBlock = this.qrShown ? html`${sw}<div class="qr">${unsafeSVG(qr.createSvgTag({ cellSize: 5, margin: 2, scalable: true }))}</div>
+      qrBlock = this.qrShown ? html`${forward}<div class="qr">${unsafeSVG(qr.createSvgTag({ cellSize: 5, margin: 2, scalable: true }))}</div>
         <button class="quiet-pill qr-btn" @click=${() => { this.qrShown = false; }}>Hide QR code</button>
         <p class="muted">${how} The code carries the board's key: treat it like a password.
         ${others.length ? html`Other addresses: ${others.map((u) => new URL(u).host).join(', ')}.` : nothing}</p>`
-        : html`<button class="quiet-pill qr-btn" @click=${() => { this.qrShown = true; }}>Show QR code</button>
+        : html`${forward}<button class="quiet-pill qr-btn" @click=${() => { this.qrShown = true; }}>Show QR code</button>
         <p class="muted">The code carries the board's key, so it stays hidden until you ask for it.</p>`;
     }
     return html`<section class="settings">
@@ -2602,8 +2597,8 @@ class TopicBoard extends LitElement {
         <button class="quiet-pill switch-board" @click=${() => toApp({ type: 'switchBoard' })}>Switch board</button></div>` : html`
       <h3>On your phone</h3>
       ${toggle('lan', qrBlock)}
-      ${phone?.lan ? nothing : html`<p class="muted">Off, the board only listens on this computer. On, it also listens on your
-        local network (plain HTTP, so only on networks you trust), and a QR code appears here for your phone.</p>`}`}
+      ${phone?.lan ? nothing : html`<p class="muted">The board only ever listens on this computer. On, a QR code appears here for
+        your phone, holding the board's Tailscale address (Tailscale forwards it here, tailnet only; never the Wi-Fi).</p>`}`}
       <h3>Theme</h3>
       ${this.themePicker()}
       <h3>Cards</h3>
@@ -3477,10 +3472,6 @@ class TopicBoard extends LitElement {
     .locked { flex-basis: 100%; margin: 8px 0 4px; padding: 10px 14px; border-radius: 8px; background: #d1209a; color: #fff; font-weight: 600; }
     .locked code { color: #fff; background: rgb(0 0 0 / .2); }
     .sheet { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
-    .qr-via { display: inline-flex; margin: 8px 0 4px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-    .qr-via button { font: inherit; font-size: 13px; padding: 4px 12px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
-    .qr-via button:disabled { opacity: .45; cursor: default; }
-    .qr-via button.on { background: var(--btn-tonal, var(--line)); color: var(--fg); }
     .qr { width: 220px; height: 220px; background: #fff; border-radius: 8px; padding: 6px; }
     .qr svg { width: 100%; height: 100%; }
     .muted { color: var(--muted); font-size: 13px; margin: 0; }

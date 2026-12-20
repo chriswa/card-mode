@@ -63,6 +63,10 @@ try {
   const st = await (await fetch(base + '/api/settings', authed())).json();
   ok(st.settings.some((x) => x.key === 'lan') && st.settings.some((x) => x.key === 'cardIcons'), 'the settings list lan and cardIcons');
   ok(st.settings.find((x) => x.key === 'deckerMuted')?.value === true && st.settings.find((x) => x.key === 'followOff')?.value === false, 'the settings list deckerMuted and followOff');
+  ok((await post('/api/settings', { key: 'lan', value: true })).status === 200, 'lan can be turned on');
+  const conn = await (await fetch(base + '/api/connect', authed())).json();
+  ok(conn.lan === true && conn.urls.every((u) => /^http:\/\/100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(u)), 'the phone links are tailnet addresses only, never the Wi-Fi');
+  await post('/api/settings', { key: 'lan', value: false });
   ok((await fetch(base + '/manifest.webmanifest')).headers.get('content-type') === 'application/manifest+json', 'the web app manifest is served');
 
   // Projects

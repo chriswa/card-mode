@@ -30,14 +30,14 @@ const TOKEN_FILE = path.join(DATA_DIR, 'token');
 if (!fs.existsSync(TOKEN_FILE)) fs.writeFileSync(TOKEN_FILE, crypto.randomBytes(24).toString('hex') + '\n', { mode: 0o600 });
 const TOKEN = fs.readFileSync(TOKEN_FILE, 'utf8').trim();
 
-// Settings (`board config`): `lan: true` also listens on the local network, for a phone.
+// Settings (`board config`): `lan: true` offers the board to a phone, through Tailscale (see tailnetAddresses).
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 const config = (() => { try { return JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')); } catch { return {}; } })();
 // The settings the Settings panel shows. `restart`: the server must restart to take it up. Settings are
 // on/off, except `kind: 'agent'`: an agent's key, or null for nobody; `kind: 'choice'`: one of `choices`
 // ([value, label, tip]), `default` until set; and `kind: 'text'`: a line of text, `default` until set (null resets).
 const SETTINGS = {
-  lan: { label: 'Reachable from my phone (local network)', restart: true },
+  lan: { label: 'Reachable from my phone (through Tailscale)', restart: false },
   cardIcons: { label: 'Stamp each card with a small symbol (uses Claude)', restart: false },
   teeth: { label: 'Show scroll-lock teeth (beside what the board is holding still)', restart: false },
   bugAgent: { label: 'Send bug reports to', restart: false, kind: 'agent' },
@@ -75,26 +75,44 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude-plugin', 'pl
 // Running as the login service (launchd sets this in the service's environment).
 const AS_SERVICE = process.env.CARD_MODE_SERVICE === '1';
 const PLIST = path.join(os.homedir(), 'Library', 'LaunchAgents', 'com.card-mode.board.plist');
-const LAN = process.env.BOARD_LAN === '1' || config.lan === true;
+
+// The Tailscale CLI's JSON answer to `args` (the CLI on PATH, else the macOS app's own), or undefined.
+async function tailscaleJson(args) {
+  const read = (cmd) => new Promise((resolve) => execFile(cmd, args, { timeout: 5000, maxBuffer: 1 << 20 },
+    (err, stdout) => { try { resolve(err ? undefined : JSON.parse(stdout)); } catch { resolve(undefined); } }));
+  let got = await read('tailscale');
+  if (got === undefined && process.platform === 'darwin') got = await read('/Applications/Tailscale.app/Contents/MacOS/Tailscale');
+  return got;
+}
 
 // This computer's Tailscale control server, when it isn't Tailscale's own (Headscale, say): null otherwise, or
-// when there's no Tailscale CLI. Read once from `tailscale debug prefs` (ControlURL), the CLI on PATH or the
-// macOS app's own; a failed read is tried again a minute later. Only the server's address, never a key.
+// when there's no Tailscale CLI. Read once from `tailscale debug prefs` (ControlURL); a failed read is tried
+// again a minute later. Only the server's address, never a key.
 const DEFAULT_CONTROL = 'https://controlplane.tailscale.com';
 let tsControl; // { url: string | null, at: number }
 async function tailscaleControl() {
   if (tsControl && (tsControl.ok || Date.now() - tsControl.at < 60000)) return tsControl.url;
-  const read = (cmd) => new Promise((resolve) => execFile(cmd, ['debug', 'prefs'], { timeout: 5000, maxBuffer: 1 << 20 },
-    (err, stdout) => { try { resolve(err ? undefined : JSON.parse(stdout).ControlURL ?? null); } catch { resolve(undefined); } }));
-  let got = await read('tailscale');
-  if (got === undefined && process.platform === 'darwin') got = await read('/Applications/Tailscale.app/Contents/MacOS/Tailscale');
+  const prefs = await tailscaleJson(['debug', 'prefs']);
+  const got = prefs === undefined ? undefined : prefs.ControlURL ?? null;
   const url = typeof got === 'string' && got.replace(/\/+$/, '') !== DEFAULT_CONTROL && /^https?:\/\//.test(got) ? got.replace(/\/+$/, '') : null;
   tsControl = { url, ok: got !== undefined, at: Date.now() };
   return url;
 }
 
-const lanAddresses = () => Object.values(os.networkInterfaces()).flat()
-  .filter((a) => a && a.family === 'IPv4' && !a.internal).map((a) => a.address);
+// The board only ever listens on 127.0.0.1: plain HTTP carrying the token must never reach a café's Wi-Fi.
+// A phone reaches it through Tailscale, which forwards the tailnet's port to loopback (tailnet only, not Funnel):
+//   tailscale serve --bg --tcp 48231 tcp://127.0.0.1:48231
+// Every forwarded request then arrives from 127.0.0.1, so nothing here may trust loopback: the token is the only
+// gate, for every caller alike. tailnetAddresses: this computer's Tailscale IPv4s (100.64.0.0/10), for the QR code.
+const tailnetAddresses = () => Object.values(os.networkInterfaces()).flat()
+  .filter((a) => a && a.family === 'IPv4' && !a.internal)
+  .map((a) => a.address).filter((ip) => { const [x, y] = ip.split('.').map(Number); return x === 100 && y >= 64 && y < 128; });
+// Whether Tailscale forwards the tailnet's PORT here (the command above): true / false, or null when unknown (no CLI).
+async function tailnetForward() {
+  const st = await tailscaleJson(['serve', 'status', '--json']);
+  if (st === undefined) return null;
+  return st?.TCP?.[PORT]?.TCPForward === `127.0.0.1:${PORT}`;
+}
 
 // ---------- state ----------
 let state = load();
@@ -1168,11 +1186,13 @@ const server = http.createServer(async (req, res) => {
       return json(res, 202, { ok: true });
     }
     if (url.pathname === '/api/connect') {
-      // For the page's phone QR code: this board's addresses on the local network, when it listens there, and
-      // this computer's Tailscale control server when it isn't Tailscale's own (the Tailscale QR carries it, so
-      // the phone app can join the same tailnet with nothing to type).
-      return json(res, 200, { lan: LAN, urls: LAN ? lanAddresses().map((ip) => `http://${ip}:${PORT}/?t=${TOKEN}`) : [],
-        tailscaleControl: LAN ? await tailscaleControl() : null });
+      // For the page's phone QR code, when `lan` is on: this board's tailnet addresses (never the Wi-Fi's), whether
+      // Tailscale forwards the port to it (`forward`, see tailnetAddresses), and this computer's Tailscale control
+      // server when it isn't Tailscale's own (the QR carries it, so the phone app joins the same tailnet with
+      // nothing to type).
+      const lan = settingValue('lan') || process.env.BOARD_LAN === '1';
+      return json(res, 200, { lan, port: PORT, urls: lan ? tailnetAddresses().map((ip) => `http://${ip}:${PORT}/?t=${TOKEN}`) : [],
+        forward: lan ? await tailnetForward() : null, tailscaleControl: lan ? await tailscaleControl() : null });
     }
     if (url.pathname === '/api/events') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
@@ -1726,8 +1746,8 @@ function sortOrder(byPriority) {
 }
 
 feedDiff(); // the feed starts from the board as it is now
-server.listen(PORT, LAN ? '0.0.0.0' : '127.0.0.1', () => {
-  console.log(`card mode on http://127.0.0.1:${PORT}/${LAN ? ` (and on the local network: ${lanAddresses().join(', ')})` : ''}`);
+server.listen(PORT, '127.0.0.1', () => {
+  console.log(`card mode on http://127.0.0.1:${PORT}/`);
   drawIcons(); // stamps missing or out of date (STAMP_VERSION)
   superviseDecker();
 });

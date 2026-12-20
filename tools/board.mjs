@@ -59,7 +59,7 @@
 //        how to deploy Decker changes (never kill its process)
 //   board service [install|uninstall]               macOS: run the board at login under launchd (status without an argument)
 //   board url [--agent K]                            the link to give the user (it carries the board's token)
-//   board config [key [value]]                       list or set settings (lan true: reachable from a phone)
+//   board config [key [value]]                       list or set settings (lan true: phone QR code, via Tailscale)
 //   board next                                       wait for the user's next events, print them, exit
 //        one line each: BOARD <type> on <card> "<title>" [<msg id>]: …   Types: new-topic, new-topic-and-dismiss,
 //        reply, reply-and-dismiss, revived, answer, summarize, dismissed, bug-report; another agent's
@@ -376,7 +376,7 @@ switch (cmd) {
     break;
   }
   // Settings, in <data>/config.json: `board config` lists them, `board config lan true` sets one.
-  // lan: also listen on the local network (for a phone; scan the QR code on the board). Restarts the server.
+  // lan: show the phone QR code (the board's Tailscale address; the board itself only listens on 127.0.0.1).
   case 'config': {
     const file = pathMod.join(DATA_DIR, 'config.json');
     const cfg = (() => { try { return JSON.parse(fsSync.readFileSync(file, 'utf8')); } catch { return {}; } })();

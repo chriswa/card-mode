@@ -145,13 +145,21 @@ if they said `board leave`).
 
 ### On your phone
 
-The board can also listen on your local network (same Wi-Fi, or Tailscale):
-tick **Settings → Reachable from my phone** (the board restarts), and scan the
-QR code that appears under it with your phone's camera. The code
-holds the token, so treat it like a password (whoever has it can also start
-agents on your computer, below); on a network you don't trust,
-leave this off (the board speaks plain HTTP). A **Tailscale | Wi-Fi** switch above
-the code picks which address it holds.
+The board only ever listens on this computer (127.0.0.1), never on the Wi-Fi:
+it speaks plain HTTP, and the token travelling in it would be readable on a
+café's network. A phone reaches it through [Tailscale](https://tailscale.com),
+which forwards the board's port on your tailnet to it. Run this once on the
+computer (tailscaled keeps it across restarts; tailnet only, not Funnel):
+
+```
+tailscale serve --bg --tcp 48231 tcp://127.0.0.1:48231
+```
+
+(`tailscale serve --tcp=48231 off` undoes it.) Then tick **Settings → Reachable
+from my phone** and scan the QR code that appears under it: it holds the
+board's Tailscale address and the token, so treat it like a password (whoever
+has it can also start agents on your computer, below). Settings says so if the
+forward is missing or Tailscale isn't running.
 
 There's also an iPhone app, [Card Mode Mobile](https://github.com/chriswa/card-mode-mobile):
 the board full screen, reachable from anywhere over its own Tailscale connection
@@ -203,9 +211,8 @@ reboot, the board brings these sessions back when it starts
 (`brew install tmux`).
 
 Spawning runs programs on your computer, so it's behind the board's token like
-everything else. With **Reachable from my phone** on, anyone who has the QR
-code (or the link) can start agents on your computer, in any directory you can
-reach.
+everything else. Anyone on your tailnet who has the QR code (or the link) can
+start agents on your computer, in any directory you can reach.
 
 ### Settings
 

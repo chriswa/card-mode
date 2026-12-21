@@ -138,7 +138,8 @@ if (!state.pScale) {
 }
 // Colours (the page's THEMES): every project has one; an agent has one only when the user set it, else it wears its
 // project's (effectiveColor). Agents never choose: register ignores a colour.
-const COLORS = ['blue', 'green', 'purple', 'orange', 'pink', 'teal'];
+// Order matters only for a new project's pick on a tie (freshColor): the first six were the original palette.
+const COLORS = ['blue', 'green', 'purple', 'orange', 'pink', 'teal', 'red', 'amber', 'lime', 'cyan', 'indigo', 'brown'];
 const isColor = (c) => COLORS.includes(c);
 // Every project known by name (its record, an agent's, a card's).
 const projectNames = () => new Set([...Object.keys(state.projects ?? {}), ...Object.values(state.agents).map((a) => a.project),

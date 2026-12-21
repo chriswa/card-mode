@@ -52,7 +52,8 @@
 //   board project <name> [--icon <file.svg|file.png>] [--dir <path>] [--color <c>] | --clear   → the project's badge icon (any
 //        colours; only when the user asks: badges are icon-only, the name shows on hover) and its directory (where
 //        the board's New agent form starts agents for it; an agent's own directory fills it in when unset), and its
-//        colour (blue|green|purple|orange|pink|teal; its agents wear it), again only when the user asks
+//        colour (blue|green|purple|orange|pink|teal|red|amber|lime|cyan|indigo|brown;
+//        its agents wear it), again only when the user asks
 //        set BOARD_AGENT to it (or pass --agent) for everything else
 //   board serve | restart                             start the board server detached if it isn't running / restart it
 //        (restart lets Decker finish what it is saying or doing and save the rest first: the stop handshake)
@@ -198,8 +199,8 @@ page does: agents must never use them.
        board message decker, which the feed shows as decker-message
   board user rename <agent> <name>      rename an agent (its key or name); it's told, and its old key keeps working
        for its session; prints the new key
-  board user color <agent> <color|none> give an agent its own colour (blue|green|purple|orange|pink|teal), or none:
-       it wears its project's`;
+  board user color <agent> <color|none> give an agent its own colour, or none: it wears its
+       project's (colours: blue|green|purple|orange|pink|teal|red|amber|lime|cyan|indigo|brown)`;
 const cardStatus = (c) => c.needs ? 'needs-you' : c.waiting ? 'waiting-on-agent' : c.working ? 'working' : c.dismissProposal ? 'done' : null;
 const fail = (msg) => { console.error(`board: ${msg}`); process.exit(1); };
 const errorOf = (e) => { try { return JSON.parse(e.message).error ?? e.message; } catch { return e.message; } };
@@ -293,7 +294,7 @@ async function userCommand(sub, rest, o) {
     }
     case 'color': case 'colour': {
       const c = rest[1];
-      if (!rest[0] || !c) fail('board user color <agent> <blue|green|purple|orange|pink|teal|none>');
+      if (!rest[0] || !c) fail('board user color <agent> <blue|green|purple|orange|pink|teal|red|amber|lime|cyan|indigo|brown|none>');
       const s = await st(), want = rest[0].toLowerCase();
       const k = s.agents[want] ? want : Object.keys(s.agents).find((x) => s.agents[x].name.toLowerCase() === want);
       if (!k) fail(`no agent "${rest[0]}" on the board`);

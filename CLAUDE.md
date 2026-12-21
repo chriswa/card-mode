@@ -182,7 +182,7 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   are dimmed but still pickable. Picking a project shows its cards; picking an agent shows only its cards (its
   project too) and fixes the new-card box's recipient to it (`onlyAgent`: the URL's `?agent=`, else this).
   Tapping the picked project or agent again goes back to all projects. The choice is kept per browser
-  (localStorage `projectFilter` / `agentFilter`). Its order is the user's, shared by every browser: in reorder mode (the toggle at the "All projects" row's end; rows show only a ≡ grip, nothing filters) projects and, within each project, agents drag into place, kept on the board as `filterOrder` (`/api/user/filterOrder`; names not in it follow, in the default order).
+  (localStorage `projectFilter` / `agentFilter`). Its order is the user's, shared by every browser: in reorder mode (the toggle at the "All projects" row's end; rows show only a ≡ grip, nothing filters) projects and, within each project, agents drag into place, kept on the board as `filterOrder` (`/api/user/filterOrder`; names not in it follow, in the default order). A project with one agent is one line (icon, name, the agent's badge; picking it picks the agent), and one with none a bare line; neither has a +, their ⋯ holds "New agent in …" and "Project colour…" (after the agent's items, past a divider), a second agent starting turns it into a group, and in reorder mode they drag as projects.
 - Title row order: P-badge (not P5), project badge (hidden while a project or
   agent filter is on), agent badge (hidden under `?agent=` or an agent filter; its
   disconnected/no-response warning still shows), title … buttons; the stamp floats top right. Times

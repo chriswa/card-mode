@@ -837,14 +837,14 @@ console.log('started fake');
     const s2 = await st3();
     ok(r.trim() === 'nell' && !('color' in disk().agents.nell) && !s2.agents.nell.ownColor, 'register ignores --color');
     const others = Object.values(s2.projects).filter((p) => p.name !== 'fresh'), uses = (c) => others.filter((p) => p.color === c).length;
-    ok(s2.projects.fresh?.color && uses(s2.projects.fresh.color) === Math.min(...['blue', 'green', 'purple', 'orange', 'pink', 'teal'].map(uses)),
+    ok(s2.projects.fresh?.color && uses(s2.projects.fresh.color) === Math.min(...['blue', 'green', 'purple', 'orange', 'pink', 'teal', 'red', 'amber', 'lime', 'cyan', 'indigo', 'brown'].map(uses)),
       `a new project gets a colour as few other projects have as any (${s2.projects.fresh?.color})`);
     ok(s2.agents.nell.color === s2.projects.fresh.color, '…which its agent wears');
     await post3('/api/agent/register', { name: 'Iris', color: 'green', project: 'vibagame' });
     ok((await st3()).agents.iris.color === 'purple', "an agent registering again with a colour can't change its own");
 
     // The user's colours: an agent's own (null: its project's again), a project's.
-    ok((await post3('/api/user/agentColor/central', { color: 'red' })).status === 400 && (await post3('/api/user/agentColor/nobody', { color: 'blue' })).status === 404, 'agentColor refuses a colour not in the palette, or an unknown agent');
+    ok((await post3('/api/user/agentColor/central', { color: 'mauve' })).status === 400 && (await post3('/api/user/agentColor/nobody', { color: 'blue' })).status === 404, 'agentColor refuses a colour not in the palette, or an unknown agent');
     ok((await post3('/api/user/agentColor/central', { color: 'teal' })).status === 200 && (await st3()).agents.central.ownColor === 'teal', 'the user gives Central a colour of its own');
     ok((await post3('/api/user/agentColor/central', { color: null })).status === 200 && (await st3()).agents.central.color === 'pink' && !disk().agents.central.color, '…and takes it back: the project\'s again');
     ok(cli3('user', 'color', 'Rowan', 'orange') === 'orange' && (await st3()).agents.rowan.ownColor === 'orange', 'board user color sets one');
@@ -853,6 +853,7 @@ console.log('started fake');
     { const x = await st3(); ok(x.projects.vibagame.color === 'blue' && x.agents.central.color === 'blue' && x.agents.iris.color === 'purple', '…its agents follow, except one with its own'); }
     ok((await post3('/api/user/projectColor/nowhere', { color: 'blue' })).status === 404 && (await post3('/api/user/projectColor/vibagame', { color: 'grey' })).status === 400, 'projectColor refuses an unknown project or colour');
     ok(cli3('project', 'laptop', '--color', 'teal') === '' && (await st3()).projects.laptop.color === 'teal', 'board project --color sets one');
+    ok(cli3('user', 'color', 'Rowan', 'indigo') === 'indigo' && (await post3('/api/user/projectColor/laptop', { color: 'brown' })).status === 200 && cli3('user', 'color', 'rowan', 'none') === 'green', 'the newer colours (indigo, brown…) are in the palette');
     ok(typeof cli3('project', 'laptop', '--color', 'mauve') === 'object', '…but not one outside the palette');
 
     // Renames keep an agent's own colour: the user's (renameAgent) and its own (register --name with --agent).

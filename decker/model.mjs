@@ -47,5 +47,11 @@ export function makeModel({ dir }) {
       if (r.is_error) throw new Error(`claude reported an error: ${r.result}`);
       return r;
     },
+    // A fresh Claude process for the session: compacting it resumes it in a new process, which picks up the current
+    // login (a long-lived process can hold one that expired). Used once after a login error.
+    async refresh(sessionId) {
+      if (fake || !sessionId) return;
+      await run(bin, ['compact', '-s', sessionId, '-m', MODEL.model, '-e', MODEL.effort, '--tag', 'decker'], '');
+    },
   };
 }

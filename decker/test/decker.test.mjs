@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spoken, speechParts, joined, heardOf } from '../speech.mjs';
-import { primedCue, parseReply, check, unbacked, optionMenu, snoozeUntil, Decker } from '../decker.mjs';
+import { modelTrouble, primedCue, parseReply, check, unbacked, optionMenu, snoozeUntil, Decker } from '../decker.mjs';
 import { renderTurn, clockLine, SYSTEM_PROMPT, reminder, unsaidNote } from '../prompt.mjs';
 import { TOOLS, ALIASES, problems, usageLine, shortList, example } from '../tools.mjs';
 import { classify, fromBoard, stances, queueOrder } from '../news.mjs';
@@ -507,4 +507,27 @@ test('the cue on its own: primed without having said so, once quiet; not twice, 
   d.cueIfPrimed(104000); assert.deepEqual(said, ['Watching cards.']);
   d.cueIfPrimed(110000); assert.equal(said.length, 1);          // once
   d.endedPrimed = false; d.current = 'c1'; d.cueIfPrimed(120000); assert.equal(said.length, 1); // holding: no cue
+});
+
+test('model failures in words the user can act on', () => {
+  assert.match(modelTrouble('claude reported an error: Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login`'), /login has expired.*claude auth login/);
+  assert.match(modelTrouble('429 rate limit'), /usage limit/);
+  assert.equal(modelTrouble('weird'), 'my model call failed');
+});
+
+test('a login error: one fresh process and a retry; if it still fails, Decker says why aloud and keeps the words', async () => {
+  const said = [], logs = [];
+  let refreshed = 0, asks = 0;
+  const files = { log: (e) => logs.push(e), session: () => ({ sessionId: 's1', promptHash: 'x' }), conversation: () => [], saveSession() {}, record() {} };
+  const model = { ask: async () => { asks++; throw new Error('claude reported an error: Failed to authenticate: this login reached its time limit and cannot be renewed.'); }, refresh: async () => { refreshed++; } };
+  const board = { get: async () => ({ agents: {}, cards: [], dismissed: [] }), post: async () => ({}) };
+  const d = new Decker({ board, speaker: {}, model, files, settleMs: 0 });
+  d.say = async (parts) => { said.push(parts[0].text); };
+  d.words.push('can you hear me?');
+  await d.runTurn();
+  clearTimeout(d.retryTimer);
+  assert.equal(refreshed, 1); assert.equal(asks, 2);
+  assert.match(said[0], /can't answer right now: my Claude login has expired/);
+  assert.deepEqual(d.failedWords, ['can you hear me?']);
+  assert.equal(d.state().state, 'down');
 });

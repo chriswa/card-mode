@@ -175,7 +175,7 @@ const bullhornIcon = svg`<svg class="bullhorn" viewBox="0 0 24 24" fill="current
 // speaking throbs, the states that hold news (on a card, asking) have a bar under the bell, asking pulses a ring,
 // and the ones where it can't be heard are greyed. Server and Decker decide the state (precedence: decker.mjs state()).
 type DeckerState = { state: DeckerStateName; card?: string; agent?: string; held?: number; skipped?: number; stack?: number; detail?: string };
-type DeckerStateName = 'muted' | 'off' | 'starting' | 'stopping' | 'away' | 'listening' | 'speaking' | 'thinking' | 'asking' | 'on-card' | 'idle';
+type DeckerStateName = 'muted' | 'off' | 'starting' | 'stopping' | 'away' | 'listening' | 'speaking' | 'thinking' | 'asking' | 'on-card' | 'idle' | 'down';
 const DECKER_STATES: [DeckerStateName, string, string][] = [ // state, name, what it means (the legend, and the tooltip's)
   ['idle', 'Free', 'nothing in hand: news is told as it arrives, once you have been quiet a few seconds'],
   ['listening', 'Listening', "you're talking to it (or just cut it off): it waits for your words"],
@@ -196,7 +196,7 @@ const deckerStateName = (s: DeckerStateName) => DECKER_STATES.find((x) => x[0] =
 // card is in hand, else primed.
 type DeckerLook = 'primed' | 'holding' | 'cant';
 const deckerLook = (d: DeckerState): DeckerLook =>
-  ['muted', 'off', 'starting', 'stopping', 'away'].includes(d.state) ? 'cant'
+  ['muted', 'off', 'starting', 'stopping', 'away', 'down'].includes(d.state) ? 'cant'
     : d.state === 'on-card' || d.state === 'asking' || (d.card && d.state !== 'idle') ? 'holding' : 'primed';
 const DECKER_LOOKS: [DeckerLook, string, string][] = [
   ['primed', 'Primed', 'it will tell you new events as they come in'],
@@ -1611,7 +1611,7 @@ class TopicBoard extends LitElement {
     const click = ` Click to ${d.state === 'muted' ? 'unmute' : 'mute'}.`;
     if (look === 'primed') return `Decker: primed, it will tell you new events as they come in.${click}`;
     if (look === 'holding') return `Decker: holding${on}${d.state === 'asking' ? ', waiting for your answer' : ''}; ${held ? `${held} new event${held === 1 ? '' : 's'} waiting` : 'new events will wait'} until it moves forward.${click}`;
-    const why = d.state === 'muted' ? 'muted' : d.state === 'away' ? `it can't be heard (${d.detail ?? 'Voice Operator is off'})` : d.state === 'stopping' ? 'it is restarting' : d.state === 'starting' ? 'it is starting' : 'it is not running';
+    const why = d.state === 'muted' ? 'muted' : d.state === 'down' ? `it can't think (${d.detail ?? 'its model calls are failing'})` : d.state === 'away' ? `it can't be heard (${d.detail ?? 'Voice Operator is off'})` : d.state === 'stopping' ? 'it is restarting' : d.state === 'starting' ? 'it is starting' : 'it is not running';
     return `Decker can't tell you anything: ${why}${held ? `; ${held} new event${held === 1 ? '' : 's'} waiting` : ''}.${click}`;
   }
   // Decker's bullhorn: muted is slashed and inverted; otherwise drawn in its state's colour (and mark), greyed while it

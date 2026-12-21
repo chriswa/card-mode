@@ -120,6 +120,7 @@ export class Decker {
     this.untold = new Map(); // news given to the model that the user hasn't heard: key (card or agent:key) -> { line, seq, level }
     this.seq = 0;           // numbers news, so hearing a card's part marks only news older than that reply
     this.busy = false; this.turn = null; this.speech = null; this.lastTalk = 0; this.timer = null;
+    this.failedWords = []; this.modelDown = null; // a model call that failed: the user's words kept for the next turn, and why
     this.current = null;     // the card being talked about: the last one the user heard an agent's part of
     this.presented = new Map(); // cards the user heard about this session: card -> what they heard of it last
     // The queue is worked out from the board each time (news.mjs queueOrder); Decker keeps only which cards the user
@@ -347,6 +348,7 @@ export class Decker {
     const flagged = held > 0 && Math.max(...this.news.map((n) => n.seq)) <= this.flaggedSeq;
     if (this.stopping) return s('stopping', 'finishing what it was doing, then saving it for the next Decker');
     if (this.away) return s('away', this.away);
+    if (this.modelDown) return s('down', this.modelDown.why);
     if (this.dictating || (this.cutAt && now - this.cutAt < 15000)) return s('listening');
     if (this.speech) return s('speaking');
     if (this.busy) return s('thinking');
@@ -465,7 +467,7 @@ export class Decker {
     this.busy = true;
     const turn = { superseded: false, dropped: false, askedBack: false };
     this.turn = turn;
-    const words = this.words.splice(0), notes = this.notes.splice(0), board = this.boardChanges.splice(0);
+    const words = [...this.failedWords.splice(0), ...this.words.splice(0)], notes = this.notes.splice(0), board = this.boardChanges.splice(0);
     turn.words = words;
     const news = this.turnNews = [];
     const upTo = this.seq;
@@ -585,7 +587,19 @@ export class Decker {
       this.onError(e);
       // The words are not lost: they wait for the next turn.
       if (e instanceof Busy) this.words.unshift(...words);
-      else this.notes.push(`Your last turn failed (${e.message}); the user heard nothing from it.`);
+      else {
+        this.notes.push(`Your last turn failed (${e.message}); the user heard nothing from it.`);
+        // Said without the model (Voice Operator needs none), so a failure is never silent; what they said is kept
+        // and given to the next turn that works (one tried a minute later).
+        this.failedWords.push(...words);
+        this.modelDown = { why: modelTrouble(e.message), at: Date.now() };
+        if (Date.now() - (this.toldDownAt ?? 0) > 120000) {
+          this.toldDownAt = Date.now();
+          this.say([{ text: `I can't answer right now: ${this.modelDown.why}. I heard you, and I'll answer once it works again.` }], { names: {} }, 0, { sticky: false }).catch(() => {});
+        }
+        clearTimeout(this.retryTimer);
+        if (this.failedWords.length) this.retryTimer = setTimeout(() => { if (!this.busy) this.runTurn(); }, 60000);
+      }
     } finally {
       // News given this turn that the user didn't hear through goes back in the queue (twice at most): a card's
       // until its agent's part is heard to the end, an agent's until anything of the reply is heard.
@@ -649,8 +663,17 @@ export class Decker {
       // cold by a new process comes back from the summary alone, without them (seen Dec 15–18). The daemon takes the
       // same prompt on a continuing ask (it refuses only a different one).
       try { answer = await this.model.ask({ prompt, systemPrompt: SYSTEM_PROMPT, sessionId: fresh ? undefined : saved.sessionId }); break; }
-      catch (e) { if (!(e instanceof Busy) || tries >= 5) throw e; await new Promise((r) => setTimeout(r, 1000)); }
+      catch (e) {
+        // A login error: once, a fresh Claude process for the session (it may hold an expired login), then again.
+        if (!(e instanceof Busy) && LOGIN_ERROR.test(e.message) && !this.refreshed && this.model.refresh) {
+          this.refreshed = true; this.files.log({ kind: 'model-refresh', why: e.message });
+          try { await this.model.refresh(fresh ? undefined : saved.sessionId); } catch (r) { this.files.log({ kind: 'model-refresh-failed', error: r.message }); }
+          continue;
+        }
+        if (!(e instanceof Busy) || tries >= 5) throw e; await new Promise((r) => setTimeout(r, 1000));
+      }
     }
+    this.refreshed = false; this.modelDown = null;
     this.files.saveSession({ sessionId: answer.session_id, promptHash: PROMPT_HASH });
     this.compacting = answer.next_compaction?.trigger === 'size' ? Date.now() : 0;
     if (answer.compaction) this.files.log({ kind: 'compaction', ...answer.compaction });
@@ -894,6 +917,16 @@ export function optionMenu(say, words = []) {
 
 // The "Watching cards." cue ends a reply when Decker will be free to tell new events once it's said: no card in hand,
 // not stopping or away, the reply doesn't end on a question (which holds the floor) and doesn't already say it.
+// Model failures, in words the user can act on.
+const LOGIN_ERROR = /authenticat|log ?in|credential|oauth|401/i;
+export function modelTrouble(msg = '') {
+  if (/time limit and cannot be renewed|run `?claude auth login/i.test(msg)) return 'my Claude login has expired and can\'t be renewed. Run claude auth login on the Mac';
+  if (LOGIN_ERROR.test(msg)) return 'my Claude login was refused. Run claude auth login on the Mac';
+  if (/rate.?limit|usage limit|429/i.test(msg)) return 'Claude says I have hit a usage limit';
+  if (/overloaded|529|5\d\d/i.test(msg)) return 'Claude is overloaded or down';
+  if (/ENOENT|not found|exited/i.test(msg)) return 'the Claude helper on the Mac is not running properly';
+  return 'my model call failed';
+}
 export const CUE = 'Watching cards.';
 export function primedCue(parts, d) {
   if (!parts.length || d.current || d.stopping || d.away) return false;

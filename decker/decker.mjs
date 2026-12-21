@@ -743,6 +743,8 @@ export class Decker {
       return;
     }
     const h = heardOf(parts, result.completed ? Infinity : result.offset);
+    // The cue is the driver's, not something the model said: never part of what it's told was unheard.
+    if (parts.at(-1)?.cue && h.unheard) h.unheard = h.unheard.replace(/\s*Watching cards\.\s*$/, '');
     const heardSome = !!h.heard.replace('*INTERRUPTED*', '').trim();
     if (heardSome) this.heardAny = true;
     // A card's news is heard once its agent's part is heard to the end (only news older than this reply).

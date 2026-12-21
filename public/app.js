@@ -1383,10 +1383,10 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
         Outline busy cards instead of dimming them <span class="muted">(this browser only)</span></label>
       ${this.bugAgentPicker(n)}
       <h3>Voice</h3>
-      ${i("deckerMuted",v`<p class="muted">Unmuted, it talks only while Voice Operator's hands-free is on somewhere (the Mac or its phone app):
-        with hands-free off nobody is listening, so news waits until it's back on.</p>`)}
+      <p class="muted">Decker is muted and unmuted with the bullhorn, and following it with the walking person, both at the top. Unmuted,
+        it talks only while Voice Operator's hands-free is on somewhere (the Mac or its phone app): with hands-free off nobody is
+        listening, so news waits until it's back on.</p>
       ${this.state.settings?.deckerMuted&&!Pm?C:v`<h4>What Decker is doing</h4>${this.deckerLegend()}`}
-      ${i("followOff")}
       ${this.transcriptBlock()}
       ${s("helpersDir",v`<p class="muted">Where Decker's helper works when it looks something up for you, such as where a project's
         folder is: it may read anything in your home folder but is told never to change anything. Made if missing.</p>`)}

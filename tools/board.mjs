@@ -44,14 +44,15 @@
 //   board message <agent> <text>                     message another agent (its key or name): its board next prints
 //        BOARD message from <your name> (<your key>): <text>. Refused if it's disconnected (not listening).
 //   board inbox [--wait S]                           the user's events since last read (long-polls)
-//   board register --name N [--color blue|green|purple|orange|pink|teal] [--project P]   → prints your key;
+//   board register --name N [--project P]   → prints your key (colours are the user's: projects have them);
 //        --project (optional) badges your cards with the project you're working in; --project "" clears it.
 //        Renaming yourself: run it again with the new --name (from the same Claude session, or with your current
 //        --agent); your cards and status move to the new name (prints the new key; use it from then on) and
 //        the old name is gone. One Claude session is one agent.
-//   board project <name> [--icon <file.svg|file.png>] [--dir <path>] | --clear   → the project's badge icon (any
+//   board project <name> [--icon <file.svg|file.png>] [--dir <path>] [--color <c>] | --clear   → the project's badge icon (any
 //        colours; only when the user asks: badges are icon-only, the name shows on hover) and its directory (where
-//        the board's New agent form starts agents for it; an agent's own directory fills it in when unset)
+//        the board's New agent form starts agents for it; an agent's own directory fills it in when unset), and its
+//        colour (blue|green|purple|orange|pink|teal; its agents wear it), again only when the user asks
 //        set BOARD_AGENT to it (or pass --agent) for everything else
 //   board serve | restart                             start the board server detached if it isn't running / restart it
 //        (restart lets Decker finish what it is saying or doing and save the rest first: the stop handshake)
@@ -196,7 +197,9 @@ page does: agents must never use them.
   board user message <agent> <text> [--card C]   a side question to an agent, off the card: it answers with
        board message decker, which the feed shows as decker-message
   board user rename <agent> <name>      rename an agent (its key or name); it's told, and its old key keeps working
-       for its session; prints the new key`;
+       for its session; prints the new key
+  board user color <agent> <color|none> give an agent its own colour (blue|green|purple|orange|pink|teal), or none:
+       it wears its project's`;
 const cardStatus = (c) => c.needs ? 'needs-you' : c.waiting ? 'waiting-on-agent' : c.working ? 'working' : c.dismissProposal ? 'done' : null;
 const fail = (msg) => { console.error(`board: ${msg}`); process.exit(1); };
 const errorOf = (e) => { try { return JSON.parse(e.message).error ?? e.message; } catch { return e.message; } };
@@ -286,6 +289,15 @@ async function userCommand(sub, rest, o) {
       const k = s.agents[want] ? want : Object.keys(s.agents).find((x) => s.agents[x].name.toLowerCase() === want);
       if (!k) fail(`no agent "${rest[0]}" on the board`);
       console.log((await post(`/api/user/renameAgent/${k}`, { name })).key);
+      return;
+    }
+    case 'color': case 'colour': {
+      const c = rest[1];
+      if (!rest[0] || !c) fail('board user color <agent> <blue|green|purple|orange|pink|teal|none>');
+      const s = await st(), want = rest[0].toLowerCase();
+      const k = s.agents[want] ? want : Object.keys(s.agents).find((x) => s.agents[x].name.toLowerCase() === want);
+      if (!k) fail(`no agent "${rest[0]}" on the board`);
+      console.log((await post(`/api/user/agentColor/${k}`, { color: c === 'none' ? null : c })).color ?? 'none');
       return;
     }
     case 'summarize': await post(`/api/user/summarize/${rest[0]}`, {}); return;
@@ -439,7 +451,7 @@ switch (cmd) {
     const home = os.homedir();
     const tilde = (d) => (d === home || d.startsWith(home + '/') ? '~' + d.slice(home.length) : d);
     for (const a of list) {
-      console.log(`${a.name} (${a.key})${a.you ? ' (you)' : ''}: ${a.color}, ${a.status}, ${a.openCards} open card${a.openCards === 1 ? '' : 's'}`);
+      console.log(`${a.name} (${a.key})${a.you ? ' (you)' : ''}: ${a.color ?? 'no colour'}, ${a.status}, ${a.openCards} open card${a.openCards === 1 ? '' : 's'}`);
       console.log(`  project ${a.project ?? '(none)'} · dir ${a.dir ? tilde(a.dir) : '(unknown)'} · session ${a.session ?? '(unknown)'}`);
     }
     break;
@@ -461,11 +473,11 @@ switch (cmd) {
   // A project's badge icon (coloured is fine): only when the user asks for one.
   case 'project': {
     const fs = await import('node:fs');
-    if (!rest[0] || !(o.icon || o.dir || o.clear)) { console.error('board project <name> [--icon <file.svg|file.png>] [--dir <path>] | --clear'); process.exit(2); }
+    if (!rest[0] || !(o.icon || o.dir || o.color || o.clear)) { console.error('board project <name> [--icon <file.svg|file.png>] [--dir <path>] [--color <c>] | --clear'); process.exit(2); }
     const f = o.icon && fs.readFileSync(o.icon);
     const dir = typeof o.dir === 'string' ? pathMod.resolve(o.dir.replace(/^~(?=\/|$)/, os.homedir())) : undefined;
     if (dir && !fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) { console.error(`board project: no such directory: ${dir}`); process.exit(2); }
-    await post('/api/agent/project', { name: rest[0], clear: !!o.clear, ...(dir ? { dir } : {}),
+    await post('/api/agent/project', { name: rest[0], clear: !!o.clear, ...(dir ? { dir } : {}), ...(typeof o.color === 'string' ? { color: o.color } : {}),
       ...(f ? (/\.svg$/i.test(o.icon) ? { svg: f.toString('utf8') } : { png: f.toString('base64') }) : {}) });
     break;
   }
@@ -477,9 +489,10 @@ switch (cmd) {
   }
   case 'register': {
     if (o.icon) console.error('board: --icon is ignored (agents have only names now; projects keep icons: board project --icon)');
+    if (o.color) console.error('board: --color is ignored (you wear your project\'s colour; only the user gives an agent its own)');
     // With --agent (or BOARD_AGENT) naming who you were, a new --name is a rename: your cards come along.
     // Refused (409) when another connected agent already has the name: the board's message says what to do.
-    const r = await post('/api/agent/register', { name: o.name, color: o.color, project: o.project, from: me() || undefined, session: process.env.CLAUDE_SESSION_ID || process.env.CLAUDE_CODE_SESSION_ID || undefined }).catch((e) => fail(errorOf(e)));
+    const r = await post('/api/agent/register', { name: o.name, project: o.project, from: me() || undefined, session: process.env.CLAUDE_SESSION_ID || process.env.CLAUDE_CODE_SESSION_ID || undefined }).catch((e) => fail(errorOf(e)));
     console.log(r.key);
     if (r.note) console.error(`board: ${r.note}`); // the user renamed you: registering under your old name keeps their name
     break;

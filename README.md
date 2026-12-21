@@ -20,8 +20,10 @@ things can be in flight at once without one long, tangled chat:
   under your mouse (a message, the body, the reply box), the part you clicked
   (held until you click outside the cards), or the reply box you're typing in.
   Everything else updates, re-sorts and animates around it.
-- Several Claude sessions can share one board, each with its own name and
-  colour, and optionally a project (with its own icon). There is one board per
+- Several Claude sessions can share one board, each with its own name, and
+  optionally a project (with its own icon and colour). An agent wears its
+  project's colour unless you give it one of its own (Colour… in its ⋯ menu in
+  the agent list; a project's ⋯ sets the project's). There is one board per
   computer: sessions from every project show up on it, and you can filter by
   project or agent.
 

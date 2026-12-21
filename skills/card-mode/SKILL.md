@@ -50,12 +50,11 @@ Use the name the user already knows you by:
   (`board cards` lists every card with its `agent`).
 
 ```bash
-board register --name <Name> --color blue|green|purple|orange|pink|teal [--project <project>]
+board register --name <Name> [--project <project>]
 board project <project> --icon <file.svg|file.png>   # only when the user asks you to set or change a project's icon
 ```
 
-(No `--agent` on this one: it prints your key — the name, lowercased.) Pick a colour no other agent on the
-board has.
+(No `--agent` on this one: it prints your key — the name, lowercased.)
 
 Then give the user the link `board url --agent <key>` prints. It carries the
 board's token (the board refuses everything without it, so other web pages

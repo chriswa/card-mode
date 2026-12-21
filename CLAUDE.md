@@ -225,9 +225,12 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   when adding behaviour worth debugging.
 - The headroom above the new-card box (half a window) lets a started card grow
   upward without leaving the screen; a fresh visit scrolls past it.
-- **No page colours**: every colour comes from an agent or a project. The
-  page's `--accent` is a neutral grey; `themeStyle` sets each card's
-  `--accent` to its agent's colour. One deliberate exception, at the owner's ask: Decker's state
+- **No page colours**: every colour comes from a project or an agent's explicit colour. Every project has one
+  (`state.projects[name].color`, a new one gets the least-used); an agent has one only when the user set it
+  (Colour… in its ⋯ menu, `/api/user/agentColor`; agents can't: register ignores `--color`), else it wears its
+  project's (`effectiveColor`; `/api/state` sends that as the agent's `color`, its own as `ownColor`); no project and
+  none of its own: neutral. The page's `--accent` is a neutral grey; `themeStyle` sets each card's `--accent` to its
+  agent's colour. One deliberate exception, at the owner's ask: Decker's state
   colours on its bullhorn (`--ds-*`).
 - **Card heights animate** (200ms) in our own rAF loop (`animateHeights`/`step`), not CSS,
   so `hold()` can re-correct the scroll lock every frame (your own scrolling mid-animation

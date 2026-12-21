@@ -116,7 +116,8 @@ async function tailnetForward() {
 
 // ---------- state ----------
 let state = load();
-// Agents: name and colour theme (no icons: only projects have those). Cards belong to one; older cards were Juniper's.
+// Agents: a name, and a colour only when the user gave it one (no icons: only projects have those). Cards belong to
+// one; older cards were Juniper's.
 state.agents ??= {};
 for (const a of Object.values(state.agents)) delete a.icon; // agents once had icons (~/.card-mode/icons/<key>.png, left alone)
 for (const c of state.cards) c.agent ??= 'juniper';
@@ -134,6 +135,52 @@ if (!state.pScale) {
     c.proposedPriority = null;
   }
   state.pScale = true;
+}
+// Colours (the page's THEMES): every project has one; an agent has one only when the user set it, else it wears its
+// project's (effectiveColor). Agents never choose: register ignores a colour.
+const COLORS = ['blue', 'green', 'purple', 'orange', 'pink', 'teal'];
+const isColor = (c) => COLORS.includes(c);
+// Every project known by name (its record, an agent's, a card's).
+const projectNames = () => new Set([...Object.keys(state.projects ?? {}), ...Object.values(state.agents).map((a) => a.project),
+  ...state.cards.map((c) => c.project)].filter((p) => typeof p === 'string' && p));
+// A new project's colour: the one fewest projects have (in palette order on a tie), so it differs where it can.
+function freshColor() {
+  const n = Object.fromEntries(COLORS.map((c) => [c, 0]));
+  for (const p of Object.values(state.projects ?? {})) if (isColor(p.color)) n[p.color]++;
+  return COLORS.reduce((best, c) => (n[c] < n[best] ? c : best));
+}
+// Gives every project a record and a colour (a new one, from an agent's or a card's --project, a spawn or Add
+// project, too). Returns whether it changed anything.
+function colorProjects() {
+  let dirty = false;
+  for (const name of projectNames()) {
+    if (isColor(state.projects?.[name]?.color)) continue;
+    state.projects ??= {};
+    state.projects[name] = { ...state.projects[name], name, color: freshColor() };
+    dirty = true;
+  }
+  return dirty;
+}
+const effectiveColor = (a) => (a ? (isColor(a.color) ? a.color : state.projects?.[a.project]?.color) : undefined);
+const migrated = []; // what the one-time colour move did, for events.log (note() comes later)
+// Once: agents used to pick their own colours. Each project takes its longest-standing agent's (the first on the board)
+// and that agent's is cleared to follow it; the project's other agents keep theirs as set by the user (unless it's
+// the same). Projects with no agents get a fresh colour (colorProjects).
+if (!state.projectColors) {
+  state.projects ??= {};
+  for (const name of projectNames()) {
+    if (isColor(state.projects[name]?.color)) continue;
+    const mine = Object.values(state.agents).filter((a) => a.project === name && isColor(a.color));
+    if (!mine.length) continue;
+    const color = mine[0].color;
+    state.projects[name] = { ...state.projects[name], name, color };
+    for (const a of mine) if (a.color === color) delete a.color;
+    migrated.push(`project ${name} takes ${mine[0].key}'s colour, ${color}${mine.length > 1 ? `; ${mine.filter((a) => a.color).map((a) => `${a.key} keeps ${a.color}`).join(', ')}` : ''}`);
+  }
+  for (const a of Object.values(state.agents)) if (a.color !== undefined && !a.project && !isColor(a.color)) delete a.color;
+  colorProjects();
+  state.projectColors = true;
+  migrated.push('agents now wear their project\'s colour unless the user gives them one');
 }
 function load() {
   try { return JSON.parse(fs.readFileSync(DATA, 'utf8')); }
@@ -156,7 +203,8 @@ function publicState() {
   const agents = state.agents;
   // The last 10 dismissed, newest first: shown collapsed at the bottom, revived by a reply.
   const dismissed = state.cards.filter((c) => c.dismissed).sort((a, b) => (b.dismissedAt ?? '').localeCompare(a.dismissedAt ?? '')).slice(0, 50);
-  const agentsOut = Object.fromEntries(Object.entries(agents).map(([k, a]) => [k, { ...a, status: agentStatus(k), lastSeen: new Date(liveOf(k).seen).toISOString(),
+  // color: the colour it wears (its own, else its project's; none: neutral); ownColor: its own, when the user set one.
+  const agentsOut = Object.fromEntries(Object.entries(agents).map(([k, a]) => [k, { ...a, color: effectiveColor(a), ...(isColor(a.color) ? { ownColor: a.color } : {}), status: agentStatus(k), lastSeen: new Date(liveOf(k).seen).toISOString(),
     ...((liveOf(k).context ?? a.context) !== undefined ? { context: liveOf(k).context ?? a.context } : {}),
     ...(liveOf(k).compact ? { compact: liveOf(k).compact.phase } : {}), ...(liveOf(k).compactError ? { compactError: liveOf(k).compactError.text } : {}),
     ...(asking(k) ? { asking: { tool: liveOf(k).asking.tool, ...(liveOf(k).asking.summary ? { summary: liveOf(k).asking.summary } : {}), since: new Date(liveOf(k).asking.since).toISOString() } } : {}) }]));
@@ -192,11 +240,13 @@ for (const f of ['app.js', 'index.html']) {
   });
 }
 function changed() {
+  colorProjects();
   save();
   drawIcons();
   broadcast();
 }
 function broadcast() {
+  if (colorProjects()) save(); // a project that just appeared (a spawn's, say) gets its colour before anyone sees it
   feedDiff();
   const data = `data: ${JSON.stringify(publicState())}\n\n`;
   for (const res of streams) res.write(data);
@@ -367,6 +417,7 @@ const localStamp = () => {
   return new Date(Date.now() + osOffset.min * 60000).toISOString().slice(0, 19).replace('T', ' ');
 };
 const note = (msg) => { try { fs.appendFileSync(EVENTS_LOG, `${localStamp()} ${msg}\n`); } catch {} };
+if (migrated.length) { for (const m of migrated) note(m); save(); }
 // The bug button shows only while the chosen agent is there: say whenever that changes, and why.
 let lastBug;
 function bugAvailability() {
@@ -1319,6 +1370,27 @@ const server = http.createServer(async (req, res) => {
         changed();
         return json(res, 200, { key, name });
       }
+      // Colours, only ever the user's: an agent's own (Colour… in its ⋯ menu, `board user color`; null: its project's
+      // again) and a project's (Colour… in the project's ⋯ menu).
+      if (parts[2] === 'agentColor') {
+        const k = resolveAgent(parts[3]);
+        if (!k || !Object.hasOwn(state.agents, k)) return json(res, 404, { error: 'unknown agent' });
+        if (b.color !== null && !isColor(b.color)) return json(res, 400, { error: `a colour is one of ${COLORS.join(', ')}, or null for its project's` });
+        if (b.color) state.agents[k].color = b.color; else delete state.agents[k].color;
+        note(`the user set ${k}'s colour to ${b.color ?? "its project's"}`);
+        changed();
+        return json(res, 200, { color: effectiveColor(state.agents[k]) ?? null });
+      }
+      if (parts[2] === 'projectColor') {
+        const name = decodeURIComponent(parts.slice(3).join('/'));
+        if (!projectNames().has(name)) return json(res, 404, { error: 'unknown project' });
+        if (!isColor(b.color)) return json(res, 400, { error: `a colour is one of ${COLORS.join(', ')}` });
+        state.projects ??= {};
+        state.projects[name] = { ...state.projects[name], name, color: b.color };
+        note(`the user set project ${name}'s colour to ${b.color}`);
+        changed();
+        return json(res, 200, {});
+      }
       // One of an agent's own settings (AGENT_SETTINGS), from its Settings… in the ⋯ menu.
       if (parts[2] === 'agentSettings') {
         const k = parts[3];
@@ -1539,13 +1611,16 @@ const server = http.createServer(async (req, res) => {
         return json(res, 409, { error: `${held.name} is already another agent's name on the board (a different Claude session, still connected). Choose another name: board agents lists every agent, in every project. (If you are ${held.name}, in a new session, register with --agent ${key}.)` });
       }
       // (An `icon` from an older client is ignored: agents have only names.)
+      let r;
       if (from) {
-        const r = moveAgent(from, key);
+        r = moveAgent(from, key);
         if (b.project === undefined && !project) project = r.old.project;
         note(`renamed agent ${from} to ${key}`);
       }
       const prev = state.agents[key];
-      state.agents[key] = { key, name: b.name, color: b.color || 'blue',
+      // A colour is the user's to give (/api/user/agentColor): one sent here is ignored; a set one is kept (a rename's too).
+      const ownColor = prev?.color ?? (from ? r.old.color : undefined);
+      state.agents[key] = { key, name: b.name, ...(isColor(ownColor) ? { color: ownColor } : {}),
         ...(project ? { project } : {}), ...(prev?.context ? { context: prev.context } : {}), ...(prev?.cwd ? { cwd: prev.cwd } : {}), ...((session ?? prev?.session) ? { session: session ?? prev.session } : {}), // a re-register without one keeps the known session (Fork needs it)
         // Its own settings: kept (a rename's too); a new agent takes Settings → New agents' defaults as they are now.
         ...(prev?.settings ? { settings: prev.settings } : prev || from ? {} : { settings: agentDefaults() }) };
@@ -1565,9 +1640,13 @@ const server = http.createServer(async (req, res) => {
       if (error) return json(res, 400, { error });
       // dir: the project's directory (absolute), where its + in the filter list starts agents.
       if (b.dir !== undefined && (typeof b.dir !== 'string' || !path.isAbsolute(b.dir))) return json(res, 400, { error: 'dir must be an absolute path' });
+      // color: the user asked for it (`board project --color`), as Colour… in the project's ⋯ menu.
+      if (b.color !== undefined && !isColor(b.color)) return json(res, 400, { error: `a colour is one of ${COLORS.join(', ')}` });
       state.projects ??= {};
-      if (b.clear) delete state.projects[name];
-      else state.projects[name] = { ...state.projects[name], name, ...(icon ? { icon } : {}), ...(b.dir ? { dir: path.resolve(b.dir) } : {}) };
+      const color = b.color ?? state.projects[name]?.color;
+      if (b.clear) state.projects[name] = { name, ...(color ? { color } : {}) }; // its colour stays (its agents wear it)
+      else state.projects[name] = { ...state.projects[name], name, ...(icon ? { icon } : {}), ...(b.dir ? { dir: path.resolve(b.dir) } : {}), ...(color ? { color } : {}) };
+      if (b.color) note(`project ${name}'s colour = ${b.color} (board project)`);
       changed();
       return json(res, 200, {});
     }
@@ -1639,7 +1718,7 @@ const server = http.createServer(async (req, res) => {
     // Which agent a Claude session is (`session`, its CLAUDE_SESSION_ID, which `board register` sends), or an agent
     // by key: { agent: { key, name, color, project?, session?, status } } or { agent: null }. The hooks module asks
     // when a session it doesn't know as an agent is resumed, in case it registered before the module kept notes.
-    const agentOut = (k) => ({ key: k, name: state.agents[k].name, color: state.agents[k].color,
+    const agentOut = (k) => ({ key: k, name: state.agents[k].name, color: effectiveColor(state.agents[k]),
       ...(state.agents[k].project ? { project: state.agents[k].project } : {}), ...(state.agents[k].session ? { session: state.agents[k].session } : {}), status: agentStatus(k) });
     const bySession = (s) => (s ? Object.keys(state.agents).find((k) => state.agents[k].session === s) : undefined);
     if (url.pathname === '/api/agent/whois' && req.method === 'GET') {
@@ -1696,7 +1775,7 @@ const server = http.createServer(async (req, res) => {
       if (!k) {
         const key = typeof b.agent === 'string' ? b.agent.toLowerCase().replace(/[^a-z0-9-]/g, '') : '';
         if (!key || !b.name) return json(res, 404, { error: 'unknown agent' });
-        state.agents[key] = { key, name: String(b.name), color: b.color ? String(b.color) : 'blue',
+        state.agents[key] = { key, name: String(b.name), // (no colour: the one it sends is only what it wore)
           ...(b.project ? { project: String(b.project) } : {}), settings: agentDefaults() };
         k = key; recreated = true;
       }

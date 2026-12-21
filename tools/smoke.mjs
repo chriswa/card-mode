@@ -406,7 +406,7 @@ try {
     { env: { ...env, BOARD_AGENT: '', CLAUDE_SESSION_ID: session, CLAUDE_CODE_SESSION_ID: '' }, encoding: 'utf8' }).trim();
   ok(reg('Rowan', 'orange', 'sess-rowan') === 'rowan', 'register Rowan from a session');
   const whois = async (q) => (await (await fetch(`${base}/api/agent/whois?${q}`, authed())).json()).agent;
-  ok((await whois('session=sess-rowan'))?.key === 'rowan' && (await whois('session=sess-rowan')).color === 'orange', 'whois finds the agent by its session');
+  ok((await whois('session=sess-rowan'))?.key === 'rowan' && !('color' in (await whois('session=sess-rowan'))), 'whois finds the agent by its session (no colour: no project, and register ignores one)');
   ok((await whois('session=nobody')) === null, '…and nobody for a session that never registered');
   board('rowan', 'leave');
   const back = await (await post('/api/agent/resume', { session: 'sess-rowan', agent: 'rowan' })).json();
@@ -417,14 +417,14 @@ try {
     { env: { ...env, BOARD_AGENT: agent, CLAUDE_SESSION_ID: session, CLAUDE_CODE_SESSION_ID: '' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(); } catch (e) { return `ERR ${e.stderr}`; } };
   const taken = regAs('Rowan', 'sess-intruder');
   ok(taken.startsWith('ERR board: Rowan is already another agent') && taken.includes('board agents'), "another session can't take a connected agent's name (409, told to pick another)");
-  ok((await state()).agents.rowan.session === 'sess-rowan' && (await state()).agents.rowan.color === 'orange', '…and the agent is untouched');
+  ok((await state()).agents.rowan.session === 'sess-rowan' && (await state()).agents.rowan.color === undefined, '…and the agent is untouched');
   ok(regAs('Rowan', 'sess-rowan') === 'rowan', '…its own session registers again as before');
   ok(regAs('Rowan', 'sess-rowan2', 'rowan') === 'rowan' && (await state()).agents.rowan.session === 'sess-rowan2', '…and with --agent rowan, a new session of it takes its name back');
   board('rowan', 'leave');
   ok(regAs('Rowan', 'sess-rowan') === 'rowan', "a disconnected agent's name is free to take");
   await post('/api/agent/resume', { session: 'sess-gone', agent: 'sage', name: 'Sage', color: 'pink', project: 'demo' });
   const sage = (await state()).agents.sage;
-  ok(sage?.name === 'Sage' && sage.color === 'pink' && sage.project === 'demo' && sage.session === 'sess-gone', 'resume brings a forgotten agent back under its name, colour and project');
+  ok(sage?.name === 'Sage' && sage.color === (await state()).projects.demo.color && !sage.ownColor && sage.project === 'demo' && sage.session === 'sess-gone', "resume brings a forgotten agent back under its name and project (wearing the project's colour)");
   ok((await post('/api/agent/resume', { session: 'x', agent: 'ghost' })).status === 404, '…but not one it knows nothing about');
 
   // The user renames an agent (/api/user/renameAgent, board user rename): everything moves; the agent isn't asked,
@@ -614,8 +614,8 @@ console.log('started fake');
   board('carl', 'create', '--kind', 'update', '--title', 'Carl again', '--needs-you', 'Look?'); // an open card: not forgotten on leaving
   board('carl', 'leave');
   const listed = String(board('alice', 'agents'));
-  ok(listed.includes('Alice (alice) (you): green') && !listed.includes('Bob (bob) (you)'), 'board agents lists everyone, marking you');
-  ok(listed.includes('dir ~/card-mode-smoke-bob') && listed.includes('session sess-cora') && /Carl \(carl\): \w+, disconnected/.test(listed), '…with directory (~), session and status');
+  ok(listed.includes('Alice (alice) (you): no colour') && !listed.includes('Bob (bob) (you)'), 'board agents lists everyone, marking you');
+  ok(listed.includes('dir ~/card-mode-smoke-bob') && listed.includes('session sess-cora') && /Carl \(carl\): [\w ]+, disconnected/.test(listed), '…with directory (~), session and status');
   const asJson = JSON.parse(board('alice', 'agents', '--json'));
   const coraJ = asJson.find((a) => a.key === 'cora');
   ok(coraJ?.dir === path.join(projDir, 'beta') && coraJ.project === 'gamma' && coraJ.openCards === 0 && asJson.find((a) => a.key === 'alice')?.you === true, '…and as JSON with --json');
@@ -794,6 +794,76 @@ console.log('started fake');
     s2.kill();
     await new Promise((r) => setTimeout(r, 300));
     fs.rmSync(D2, { recursive: true, force: true });
+  }
+}
+// Colours, on a board of its own seeded like one from before projects had colours (agents picked their own):
+// each project takes its first agent's colour, which then follows it; a second agent keeps its own; a project with
+// no agents gets one no other project has. Agents never set colours (register ignores one); the user does.
+{
+  const D3 = fs.mkdtempSync(path.join(os.tmpdir(), 'card-mode-smoke-colours-'));
+  fs.writeFileSync(path.join(D3, 'config.json'), JSON.stringify({ deckerMuted: true }));
+  const ag = (key, name, color, project) => [key, { key, name, color, project }];
+  fs.writeFileSync(path.join(D3, 'board.json'), JSON.stringify({ seq: 1, cards: [], inbox: [], order: [], pScale: true, agents: Object.fromEntries([
+    ag('central', 'Central', 'pink', 'vibagame'), ag('iris', 'Iris', 'purple', 'vibagame'), ag('tamsin', 'Tamsin', 'teal', 'opProxy'),
+    ag('wren', 'Wren', 'orange', 'card-mode'), ag('felix', 'Felix', 'pink', 'voiceop'), ag('raiden', 'Raiden', 'blue', 'earwig'), ag('rowan', 'Rowan', 'green', 'research')]),
+  projects: Object.fromEntries(['card-mode', 'earwig', 'vibagame', 'laptop', 'voiceop', 'opProxy', 'research'].map((n) => [n, { name: n }])) }));
+  const env3 = { ...env, BOARD_PORT: '48294', BOARD_DATA: D3 };
+  const b3 = 'http://127.0.0.1:48294', t3 = () => fs.readFileSync(path.join(D3, 'token'), 'utf8').trim();
+  const st3 = async () => (await fetch(b3 + '/api/state', { headers: { 'x-card-mode-token': t3() } })).json();
+  const post3 = (p, b) => fetch(b3 + p, { method: 'POST', headers: { 'content-type': 'application/json', 'x-card-mode-token': t3() }, body: JSON.stringify(b) });
+  const cli3 = (...args) => { try { return execFileSync(process.execPath, [path.join(ROOT, 'tools/board.mjs'), ...args], { env: { ...env3, BOARD_AGENT: '' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(); } catch (e) { return { failed: true, err: String(e.stderr) }; } };
+  const start3 = async () => { const s = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], { env: env3, stdio: 'ignore' });
+    for (let i = 0; i < 50; i++) { try { await fetch(b3 + '/'); break; } catch { await new Promise((r) => setTimeout(r, 100)); } } return s; };
+  let s3 = await start3();
+  try {
+    const s = await st3(), disk = () => JSON.parse(fs.readFileSync(path.join(D3, 'board.json'), 'utf8'));
+    const pc = Object.fromEntries(Object.entries(s.projects).map(([k, p]) => [k, p.color]));
+    ok(pc.vibagame === 'pink' && pc.opProxy === 'teal' && pc['card-mode'] === 'orange' && pc.voiceop === 'pink' && pc.earwig === 'blue' && pc.research === 'green',
+      `each project takes its first agent's colour (${JSON.stringify(pc)})`);
+    ok(pc.laptop === 'purple', `…and a project with no agents one no other project has (${pc.laptop})`);
+    const own = Object.fromEntries(Object.entries(disk().agents).filter(([, a]) => a.color).map(([k, a]) => [k, a.color]));
+    ok(JSON.stringify(own) === '{"iris":"purple"}', `only Iris keeps a colour of her own; the rest follow their projects (${JSON.stringify(own)})`);
+    ok(s.agents.central.color === 'pink' && !('ownColor' in s.agents.central) && s.agents.iris.color === 'purple' && s.agents.iris.ownColor === 'purple' && s.agents.wren.color === 'orange',
+      'the page gets the colour each agent wears (ownColor only when it has its own)');
+    ok(/project vibagame takes central's colour, pink; iris keeps purple/.test(fs.readFileSync(path.join(D3, 'events.log'), 'utf8')), 'the move is noted in events.log');
+    s3.kill(); await new Promise((r) => setTimeout(r, 300));
+    const before = fs.readFileSync(path.join(D3, 'board.json'), 'utf8');
+    s3 = await start3();
+    ok(fs.readFileSync(path.join(D3, 'board.json'), 'utf8') === before && (await st3()).agents.iris.ownColor === 'purple', 'a restart changes nothing (it happens once)');
+
+    // Register: a colour sent is ignored (the CLI says so); a new project gets one of the colours fewest projects have.
+    const r = execFileSync(process.execPath, [path.join(ROOT, 'tools/board.mjs'), 'register', '--name', 'Nell', '--color', 'blue', '--project', 'fresh'],
+      { env: { ...env3, BOARD_AGENT: '' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    const s2 = await st3();
+    ok(r.trim() === 'nell' && !('color' in disk().agents.nell) && !s2.agents.nell.ownColor, 'register ignores --color');
+    const others = Object.values(s2.projects).filter((p) => p.name !== 'fresh'), uses = (c) => others.filter((p) => p.color === c).length;
+    ok(s2.projects.fresh?.color && uses(s2.projects.fresh.color) === Math.min(...['blue', 'green', 'purple', 'orange', 'pink', 'teal'].map(uses)),
+      `a new project gets a colour as few other projects have as any (${s2.projects.fresh?.color})`);
+    ok(s2.agents.nell.color === s2.projects.fresh.color, '…which its agent wears');
+    await post3('/api/agent/register', { name: 'Iris', color: 'green', project: 'vibagame' });
+    ok((await st3()).agents.iris.color === 'purple', "an agent registering again with a colour can't change its own");
+
+    // The user's colours: an agent's own (null: its project's again), a project's.
+    ok((await post3('/api/user/agentColor/central', { color: 'red' })).status === 400 && (await post3('/api/user/agentColor/nobody', { color: 'blue' })).status === 404, 'agentColor refuses a colour not in the palette, or an unknown agent');
+    ok((await post3('/api/user/agentColor/central', { color: 'teal' })).status === 200 && (await st3()).agents.central.ownColor === 'teal', 'the user gives Central a colour of its own');
+    ok((await post3('/api/user/agentColor/central', { color: null })).status === 200 && (await st3()).agents.central.color === 'pink' && !disk().agents.central.color, '…and takes it back: the project\'s again');
+    ok(cli3('user', 'color', 'Rowan', 'orange') === 'orange' && (await st3()).agents.rowan.ownColor === 'orange', 'board user color sets one');
+    ok(cli3('user', 'color', 'rowan', 'none') === 'green' && !(await st3()).agents.rowan.ownColor, '…and none clears it (prints what it wears)');
+    ok((await post3('/api/user/projectColor/vibagame', { color: 'blue' })).status === 200, 'the user sets a project\'s colour');
+    { const x = await st3(); ok(x.projects.vibagame.color === 'blue' && x.agents.central.color === 'blue' && x.agents.iris.color === 'purple', '…its agents follow, except one with its own'); }
+    ok((await post3('/api/user/projectColor/nowhere', { color: 'blue' })).status === 404 && (await post3('/api/user/projectColor/vibagame', { color: 'grey' })).status === 400, 'projectColor refuses an unknown project or colour');
+    ok(cli3('project', 'laptop', '--color', 'teal') === '' && (await st3()).projects.laptop.color === 'teal', 'board project --color sets one');
+    ok(typeof cli3('project', 'laptop', '--color', 'mauve') === 'object', '…but not one outside the palette');
+
+    // Renames keep an agent's own colour: the user's (renameAgent) and its own (register --name with --agent).
+    await post3('/api/user/renameAgent/iris', { name: 'Irene' });
+    ok((await st3()).agents.irene.ownColor === 'purple', 'a rename by the user keeps its own colour');
+    execFileSync(process.execPath, [path.join(ROOT, 'tools/board.mjs'), 'register', '--name', 'Ivy'], { env: { ...env3, BOARD_AGENT: 'irene' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    ok((await st3()).agents.ivy?.ownColor === 'purple', '…and so does renaming itself');
+  } finally {
+    s3.kill();
+    await new Promise((r) => setTimeout(r, 300));
+    fs.rmSync(D3, { recursive: true, force: true });
   }
 }
 console.log(failures ? `${failures} failed` : 'all passed');

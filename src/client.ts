@@ -23,7 +23,9 @@ type Card = {
   iconFor?: string; // the title the stamp was drawn for
   icon?: string; // the card's stamp: an SVG Claude drew from the title (setting cardIcons)
 };
-type Agent = { key: string; name: string; color: string; project?: string;
+// color: the colour it wears (its own, else its project's; none: the page's neutral grey); ownColor: its own, which only
+// the user sets (Colour… in its ⋯ menu).
+type Agent = { key: string; name: string; color?: string; ownColor?: string; project?: string;
   status?: 'connected' | 'disconnected' | 'unresponsive' | 'asking'; lastSeen?: string;
   asking?: { tool: string; summary?: string; since: string }; // its terminal is waiting for you on a prompt (status 'asking')
   context?: number; // tokens in its session's context window, as its hooks module last reported
@@ -42,7 +44,7 @@ type Settings = { settings: { key: string; label: string; restart: boolean; kind
   platform: string; connect: { lan: boolean; port?: number; urls: string[]; forward?: boolean | null; tailscaleControl?: string | null } | null };
 type Page = 'agents' | 'cards' | 'dismissed'; // phone width: the pages you swipe between, left to right
 type State = { cards: Card[]; order: string[]; dismissed?: Card[]; agents?: Record<string, Agent>;
-  projects?: Record<string, { name: string; icon?: string; dir?: string }>; home?: string;
+  projects?: Record<string, { name: string; icon?: string; dir?: string; color?: string }>; home?: string;
   settings?: { cardIcons: boolean; teeth?: boolean; bugAgent?: string | null; deckerMuted?: boolean; followOff?: boolean }; stamping?: string[]; projectIcons?: string[]; // projects whose icon an agent is drawing
   deckerAway?: string | null; // why Decker can't be heard (it's allowed but away, starting or stopped), else null
   deckerState?: DeckerState; // what Decker is doing (server.mjs deckerState, decker.mjs state()): its bullhorn's colour
@@ -60,7 +62,8 @@ function byOrder<T>(list: T[], key: (t: T) => string, saved: string[] | undefine
   return [...known, ...list.filter((t) => !at.has(key(t)))];
 }
 
-// Each agent's colour theme: its messages' background, and its card outlines.
+// The colour themes (server.mjs COLORS): every project has one, and an agent wears its project's unless the user gave it
+// its own. A theme is its messages' background, and its card outlines.
 const THEMES: Record<string, { bg: string; line: string }> = {
   blue: { bg: 'light-dark(#e3e9f3, #26303f)', line: '#5b8ff0' },
   green: { bg: 'light-dark(#e2efe4, #233528)', line: '#4fae6a' },
@@ -69,9 +72,16 @@ const THEMES: Record<string, { bg: string; line: string }> = {
   pink: { bg: 'light-dark(#f5e3ec, #3b2632)', line: '#e06aa0' },
   teal: { bg: 'light-dark(#ddf0ef, #20363a)', line: '#3fb0aa' },
 };
-const theme = (a?: Agent) => THEMES[a?.color ?? 'blue'] ?? THEMES.blue;
+const COLOR_NAMES = Object.keys(THEMES);
 // The page has no colours of its own (its --accent is a neutral grey): inside a card, its agent's colour is the accent.
-const themeStyle = (a?: Agent) => (a ? `--agent-bg: ${theme(a).bg}; --agent-line: ${theme(a).line}; --card-tint: ${theme(a).bg}; --accent: ${theme(a).line}; --on-accent: #fff;` : '');
+// An agent with no colour (no project, and none of its own) is drawn in the page's neutral greys, set outright so it
+// doesn't inherit the colour of whatever it sits in.
+const themeStyle = (a?: Agent) => {
+  if (!a) return '';
+  const t = a.color ? THEMES[a.color] : undefined;
+  return t ? `--agent-bg: ${t.bg}; --agent-line: ${t.line}; --card-tint: ${t.bg}; --accent: ${t.line}; --on-accent: #fff;`
+    : '--agent-bg: var(--chip); --agent-line: var(--line); --card-tint: var(--card); --accent: light-dark(#55555a, #b4b4ba); --on-accent: light-dark(#fff, #161618);';
+};
 // The focus teeth (12px each) beside the part of the card the user is on: a section inside it (a
 // message, the body, the reply box…) or the whole card. As many whole teeth as fit that part's
 // height, at least one, centred on it.
@@ -606,7 +616,7 @@ function fit(ta: HTMLTextAreaElement) {
 }
 
 class TopicBoard extends LitElement {
-  static properties = { state: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, confirmCompact: { state: true }, confirmKill: { state: true }, agentSettingsFor: { state: true }, renameForm: { state: true }, reorder: { state: true }, agentMenu: { state: true }, spawnForm: { state: true }, addProject: { state: true }, quickSpawning: { state: true }, qrShown: { state: true }, undim: { state: true }, locked: { state: true }, settingsOpen: { state: true }, transcriptOpen: { state: true }, transcript: { state: true }, agentsOpen: { state: true }, peek: { state: true } };
+  static properties = { state: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, confirmCompact: { state: true }, confirmKill: { state: true }, agentSettingsFor: { state: true }, colorFor: { state: true }, renameForm: { state: true }, reorder: { state: true }, agentMenu: { state: true }, spawnForm: { state: true }, addProject: { state: true }, quickSpawning: { state: true }, qrShown: { state: true }, undim: { state: true }, locked: { state: true }, settingsOpen: { state: true }, transcriptOpen: { state: true }, transcript: { state: true }, agentsOpen: { state: true }, peek: { state: true } };
   // `declare`, not initialized fields: a class field would shadow Lit's reactive accessor.
   declare state: State;
   declare shown: Map<string, number>; // how many folded messages each card is showing
@@ -759,7 +769,7 @@ class TopicBoard extends LitElement {
     addEventListener('scroll', unmenu, { passive: true });
     addEventListener('resize', unmenu, { passive: true });
     root.addEventListener('focusin', outside);
-    addEventListener('keydown', (e) => { if (e.key === 'Escape') { this.pickerOpen = false; this.confirmDelete = null; this.confirmCompact = null; this.confirmKill = null; this.agentSettingsFor = null; if (!this.renameForm?.busy) this.renameForm = null; this.agentMenu = null; if (!this.spawnForm?.busy) this.spawnForm = null; if (!this.addProject?.busy) this.addProject = null; } });
+    addEventListener('keydown', (e) => { if (e.key === 'Escape') { this.pickerOpen = false; this.confirmDelete = null; this.confirmCompact = null; this.confirmKill = null; this.agentSettingsFor = null; this.colorFor = null; if (!this.renameForm?.busy) this.renameForm = null; this.agentMenu = null; if (!this.spawnForm?.busy) this.spawnForm = null; if (!this.addProject?.busy) this.addProject = null; } });
     // The general rule: with nothing locked or being typed in, the hold follows the pointer. Cards and
     // sections do that through hovering; a closing gap (a dismissed card's ghost) has no hover of its own,
     // so moving over it re-aims the hold at the gap's point under the pointer, and moving off it hands the
@@ -1418,6 +1428,7 @@ class TopicBoard extends LitElement {
       ${this.compactModal()}
       ${this.killModal()}
       ${this.agentSettingsModal()}
+      ${this.colorModal()}
       ${this.renameModal()}
       ${this.agentMenuView()}
       ${this.spawnModal()}
@@ -1875,18 +1886,27 @@ class TopicBoard extends LitElement {
   // An agent row's ⋯ menu (the filter list): compact, fork, copy the terminal command (desktop), kill (only agents the
   // board started). Fixed, beside the button, above it when there's no room below; a click outside, Escape, scrolling
   // or picking an item closes it.
-  declare agentMenu: { key: string; right: number; top?: number; bottom?: number } | null;
-  toggleAgentMenu(key: string, btn: HTMLElement) {
-    if (this.agentMenu?.key === key) { this.agentMenu = null; return; }
+  // A project's ⋯ (its row in the filter list) opens the same kind of menu: `project` is then its name, in `key`.
+  declare agentMenu: { key: string; project?: boolean; right: number; top?: number; bottom?: number } | null;
+  toggleAgentMenu(key: string, btn: HTMLElement, project = false) {
+    if (this.agentMenu?.key === key && !!this.agentMenu.project === project) { this.agentMenu = null; return; }
     const r = btn.getBoundingClientRect();
     const below = r.bottom + 190 < innerHeight;
-    this.agentMenu = { key, right: Math.max(8, innerWidth - r.right), ...(below ? { top: r.bottom + 4 } : { bottom: innerHeight - r.top + 4 }) };
-    rec('agent-menu', { agent: key });
+    this.agentMenu = { key, ...(project ? { project } : {}), right: Math.max(8, innerWidth - r.right), ...(below ? { top: r.bottom + 4 } : { bottom: innerHeight - r.top + 4 }) };
+    rec('agent-menu', project ? { project: key } : { agent: key });
   }
   agentMenuView() {
-    const m = this.agentMenu, a = this.state.agents?.[m?.key ?? ''];
-    if (!m || !a) return nothing;
+    const m = this.agentMenu;
     const close = () => { this.agentMenu = null; };
+    const place = m ? `right:${m.right}px;${m.top !== undefined ? `top:${m.top}px` : `bottom:${m.bottom}px`}` : '';
+    if (m?.project) {
+      const p = m.key, color = this.state.projects?.[p]?.color;
+      return html`<ul class="agent-menu" role="menu" aria-label=${p} style=${place}>
+        <li role="menuitem" @click=${() => { close(); rec('agent-menu', { project: p, pick: 'palette' }); this.colorFor = { project: p }; }}><span class="msym">palette</span>Colour…${this.swatch(color)}</li>
+      </ul>`;
+    }
+    const a = this.state.agents?.[m?.key ?? ''];
+    if (!m || !a) return nothing;
     const gone = a.status === 'disconnected';
     const forkWhy = !a.session ? `Its Claude session id isn't known`
       : !(a.cwd ?? this.state.projects?.[a.project ?? '']?.dir) ? `Its directory isn't known yet` : null;
@@ -1895,15 +1915,53 @@ class TopicBoard extends LitElement {
         act: () => { this.confirmCompact = a.key; } },
       { icon: 'fork_right', label: 'Fork…', why: forkWhy, act: () => this.openSpawn(a.key) },
       { icon: 'edit', label: 'Rename…', why: null, act: () => this.openRename(a.key) },
+      { icon: 'palette', label: 'Colour…', why: null, act: () => { this.colorFor = { agent: a.key }; } },
       { icon: 'tune', label: 'Settings…', why: null, act: () => { this.agentSettingsFor = a.key; } },
       ...(a.attach && desktop() ? [{ icon: 'terminal', label: 'Copy terminal command', why: null,
         act: () => void navigator.clipboard.writeText(a.attach!).then(() => toast(`Copied: ${a.attach}`), () => toast(a.attach!)) }] : []),
       ...(a.owned ? [{ icon: 'power_settings_new', label: 'Kill…', why: null, act: () => { this.confirmKill = a.key; } }] : []),
     ];
-    return html`<ul class="agent-menu" role="menu" aria-label=${`${a.name}`} style=${`right:${m.right}px;${m.top !== undefined ? `top:${m.top}px` : `bottom:${m.bottom}px`}`}>
+    return html`<ul class="agent-menu" role="menu" aria-label=${`${a.name}`} style=${place}>
       ${items.map((it) => html`<li role="menuitem" aria-disabled=${!!it.why} class=${it.why ? 'off' : ''} data-tip=${it.why ?? nothing}
-        @click=${() => { if (it.why) return; close(); rec('agent-menu', { agent: a.key, pick: it.icon }); it.act(); }}><span class="msym">${it.icon}</span>${it.label}</li>`)}
+        @click=${() => { if (it.why) return; close(); rec('agent-menu', { agent: a.key, pick: it.icon }); it.act(); }}><span class="msym">${it.icon}</span>${it.label}${it.icon === 'palette' ? this.swatch(a.color) : nothing}</li>`)}
     </ul>`;
+  }
+  // A colour as a small dot (none: an empty ring, the page's neutral).
+  swatch(color?: string) {
+    const t = color ? THEMES[color] : undefined;
+    return html`<span class="swatch ${t ? '' : 'none'}" style=${t ? `--sw: ${t.line}` : ''}></span>`;
+  }
+  // Colour… (an agent's or a project's ⋯ menu): the palette, saved on a click. An agent can also go back to its
+  // project's colour (its own cleared); a project always has one.
+  declare colorFor: { agent?: string; project?: string } | null;
+  colorModal() {
+    const f = this.colorFor;
+    if (!f) return nothing;
+    const close = () => { this.colorFor = null; };
+    const a = f.agent ? this.state.agents?.[f.agent] : undefined;
+    if (f.agent ? !a : !f.project) { queueMicrotask(close); return nothing; }
+    const projectColor = (a ? this.state.projects?.[a.project ?? '']?.color : undefined);
+    const current = a ? a.ownColor ?? null : this.state.projects?.[f.project!]?.color ?? null;
+    const pick = async (color: string | null) => {
+      close();
+      rec('color', { ...f, color });
+      const r = a ? await post(`/api/user/agentColor/${a.key}`, { color }) : await post(`/api/user/projectColor/${encodeURIComponent(f.project!)}`, { color });
+      if (!r.ok) toast(String((await r.json().catch(() => ({}))).error ?? "Couldn't save the colour"), 8000);
+    };
+    const name = (c: string) => c[0].toUpperCase() + c.slice(1);
+    return html`<div class="modal-back" @click=${close}>
+      <div class="modal color-modal" role="dialog" aria-modal="true" aria-label=${a ? `${a.name}'s colour` : `${f.project}'s colour`} @click=${(e: Event) => e.stopPropagation()}>
+        <h3>${a ? `${a.name}'s colour` : html`${this.projectMark(f.project)}${f.project}'s colour`}</h3>
+        <div class="swatches" role="radiogroup">
+          ${COLOR_NAMES.map((c) => html`<button class="swatch-btn ${current === c ? 'on' : ''}" role="radio" aria-checked=${current === c} aria-label=${name(c)}
+            data-tip=${name(c)} style=${`--sw: ${THEMES[c].line}; --sw-bg: ${THEMES[c].bg}`} @click=${() => void pick(c)}></button>`)}
+        </div>
+        ${a ? html`<button class="chip project-color ${current === null ? 'on' : ''}" role="radio" aria-checked=${current === null} @click=${() => void pick(null)}>
+          ${this.swatch(projectColor)}${a.project ? `${a.project}'s colour` : 'No colour (it has no project)'}</button>` : nothing}
+        <p class="muted">${a ? (a.project ? `Without a colour of its own, ${a.name} wears its project's.` : `${a.name} has no project, so without a colour of its own it's grey.`)
+          : `Its agents wear it, except any given a colour of their own.`}</p>
+        <div class="modal-buttons"><button class="quiet-pill" @click=${close}>Close</button></div>
+      </div></div>`;
   }
   // Per-agent settings (the server's AGENT_SETTINGS, every entry): rows of choice chips with their help. The same
   // rows serve an agent's Settings… (its own values) and Settings → New agents (the defaults).
@@ -2988,6 +3046,10 @@ class TopicBoard extends LitElement {
       data-tip=${this.state.projects?.[p]?.dir ? this.tilde(this.state.projects[p].dir) : nothing}
       @click=${() => (this.projectFilter === p && !this.agentFilter ? set(null, null) : set(p, null))}>${this.projectMark(p)}<span class="chip-name">${p}</span></button>`;
     const projectItem = (p: string) => html`<span class="agent-item project-item">${projectChip(p)}${projectNew(p)}</span>`;
+    // The project row's ⋯ (Colour…), shown while the mouse is over the row, like an agent's.
+    const projectMore = (p: string) => html`<span class="row-end"><button class="more-act ${this.agentMenu?.project && this.agentMenu.key === p ? 'open' : ''}"
+      aria-label=${`More for ${p}`} aria-haspopup="menu" aria-expanded=${!!this.agentMenu?.project && this.agentMenu.key === p} data-tip="Colour…"
+      @click=${(e: Event) => this.toggleAgentMenu(p, e.currentTarget as HTMLElement, true)}><span class="msym slot-dots">more_horiz</span></button></span>`;
     // Reorder mode: the bare chips (nothing to click, no buttons or marks), each row with a grip at its end.
     const grip = (what: string) => html`<span class="grip" aria-label=${`Drag to move ${what}`}><span class="msym">drag_handle</span></span>`;
     const projectRow = (p: string) => html`<div class="pgroup-head"><span class="chip">${this.projectMark(p)}<span class="chip-name">${p}</span></span>${grip(p)}</div>`;
@@ -3006,13 +3068,13 @@ class TopicBoard extends LitElement {
     const order = this.state.filterOrder;
     const agentsIn = (p: string | null) => byOrder(agents.filter((a) => (a.project ?? null) === p), (a) => a.key,
       order && Object.hasOwn(order.agents, p ?? '') ? order.agents[p ?? ''] : undefined);
-    return { projects: byOrder([...names].sort(), (p) => p, order?.projects), agents, agentsIn, loose: agentsIn(null), starting, startingChip, agentChip, agentEnd, projectChip, projectItem, allChip, projectRow, agentRow };
+    return { projects: byOrder([...names].sort(), (p) => p, order?.projects), agents, agentsIn, loose: agentsIn(null), starting, startingChip, agentChip, agentEnd, projectChip, projectItem, projectMore, allChip, projectRow, agentRow };
   }
   // The filter as a list: "All projects", then each project on its own line with its agents one per line
   // indented below it; agents without a project under "No project". Desktop: in the sidebar, always shown.
   // Phone width: the Agents screen (screen = true), where there's room to say an agent is gone or not answering.
   sideFilters(screen = false) {
-    const { projects, agentsIn, loose, starting, startingChip, agentChip, agentEnd, projectItem, allChip, projectRow, agentRow } = this.filterModel();
+    const { projects, agentsIn, loose, starting, startingChip, agentChip, agentEnd, projectItem, projectMore, allChip, projectRow, agentRow } = this.filterModel();
     const re = this.reorder;
     // Each agent on its own line under its project, joined to it by a drawn tree line (down the indent, then across);
     // agents still starting after them. In reorder mode each project (with its agents) and each agent drags into place
@@ -3026,7 +3088,7 @@ class TopicBoard extends LitElement {
       data-tip=${re ? 'Done' : 'Reorder'} @click=${() => this.setReorder(!re)}><span class="msym">${re ? 'check' : 'swap_vert'}</span></button>`;
     return html`<nav class="side-filters ${re ? 'reordering' : ''}" @pointerdown=${(e: PointerEvent) => this.filterDown(e)} @dragstart=${(e: Event) => e.preventDefault()}>
       <div class="all-row">${allChip}${toggle}</div>
-      ${repeat(projects, (p) => p, (p) => html`<div class="pgroup" data-key=${p}>${re ? projectRow(p) : projectItem(p)}${agentLines(p, agentsIn(p), starting.filter((s) => s.project === p))}</div>`)}
+      ${repeat(projects, (p) => p, (p) => html`<div class="pgroup" data-key=${p}>${re ? projectRow(p) : html`<div class="pgroup-line">${projectItem(p)}${only ? nothing : projectMore(p)}</div>`}${agentLines(p, agentsIn(p), starting.filter((s) => s.project === p))}</div>`)}
       ${(loose.length || looseStarting.length) && !only ? html`<div class="pgroup loose"><span class="filter-none">No project</span>${agentLines('', loose, looseStarting)}</div>` : nothing}
       ${only || re ? nothing : html`<button class="chip add-project" @click=${() => this.openAddProject()}><span class="msym">add</span>Add project</button>`}
     </nav>`;
@@ -3405,7 +3467,8 @@ class TopicBoard extends LitElement {
     .more-act.open .slot-ctx { visibility: hidden; }
     @media (hover: hover) and (pointer: fine) { .tree-row:hover .more-act .slot-ctx { visibility: hidden; } }
     .more-act.open .slot-dots { visibility: visible; }
-    @media (hover: hover) and (pointer: fine) { .tree-row:hover .more-act .slot-dots { visibility: visible; } }
+    @media (hover: hover) and (pointer: fine) { :is(.tree-row, .pgroup-line):hover .more-act .slot-dots { visibility: visible; } }
+    .side-filters .pgroup-line { width: 100%; display: flex; align-items: center; }
     .more-act.open .slot-dots { background: var(--chip); color: var(--fg); }
     @media (hover: hover) and (pointer: fine) { .more-act:hover .slot-dots { background: var(--chip); color: var(--fg); } }
     @media not all and (hover: hover) and (pointer: fine) {
@@ -3620,6 +3683,19 @@ class TopicBoard extends LitElement {
     .modal p { margin: 0 0 16px; font-size: 14px; line-height: 1.45; }
     .modal-buttons { display: flex; justify-content: flex-end; gap: 8px; }
     .modal.agent-settings .settings { margin: 4px 0 16px; }
+    /* Colour… : the palette as round swatches (the chosen one ringed), then an agent's "its project's colour". */
+    .color-modal h3 { display: flex; align-items: center; gap: 6px; }
+    .color-modal .swatches { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0 14px; }
+    .swatch-btn { width: 36px; height: 36px; padding: 0; border-radius: 50%; cursor: pointer; background: var(--sw-bg); border: 3px solid var(--sw);
+      box-shadow: 0 0 0 2px var(--card); }
+    .swatch-btn.on { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--fg); }
+    @media (hover: hover) and (pointer: fine) { .swatch-btn:hover { background: var(--sw); } }
+    .color-modal .project-color { display: inline-flex; align-items: center; gap: 7px; margin-bottom: 12px; }
+    .color-modal p { margin: 0 0 14px; }
+    .swatch { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--sw); margin-left: auto; }
+    .swatch.none { background: none; border: 1.5px solid var(--muted); box-sizing: border-box; }
+    .agent-menu li .swatch { margin-left: auto; }
+    .project-color .swatch { margin-left: 0; }
     .modal.agent-settings .settings p { margin: 0; }
     /* The fork and Add project forms. */
     .modal.spawn { display: flex; flex-direction: column; gap: 10px; }

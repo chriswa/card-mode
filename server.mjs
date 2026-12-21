@@ -116,8 +116,9 @@ async function tailnetForward() {
 
 // ---------- state ----------
 let state = load();
-// Agents: name, colour theme and icon. Cards belong to one; older cards were Juniper's.
+// Agents: name and colour theme (no icons: only projects have those). Cards belong to one; older cards were Juniper's.
 state.agents ??= {};
+for (const a of Object.values(state.agents)) delete a.icon; // agents once had icons (~/.card-mode/icons/<key>.png, left alone)
 for (const c of state.cards) c.agent ??= 'juniper';
 // Cards from before `seenThrough`: take everything already said as read, unless it's still queued.
 for (const c of state.cards) {
@@ -126,7 +127,6 @@ for (const c of state.cards) {
   const all = [...(c.history ?? []), ...(c.thread ?? [])].filter((m) => !queued.has(m.id));
   c.seenThrough = all.at(-1)?.id ?? null;
 }
-const ICONS = path.join(DATA_DIR, 'icons');
 // The old scale (0–100, higher first) becomes P-numbers (lower first).
 if (!state.pScale) {
   for (const c of state.cards) {
@@ -156,10 +156,8 @@ function publicState() {
   const agents = state.agents;
   // The last 10 dismissed, newest first: shown collapsed at the bottom, revived by a reply.
   const dismissed = state.cards.filter((c) => c.dismissed).sort((a, b) => (b.dismissedAt ?? '').localeCompare(a.dismissedAt ?? '')).slice(0, 50);
-  // iconV: when the agent's icon file last changed, so the page asks for the new one (same URL, else cached).
-  const iconV = (k) => { try { return Math.round(fs.statSync(path.join(ICONS, `${k}.png`)).mtimeMs); } catch { return undefined; } };
   const agentsOut = Object.fromEntries(Object.entries(agents).map(([k, a]) => [k, { ...a, status: agentStatus(k), lastSeen: new Date(liveOf(k).seen).toISOString(),
-    ...((liveOf(k).context ?? a.context) !== undefined ? { context: liveOf(k).context ?? a.context } : {}), ...(a.icon ? { iconV: iconV(k) } : {}),
+    ...((liveOf(k).context ?? a.context) !== undefined ? { context: liveOf(k).context ?? a.context } : {}),
     ...(liveOf(k).compact ? { compact: liveOf(k).compact.phase } : {}), ...(liveOf(k).compactError ? { compactError: liveOf(k).compactError.text } : {}),
     ...(asking(k) ? { asking: { tool: liveOf(k).asking.tool, ...(liveOf(k).asking.summary ? { summary: liveOf(k).asking.summary } : {}), since: new Date(liveOf(k).asking.since).toISOString() } } : {}) }]));
   // owned: the board started it (its session is in the spawner's registry), so the page offers to kill it;
@@ -445,15 +443,12 @@ function toAgent(event) {
 
 // ---------- renaming agents ----------
 // An agent renames itself by registering under a new name (/api/agent/register); the user renames one from the page
-// (/api/user/renameAgent). Either way its cards, inbox, icon, liveness, context, directory, settings and place in the
+// (/api/user/renameAgent). Either way its cards, inbox, liveness, context, directory, settings and place in the
 // filter list move to the new key and the old agent is gone. (Ownership, spawned.json, goes by Claude session, so it follows.)
 // Returns the old agent's record.
-function moveAgent(from, key, { keepIcon = false } = {}) {
+function moveAgent(from, key) {
   for (const c of state.cards) if (c.agent === from) { c.agent = key; delete c.iconFor; }
   for (const e of state.inbox) if (e.agent === from) e.agent = key;
-  let movedIcon = false;
-  const oldIcon = path.join(ICONS, `${from}.png`);
-  if (!keepIcon && state.agents[from].icon && fs.existsSync(oldIcon)) { fs.mkdirSync(ICONS, { recursive: true }); fs.renameSync(oldIcon, path.join(ICONS, `${key}.png`)); movedIcon = true; }
   if (live.has(from)) { if (!live.has(key)) live.set(key, live.get(from)); live.delete(from); } // the new name's own listener wins
   if (state.agents[from].context && !state.agents[key]) state.agents[key] = { context: state.agents[from].context };
   if (state.agents[from].cwd && !state.agents[key]?.cwd) state.agents[key] = { ...state.agents[key], cwd: state.agents[from].cwd };
@@ -463,7 +458,7 @@ function moveAgent(from, key, { keepIcon = false } = {}) {
   for (const a of Object.values(state.aliases ?? {})) if (a.to === from) a.to = key; // older names follow too
   const old = state.agents[from];
   delete state.agents[from];
-  return { old, movedIcon };
+  return { old };
 }
 // An agent the user renamed doesn't know its new key: its session keeps calling with the old one (`--agent`, its
 // `board next`, its hooks module's link). `state.aliases`: old key -> { to, session? }, so the old key still means
@@ -1123,7 +1118,7 @@ const server = http.createServer(async (req, res) => {
   const parts = url.pathname.split('/').filter(Boolean);
   try {
     // The page itself (no data in it) is open; the board's data and actions need the token.
-    if ((parts[0] === 'api' || parts[0] === 'icons') && !authorized(req, url)) return json(res, 401, { error: 'token required' });
+    if (parts[0] === 'api' && !authorized(req, url)) return json(res, 401, { error: 'token required' });
     if (url.pathname.startsWith('/api/agent/') && url.searchParams.has('agent')) url.searchParams.set('agent', resolveAgent(url.searchParams.get('agent')));
     if (url.pathname === '/api/state') return json(res, 200, publicState());
     // The user's feed (see feedDiff): events after `since`, waiting up to `wait` seconds (55 at most) for some.
@@ -1312,8 +1307,8 @@ const server = http.createServer(async (req, res) => {
           return json(res, 409, { error: holder ? `${holder.name} is already another agent's name` : kept ? `${name} was ${kept.name}'s name: it still answers to it this session` : `an agent called ${name} is starting` });
         }
         if (key !== k) {
-          const { old, movedIcon } = moveAgent(k, key);
-          state.agents[key] = { ...old, ...state.agents[key], key, name, icon: movedIcon };
+          const { old } = moveAgent(k, key);
+          state.agents[key] = { ...old, ...state.agents[key], key, name };
           state.aliases ??= {};
           delete state.aliases[key]; // its own old name, taken back
           state.aliases[k] = { to: key, ...(old.session ? { session: old.session } : {}) };
@@ -1528,7 +1523,7 @@ const server = http.createServer(async (req, res) => {
       }
       // project: optional, what the agent is working on (a repo name); shown on its cards before the agent.
       let project = b.project === undefined ? state.agents[key]?.project : String(b.project || '') || undefined;
-      // A rename (`from`: the key this session registered under before): the old agent's cards, icon, context
+      // A rename (`from`: the key this session registered under before): the old agent's cards, context
       // and liveness move to the new name, and the old one is gone at once, not left behind as a ghost.
       // Without `from`, the same Claude session (`session`, its CLAUDE_SESSION_ID) registering under another name is
       // a rename too: agents often re-register without saying who they were. (One session, one agent.)
@@ -1543,16 +1538,14 @@ const server = http.createServer(async (req, res) => {
         note(`refused registering ${key}: another connected agent's name`);
         return json(res, 409, { error: `${held.name} is already another agent's name on the board (a different Claude session, still connected). Choose another name: board agents lists every agent, in every project. (If you are ${held.name}, in a new session, register with --agent ${key}.)` });
       }
-      if (b.icon) { fs.mkdirSync(ICONS, { recursive: true }); fs.writeFileSync(path.join(ICONS, `${key}.png`), Buffer.from(b.icon, 'base64')); }
-      let movedIcon = false;
+      // (An `icon` from an older client is ignored: agents have only names.)
       if (from) {
-        const r = moveAgent(from, key, { keepIcon: !!b.icon });
-        movedIcon = r.movedIcon;
+        const r = moveAgent(from, key);
         if (b.project === undefined && !project) project = r.old.project;
         note(`renamed agent ${from} to ${key}`);
       }
       const prev = state.agents[key];
-      state.agents[key] = { key, name: b.name, color: b.color || 'blue', icon: !!b.icon || movedIcon || !!prev?.icon,
+      state.agents[key] = { key, name: b.name, color: b.color || 'blue',
         ...(project ? { project } : {}), ...(prev?.context ? { context: prev.context } : {}), ...(prev?.cwd ? { cwd: prev.cwd } : {}), ...((session ?? prev?.session) ? { session: session ?? prev.session } : {}), // a re-register without one keeps the known session (Fork needs it)
         // Its own settings: kept (a rename's too); a new agent takes Settings → New agents' defaults as they are now.
         ...(prev?.settings ? { settings: prev.settings } : prev || from ? {} : { settings: agentDefaults() }) };
@@ -1577,12 +1570,6 @@ const server = http.createServer(async (req, res) => {
       else state.projects[name] = { ...state.projects[name], name, ...(icon ? { icon } : {}), ...(b.dir ? { dir: path.resolve(b.dir) } : {}) };
       changed();
       return json(res, 200, {});
-    }
-    if (parts[0] === 'icons' && parts[1]) {
-      const f = path.join(ICONS, path.basename(parts[1]));
-      if (!fs.existsSync(f)) { res.writeHead(404); return res.end(); }
-      res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-cache' });
-      return fs.createReadStream(f).pipe(res);
     }
     // A compact the user asked for (/api/user/compact): the agent's session's hooks module polls for it
     // (GET), then says it started, and how it went (`done` with the new context size, or `error`).
@@ -1709,7 +1696,7 @@ const server = http.createServer(async (req, res) => {
       if (!k) {
         const key = typeof b.agent === 'string' ? b.agent.toLowerCase().replace(/[^a-z0-9-]/g, '') : '';
         if (!key || !b.name) return json(res, 404, { error: 'unknown agent' });
-        state.agents[key] = { key, name: String(b.name), color: b.color ? String(b.color) : 'blue', icon: fs.existsSync(path.join(ICONS, `${key}.png`)),
+        state.agents[key] = { key, name: String(b.name), color: b.color ? String(b.color) : 'blue',
           ...(b.project ? { project: String(b.project) } : {}), settings: agentDefaults() };
         k = key; recreated = true;
       }

@@ -44,10 +44,10 @@
 //   board message <agent> <text>                     message another agent (its key or name): its board next prints
 //        BOARD message from <your name> (<your key>): <text>. Refused if it's disconnected (not listening).
 //   board inbox [--wait S]                           the user's events since last read (long-polls)
-//   board register --name N [--color blue|green|purple|orange|pink|teal] [--icon file.png] [--project P]   → prints your key;
+//   board register --name N [--color blue|green|purple|orange|pink|teal] [--project P]   → prints your key;
 //        --project (optional) badges your cards with the project you're working in; --project "" clears it.
 //        Renaming yourself: run it again with the new --name (from the same Claude session, or with your current
-//        --agent); your cards, icon and status move to the new name (prints the new key; use it from then on) and
+//        --agent); your cards and status move to the new name (prints the new key; use it from then on) and
 //        the old name is gone. One Claude session is one agent.
 //   board project <name> [--icon <file.svg|file.png>] [--dir <path>] | --clear   → the project's badge icon (any
 //        colours; only when the user asks: badges are icon-only, the name shows on hover) and its directory (where
@@ -476,11 +476,10 @@ switch (cmd) {
     break;
   }
   case 'register': {
-    const fs = await import('node:fs');
-    const icon = o.icon ? fs.readFileSync(o.icon).toString('base64') : undefined;
+    if (o.icon) console.error('board: --icon is ignored (agents have only names now; projects keep icons: board project --icon)');
     // With --agent (or BOARD_AGENT) naming who you were, a new --name is a rename: your cards come along.
     // Refused (409) when another connected agent already has the name: the board's message says what to do.
-    const r = await post('/api/agent/register', { name: o.name, color: o.color, icon, project: o.project, from: me() || undefined, session: process.env.CLAUDE_SESSION_ID || process.env.CLAUDE_CODE_SESSION_ID || undefined }).catch((e) => fail(errorOf(e)));
+    const r = await post('/api/agent/register', { name: o.name, color: o.color, project: o.project, from: me() || undefined, session: process.env.CLAUDE_SESSION_ID || process.env.CLAUDE_CODE_SESSION_ID || undefined }).catch((e) => fail(errorOf(e)));
     console.log(r.key);
     if (r.note) console.error(`board: ${r.note}`); // the user renamed you: registering under your old name keeps their name
     break;

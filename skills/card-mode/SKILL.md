@@ -1,6 +1,6 @@
 ---
 name: card-mode
-description: Talk to the user through Card Mode — a shared local board of topic cards (one per topic, each with its own thread) instead of chat replies. Several agents can share the one board, each with its own name, colour and icon.
+description: Talk to the user through Card Mode — a shared local board of topic cards (one per topic, each with its own thread) instead of chat replies. Several agents can share the one board, each with its own name and colour.
 disable-model-invocation: true
 ---
 
@@ -50,12 +50,12 @@ Use the name the user already knows you by:
   (`board cards` lists every card with its `agent`).
 
 ```bash
-board register --name <Name> --color blue|green|purple|orange|pink|teal [--icon <64x64.png>] [--project <project>]
+board register --name <Name> --color blue|green|purple|orange|pink|teal [--project <project>]
 board project <project> --icon <file.svg|file.png>   # only when the user asks you to set or change a project's icon
 ```
 
 (No `--agent` on this one: it prints your key — the name, lowercased.) Pick a colour no other agent on the
-board has. The icon is optional; without one the board shows your initial.
+board has.
 
 Then give the user the link `board url --agent <key>` prints. It carries the
 board's token (the board refuses everything without it, so other web pages

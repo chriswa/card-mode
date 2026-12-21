@@ -96,9 +96,11 @@ try {
   ok((await post('/api/agent/project', { name: 'demo', svg: '<svg viewBox="0 0 24 24"><path d="M0 0h24v24z" fill="red"/></svg>' })).status === 200, 'a plain SVG project icon is taken');
 
   // Agents
-  ok(board(null, 'register', '--name', 'Alice', '--color', 'green', '--icon', path.join(ROOT, 'samples/juniper.png')) === 'alice', 'register Alice with an icon');
-  ok(board(null, 'register', '--name', 'Bob', '--color', 'purple') === 'bob', 'register Bob without one');
-  ok((await fetch(`${base}/icons/alice.png?t=${token()}`)).status === 200, "Alice's icon is served (with the token)");
+  // Agents have only names: an old caller's --icon is ignored (a note on stderr), not an error, and nothing is served.
+  ok(board(null, 'register', '--name', 'Alice', '--color', 'green', '--icon', path.join(DATA, 'no-such.png')) === 'alice', 'register Alice (an old --icon is ignored)');
+  ok(board(null, 'register', '--name', 'Bob', '--color', 'purple') === 'bob', 'register Bob');
+  ok((await post('/api/agent/register', { name: 'Alice', color: 'green', icon: 'iVBORw0KGgo=' })).status === 200 && !('icon' in (await state()).agents.alice)
+    && !fs.existsSync(path.join(DATA, 'icons')) && (await fetch(`${base}/icons/alice.png?t=${token()}`)).status === 404, "an old client's icon field is ignored: no agent icons kept or served");
   ok(board(null, 'create', '--title', 'x', '--needs-you', 'Look at this?').failed, 'create without an agent is refused');
 
   // Cards and replies
@@ -428,7 +430,7 @@ try {
   // The user renames an agent (/api/user/renameAgent, board user rename): everything moves; the agent isn't asked,
   // its old key keeps working for its session, and its inbox says so.
   { const wait = async (cond, ms = 8000) => { for (let t = 0; t < ms; t += 100) { if (await cond()) return true; await new Promise((r) => setTimeout(r, 100)); } return false; };
-    const regP = (name, session, agent = '') => { try { return execFileSync(process.execPath, [path.join(ROOT, 'tools/board.mjs'), 'register', '--name', name, '--project', 'earwig', '--icon', path.join(ROOT, 'samples/juniper.png')],
+    const regP = (name, session, agent = '') => { try { return execFileSync(process.execPath, [path.join(ROOT, 'tools/board.mjs'), 'register', '--name', name, '--project', 'earwig'],
       { env: { ...env, BOARD_AGENT: agent, CLAUDE_SESSION_ID: session, CLAUDE_CODE_SESSION_ID: '' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(); } catch (e) { return `ERR ${e.stderr}`; } };
     ok(regP('Primary', 'sess-primary') === 'primary', 'register Primary (to be renamed)');
     const pc = board('primary', 'create', '--title', 'Radio check', '--needs-you', 'Hear me?');
@@ -447,7 +449,6 @@ try {
     let s = await state();
     ok(s.agents.raiden?.name === 'Raiden' && !s.agents.primary && s.agents.raiden.project === 'earwig' && s.agents.raiden.session === 'sess-primary', 'the agent is now Raiden (key raiden), same project and session; Primary is gone');
     ok(s.cards.find((c) => c.id === pc)?.agent === 'raiden', '…its cards moved');
-    ok(s.agents.raiden.icon && (await fetch(`${base}/icons/raiden.png?t=${token()}`)).status === 200 && !fs.existsSync(path.join(DATA, 'icons', 'primary.png')), '…its icon moved');
     ok(s.agents.raiden.settings?.autoCompactEarly === 200000 && s.agents.raiden.context === 42000, '…its settings and context moved');
     ok(JSON.stringify(s.filterOrder.agents.earwig) === '["raiden"]', '…and its place in the filter order');
     ok(/the user renamed agent Primary \(primary\) to Raiden \(raiden\)/.test(fs.readFileSync(path.join(DATA, 'events.log'), 'utf8')), '…noted in events.log');

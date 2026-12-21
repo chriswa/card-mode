@@ -30,7 +30,7 @@
    {"id":"row","component":"Row","children":["card_a","card_b"]},
    {"id":"card_a","component":"Card","child":"card_a_body","weight":1},
    {"id":"card_a_body","component":"Column","children":["img","card_a_text"]},
-   {"id":"img","component":"Image","url":"http://127.0.0.1:48231/icons/juniper.png","description":"Juniper's icon","variant":"avatar"},
+   {"id":"img","component":"Image","url":"http://127.0.0.1:48231/apple-touch-icon.png","description":"Card Mode's app icon","variant":"avatar"},
    {"id":"card_a_text","component":"Text","text":"**Cards** inside a card, side by side in a Row, with an Image."},
    {"id":"card_b","component":"Card","child":"card_b_text","weight":1},
    {"id":"card_b_text","component":"Text","text":"Weights split the row: these two are 1:1. Tabs (above), Lists, Modals and Dividers are there too."},

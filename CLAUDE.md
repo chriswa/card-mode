@@ -53,7 +53,7 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   look. Tests in `decker/test/`.
 - Data: `~/.card-mode/` (`board.json`, `token`, `config.json`, `server.log`,
   `events.log` (the board's own hard-to-see decisions: bug button shown/hidden and why,
-  agents forgotten, settings changed; local time from `date +%z`), `icons`). `BOARD_DATA` / `BOARD_PORT` override.
+  agents forgotten, settings changed; local time from `date +%z`); `icons/` holds agent icons from before they were dropped, unused). `BOARD_DATA` / `BOARD_PORT` override.
 
 ## Architecture decisions
 
@@ -67,7 +67,7 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
 - `board serve`/`restart` are **version-aware**: `/api/info` reports the code
   root the server runs from; a server or service pointing at another copy is
   restarted/repointed. Under launchd, "restart" = exit and let launchd respawn.
-- **Token auth** on `/api/*` and `/icons/*` (header `x-card-mode-token` or
+- **Token auth** on `/api/*` (header `x-card-mode-token` or
   `?t=`; the page stores it in localStorage and keeps it in the URL as `?t=`,
   because a phone's home-screen app has its own storage and starts at the manifest's start_url; when
   `/` or the manifest is requested with a valid `?t=`, the server bakes the keyed manifest link into

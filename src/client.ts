@@ -23,7 +23,7 @@ type Card = {
   iconFor?: string; // the title the stamp was drawn for
   icon?: string; // the card's stamp: an SVG Claude drew from the title (setting cardIcons)
 };
-type Agent = { key: string; name: string; color: string; icon: boolean; iconV?: number; project?: string;
+type Agent = { key: string; name: string; color: string; project?: string;
   status?: 'connected' | 'disconnected' | 'unresponsive' | 'asking'; lastSeen?: string;
   asking?: { tool: string; summary?: string; since: string }; // its terminal is waiting for you on a prompt (status 'asking')
   context?: number; // tokens in its session's context window, as its hooks module last reported
@@ -229,11 +229,6 @@ const trashIcon = svg`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor"
 const slashed = (icon: unknown) => html`<span class="slashed"><span class="cut">${icon}</span><svg class="slash" viewBox="0 0 24 24" aria-hidden="true">
   <path d="M3.5 3.5 20.5 20.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg></span>`;
 
-// An agent's icon, or its initial on a dot of its colour when it registered none.
-const agentIcon = (a?: Agent) => (a?.icon
-  // On the agent's colour, so a transparent icon drawn for one theme still reads in the other.
-  ? html`<img class="agent-icon" style="background: ${theme(a).line}" src=${withToken(`/icons/${a.key}.png${a.iconV ? `?v=${a.iconV}` : ''}`)} alt="">`
-  : html`<span class="initial" style="background: ${theme(a).line}">${(a?.name ?? '?')[0].toUpperCase()}</span>`);
 
 // ?agent=juniper shows one agent's cards; without it, everyone's.
 const only = new URLSearchParams(location.search).get('agent');
@@ -1938,7 +1933,7 @@ class TopicBoard extends LitElement {
         <div class="modal-buttons"><button class="quiet-pill" @click=${close}>Done</button></div>
       </div></div>`;
   }
-  // Renaming an agent (Rename… in its ⋯ menu): the board moves its cards, icon and settings to the new name. The
+  // Renaming an agent (Rename… in its ⋯ menu): the board moves its cards and settings to the new name. The
   // agent isn't asked: it's told, and its old key keeps working for its session. This browser's filter and new-card
   // agent follow it to the new key.
   declare renameForm: RenameForm | null;
@@ -2799,7 +2794,7 @@ class TopicBoard extends LitElement {
       <nav class="filter-bar bug-to">
         <button class="chip ${chosen ? '' : 'on'}" @click=${() => pick(null)}>Nobody</button>
         ${agents.map((a) => html`<button class="chip agent-chip ${chosen === a.key ? 'on' : ''}" style=${themeStyle(a)}
-          @click=${() => pick(a.key)}>${agentIcon(a)}${a.name}${a.status === 'disconnected' ? note('disconnected') : nothing}</button>`)}
+          @click=${() => pick(a.key)}>${a.name}${a.status === 'disconnected' ? note('disconnected') : nothing}</button>`)}
         ${chosen && !this.state.agents?.[chosen] ? html`<button class="chip on">${chosen}${note('gone')}</button>` : nothing}
       </nav>
       <p class="muted">The bug button (⌥B) files the page's last 3 seconds with this agent. It's there only
@@ -2935,7 +2930,7 @@ class TopicBoard extends LitElement {
   }
   fixedAgent(key: string) {
     const a = this.state.agents?.[key];
-    return html`<span class="pick fixed" style=${themeStyle(a)} data-tip="New cards go to this agent while the filter is on">${this.projectMark(a?.project)}${agentIcon(a)}${a?.name ?? key}</span>`;
+    return html`<span class="pick fixed" style=${themeStyle(a)} data-tip="New cards go to this agent while the filter is on">${this.projectMark(a?.project)}${a?.name ?? key}</span>`;
   }
 
   // A project's icon alone (its name on hover): on cards, and in the agent picker. Without an icon, a folder.
@@ -2976,7 +2971,7 @@ class TopicBoard extends LitElement {
     const agentChip = (a: (typeof agents)[number]) => html`<span class="agent-item ${this.agentFilter === a.key ? 'on' : ''}"><button
       class="chip agent-chip ${this.agentFilter === a.key ? 'on' : ''} ${a.status === 'disconnected' ? 'off' : ''}" style=${themeStyle(a)}
       data-tip=${a.status === 'disconnected' ? 'Disconnected: its listener stopped' : nothing}
-      @click=${() => (this.agentFilter === a.key ? set(null, null) : set(a.project ?? null, a.key))}>${agentIcon(a)}<span class="chip-name">${a.name}</span></button>${newCardButton(a)}</span>`;
+      @click=${() => (this.agentFilter === a.key ? set(null, null) : set(a.project ?? null, a.key))}><span class="chip-name">${a.name}</span></button>${newCardButton(a)}</span>`;
     // The row's right end: the started-elsewhere mark, then one slot that is both the context size and ⋯ (compact,
     // fork, terminal, kill: agentMenu). The size shows until the mouse is over the row, when ⋯ takes its place (same
     // slot, nothing moves); on touch, tapping the size opens the menu. With no size known: nothing until hovered (dim ⋯ on touch).
@@ -2996,7 +2991,7 @@ class TopicBoard extends LitElement {
     // Reorder mode: the bare chips (nothing to click, no buttons or marks), each row with a grip at its end.
     const grip = (what: string) => html`<span class="grip" aria-label=${`Drag to move ${what}`}><span class="msym">drag_handle</span></span>`;
     const projectRow = (p: string) => html`<div class="pgroup-head"><span class="chip">${this.projectMark(p)}<span class="chip-name">${p}</span></span>${grip(p)}</div>`;
-    const agentRow = (a: (typeof agents)[number]) => html`<span class="agent-item"><span class="chip agent-chip ${a.status === 'disconnected' ? 'off' : ''}" style=${themeStyle(a)}>${agentIcon(a)}<span class="chip-name">${a.name}</span></span></span>${grip(a.name)}`;
+    const agentRow = (a: (typeof agents)[number]) => html`<span class="agent-item"><span class="chip agent-chip ${a.status === 'disconnected' ? 'off' : ''}" style=${themeStyle(a)}><span class="chip-name">${a.name}</span></span></span>${grip(a.name)}`;
     // Start a new agent in this project (only one with a directory).
     const projectNew = (p: string) => only || !this.state.projects?.[p]?.dir ? nothing : this.quickSpawning.includes(p)
       ? html`<button class="chip-act new-card-act off spawning" aria-label=${`Starting an agent in ${p}…`} aria-disabled="true"
@@ -3006,7 +3001,7 @@ class TopicBoard extends LitElement {
     const allChip = html`<button class="chip all ${this.projectFilter || this.agentFilter ? '' : 'on'}" @click=${() => set(null, null)}>All projects</button>`;
     // An agent the board has just started, until it registers: its name, dimmed, no colour yet, not a filter.
     const startingChip = (s: (typeof starting)[number]) => html`<span class="agent-item"><span class="chip agent-chip starting"
-      data-tip="Starting…" aria-label=${`${s.name}: starting…`}><span class="initial"><span class="msym">progress_activity</span></span><span class="chip-name">${s.name}</span></span></span>`;
+      data-tip="Starting…" aria-label=${`${s.name}: starting…`}><span class="msym starting-spin">progress_activity</span><span class="chip-name">${s.name}</span></span></span>`;
     // In the order the user dragged them into (filterOrder), else projects by name and agents as they came.
     const order = this.state.filterOrder;
     const agentsIn = (p: string | null) => byOrder(agents.filter((a) => (a.project ?? null) === p), (a) => a.key,
@@ -3063,7 +3058,7 @@ class TopicBoard extends LitElement {
     const what = a ? `${a.name}'s cards` : `${p}'s cards`;
     return html`<h1 class="filter-title"><button class="filter-name" data-tip=${`Showing only ${what} (tap for Agents)`} aria-label=${`Showing only ${what}. Open Agents`}
         @pointerdown=${(e: Event) => e.preventDefault()} @click=${() => void this.toggleAgents()}>${p ? this.projectMark(p) : nothing}${a
-        ? html`<span class="agent-badge" style=${themeStyle(a)}>${agentIcon(a)}<span class="chip-name">${a.name}</span></span>`
+        ? html`<span class="agent-badge" style=${themeStyle(a)}><span class="chip-name">${a.name}</span></span>`
         : html`<span class="chip-name">${p}</span>`}</button>${this.projectFilter || this.agentFilter
         ? html`<button class="filter-x" data-tip="Show all cards" aria-label="Show all cards" @pointerdown=${(e: Event) => e.preventDefault()}
           @click=${() => this.setFilter(null, null)}><span class="msym">close</span></button>` : nothing}</h1>`;
@@ -3093,7 +3088,7 @@ class TopicBoard extends LitElement {
       : st === 'unresponsive' ? html`<span class="agent-warn" data-tip=${`${a!.name} hasn't responded to your last message`}><span class="msym">warning</span>no response</span>`
       : st === 'asking' ? this.askMark(a) : nothing;
     if (warnOnly) return warn;
-    return html`<span class="agent-badge" style=${themeStyle(a)}>${agentIcon(a)}${a?.name ?? key ?? '?'}</span>${warn}`;
+    return html`<span class="agent-badge" style=${themeStyle(a)}>${a?.name ?? key ?? '?'}</span>${warn}`;
   }
   agentState(key?: string): 'ok' | 'gone' | 'unresponsive' | 'asking' {
     const a = this.state.agents?.[key ?? ''];
@@ -3151,11 +3146,11 @@ class TopicBoard extends LitElement {
     return html`
       <div class="picker">
         <button type="button" class="pick ${chosen ? '' : 'empty'}" @click=${() => { this.pickerOpen = !this.pickerOpen; }}>
-          ${chosen ? html`${this.projectMark(chosen.project)}${agentIcon(chosen)}${chosen.name}` : 'Select agent'} ▾</button>
+          ${chosen ? html`${this.projectMark(chosen.project)}${chosen.name}` : 'Select agent'} ▾</button>
         ${this.pickerOpen ? html`<ul class="menu"><li class="none" @click=${() => { this.pickStarter(null); this.pickerOpen = false; }}>Select agent</li>${agents.map((a) => a.status === 'disconnected'
-          ? html`<li class="off" style=${themeStyle(a)} data-tip="Disconnected: its listener stopped">${this.projectMark(a.project)}${agentIcon(a)}${a.name}<span class="msym off-icon">error</span></li>`
+          ? html`<li class="off" style=${themeStyle(a)} data-tip="Disconnected: its listener stopped">${this.projectMark(a.project)}${a.name}<span class="msym off-icon">error</span></li>`
           : html`<li style=${themeStyle(a)} @click=${() => { this.pickStarter(a.key); this.pickerOpen = false; }}>
-            ${this.projectMark(a.project)}${agentIcon(a)}${a.name}</li>`)}</ul>` : nothing}
+            ${this.projectMark(a.project)}${a.name}</li>`)}</ul>` : nothing}
       </div>`;
   }
 
@@ -3397,7 +3392,6 @@ class TopicBoard extends LitElement {
     @media (hover: hover) and (pointer: fine) { .agent-chip:hover { background: color-mix(in srgb, var(--agent-line) 40%, var(--agent-bg)); border-color: var(--agent-line); } }
     .agent-chip.on { background: var(--fg); color: var(--bg); border-color: var(--fg); }
     @media (hover: hover) and (pointer: fine) { .agent-chip.on:hover { background: var(--fg); color: var(--bg); border-color: var(--fg); } }
-    .chip img { width: 18px; height: 18px; }
     /* An agent row's right end (filter list): started-elsewhere mark, context size, ⋯. */
     .row-end { margin-left: auto; padding-left: 6px; flex: none; display: inline-flex; align-items: center; gap: 4px; }
     .row-end .ctx { font-size: 12px; color: var(--muted); opacity: .75; font-variant-numeric: tabular-nums; }
@@ -3488,11 +3482,10 @@ class TopicBoard extends LitElement {
     .side-filters .tree-row.last::before { bottom: auto; height: calc(50% + 6px); border-bottom: 1.5px solid var(--tree-line); border-bottom-left-radius: 7px; width: 14px; }
     .side-filters .tree-row.last::after { display: none; }
     .side-filters .agent-chip.off { opacity: .5; }
-    /* An agent starting up (not registered yet): no colour of its own, dashed, dimmed, a spinner for its initial. */
+    /* An agent starting up (not registered yet): no colour of its own, dashed, dimmed, a spinner before its name. */
     .agent-chip.starting { background: none; border: 1px dashed var(--muted); color: var(--muted); cursor: default; }
     @media (hover: hover) and (pointer: fine) { .agent-chip.starting:hover { background: none; border: 1px dashed var(--muted); color: var(--muted); cursor: default; } }
-    .agent-chip.starting .initial { background: none; color: var(--muted); display: inline-grid; place-items: center; }
-    .agent-chip.starting .initial .msym { font-size: 15px; animation: stamp-spin 1.2s linear infinite; }
+    .agent-chip.starting .starting-spin { font-size: 15px; animation: stamp-spin 1.2s linear infinite; }
     .side-filters > .chip:not(.agent-chip, .all), .side-filters > .pgroup { margin-top: 7px; }
     .chip-act.spawning .msym { opacity: 1; animation: stamp-spin 1.2s linear infinite; }
     .side-filters .filter-none { padding: 0 2px; height: 26px; }
@@ -3687,7 +3680,7 @@ class TopicBoard extends LitElement {
     /* Not ".agent": the thread's agent messages already have that class. */
     /* inline-block, not flex: its baseline is then its text's, so "Juniper" sits on the title's baseline. */
     .agent-badge { display: inline-block; vertical-align: 1.5px; line-height: 20px; height: 22px; box-sizing: border-box; font-size: 12px; font-weight: 600;
-      padding: 0 7px 0 3px; border-radius: 5px; background: var(--agent-bg); color: var(--fg); border: 1px solid var(--agent-line); margin-right: 7px; }
+      padding: 0 7px; border-radius: 5px; background: var(--agent-bg); color: var(--fg); border: 1px solid var(--agent-line); margin-right: 7px; }
     /* A project: icon only (its name is the tooltip). Coloured icons welcome; without one, a folder. */
     .project-badge { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px;
       vertical-align: -5px; margin-right: 7px; color: var(--muted); }
@@ -3702,11 +3695,7 @@ class TopicBoard extends LitElement {
     .head h2 .badges { display: inline-flex; align-items: center; height: 24px; flex: none; }
     .head h2 .badges > * { vertical-align: 0; }
     .head h2 .title-text { min-width: 0; }
-    .agent-badge img { width: 18px; height: 18px; vertical-align: middle; margin: -2px 4px 0 0; }
-    img.agent-icon { border-radius: 4px; }
     .pick img, .menu img { width: 20px; height: 20px; }
-    .initial { display: inline-block; width: 16px; height: 16px; border-radius: 50%; color: #fff; font-size: 10px; font-weight: 700;
-      line-height: 16px; text-align: center; vertical-align: middle; margin: -2px 4px 0 0; }
     .picker { position: relative; }
     .pick { height: 32px; display: inline-flex; align-items: center; gap: 5px; border-radius: 6px; border: 1px solid var(--agent-line, var(--line));
       background: var(--agent-bg, var(--bg)); color: var(--fg); font: inherit; font-size: 13px; padding: 0 10px; cursor: pointer; white-space: nowrap; }
@@ -3868,9 +3857,8 @@ class TopicBoard extends LitElement {
         color: var(--fg); font: inherit; cursor: pointer; }
       .filter-name .project-badge { flex: none; margin-right: 6px; }
       .filter-name > .chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-      .filter-name .agent-badge { display: flex; align-items: center; min-width: 0; height: 26px; line-height: 24px; font-size: 14px; margin: 0; padding: 0 8px 0 4px; }
+      .filter-name .agent-badge { display: flex; align-items: center; min-width: 0; height: 26px; line-height: 24px; font-size: 14px; margin: 0; padding: 0 8px; }
       .filter-name .agent-badge .chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .filter-name .agent-badge img, .filter-name .agent-badge .initial { flex: none; }
       .filter-x { flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted);
         display: grid; place-items: center; cursor: pointer; }
       @media (hover: hover) and (pointer: fine) { .filter-x:hover { background: var(--card); color: var(--fg); } }

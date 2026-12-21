@@ -176,6 +176,20 @@ const bullhornIcon = svg`<svg class="bullhorn" viewBox="0 0 24 24" fill="current
 // and the ones where it can't be heard are greyed. Server and Decker decide the state (precedence: decker.mjs state()).
 type DeckerState = { state: DeckerStateName; card?: string; agent?: string; held?: number; skipped?: number; stack?: number; detail?: string };
 type DeckerStateName = 'muted' | 'off' | 'starting' | 'stopping' | 'away' | 'listening' | 'speaking' | 'thinking' | 'asking' | 'on-card' | 'idle' | 'down';
+// Settings → Voice → Decker transcript: messages per page; a message's time (with the date when not today); its
+// text, where Decker was cut off ("*INTERRUPTED*" in conversation.jsonl) drawn as a dim "— cut off".
+const TRANSCRIPT_PAGE = 10;
+function txTime(iso: string) {
+  const t = new Date(iso), now = new Date();
+  const time = t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s/g, ' ').toLowerCase();
+  if (t.toDateString() === now.toDateString()) return time;
+  return `${t.toLocaleDateString([], { month: 'short', day: 'numeric', ...(t.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) })}, ${time}`;
+}
+function txText(m: TranscriptItem) {
+  if (m.role === 'user' && m.text === '(unheard)') return html`<span class="tx-cut">(words Decker didn't catch)</span>`;
+  const parts = m.text.split('*INTERRUPTED*');
+  return parts.map((p, i) => html`${p.trim()}${i < parts.length - 1 ? html`<span class="tx-cut">${p.trim() ? ' — cut off' : '— cut off before a word was heard'}</span>` : nothing}`);
+}
 const DECKER_STATES: [DeckerStateName, string, string][] = [ // state, name, what it means (the legend, and the tooltip's)
   ['idle', 'Free', 'nothing in hand: news is told as it arrives, once you have been quiet a few seconds'],
   ['listening', 'Listening', "you're talking to it (or just cut it off): it waits for your words"],
@@ -395,8 +409,12 @@ type SpawnForm = { fork: string; name: string; busy?: boolean; error?: string; d
 type RenameForm = { key: string; name: string; busy?: boolean; error?: string };
 type AddProjectForm = { path: string; sel: number; name: string; named: boolean; icon: string; busy?: boolean; error?: string };
 type DirList = { path: string; shown: string; parent: string | null; dirs: string[]; error?: string }; // /api/dirs
+// Settings → Voice → Decker transcript (/api/user/decker/transcript): one page; `before` is what was asked for (null:
+// the newest page, which follows along as Decker and the user talk).
+type TranscriptItem = { index: number; at: string | null; role: string; text: string };
+type Transcript = { before: number | null; items: TranscriptItem[]; total: number; older: boolean; newer: boolean; error?: string };
 type PageMoment = { drafts: Record<string, string>; y: number; focus: { key: string; start: number; end: number } | null;
-  locked: { card: string; key: string | null } | null; settings?: { y: number; boardY: number; qr?: boolean } | null;
+  locked: { card: string; key: string | null } | null; settings?: { y: number; boardY: number; qr?: boolean; tx?: { before: number | null } | null } | null;
   pages?: { agents: boolean; y: Record<string, number> }; // phone width: on the Agents page, and each page's scroll
   compact?: string | null; // the compact confirmation open for this agent
   kill?: string | null; // the kill confirmation open for this agent
@@ -414,7 +432,8 @@ function saveMoment() {
   const b = board as unknown as { locked_: PageMoment['locked']; settingsOpen: unknown; agentsOpen: boolean; boardY: number; confirmCompact: string | null; confirmKill: string | null; agentSettingsFor: string | null; reorder: boolean;
     pageY: Record<string, number>; page(): string };
   const moment: PageMoment = { drafts: Object.fromEntries([...drafts].filter(([, v]) => v)), y: scrollY, focus, locked: b.locked_ ?? null,
-    settings: b.settingsOpen ? { y: scrollY, boardY: b.boardY, qr: !!(b as unknown as { qrShown: boolean }).qrShown } : null, // Settings open (a board restart reloads the page): reopen it
+    settings: b.settingsOpen ? { y: scrollY, boardY: b.boardY, qr: !!(b as unknown as { qrShown: boolean }).qrShown,
+      tx: (b as unknown as { transcriptOpen: boolean }).transcriptOpen ? { before: (b as unknown as { transcript: Transcript | null }).transcript?.before ?? null } : null } : null, // Settings open (a board restart reloads the page): reopen it
     pages: { agents: b.agentsOpen, y: { ...b.pageY, [b.page()]: b.settingsOpen ? b.boardY : scrollY } },
     compact: b.confirmCompact, kill: b.confirmKill, agentSettings: b.agentSettingsFor, rename: (b as unknown as { renameForm: RenameForm | null }).renameForm, reorder: b.reorder || undefined, spawn: (b as unknown as { spawnForm: SpawnForm | null }).spawnForm,
     addProject: (b as unknown as { addProject: AddProjectForm | null }).addProject };
@@ -524,7 +543,7 @@ function afterReload(root: ShadowRoot) {
   for (const [k, v] of Object.entries(saved.drafts)) drafts.set(k, v);
   root.querySelectorAll('textarea').forEach((ta) => { const v = saved!.drafts[ta.dataset.key!]; if (v) { ta.value = v; fit(ta); } });
   // Phone width: each page's scroll, and the Agents page if that was the one showing (under Settings, maybe).
-  const b = board as unknown as { toggleSettings(): Promise<void>; goPage(p: string): Promise<void>; qrShown: boolean;
+  const b = board as unknown as { toggleSettings(tx?: { before: number | null } | null): Promise<void>; goPage(p: string): Promise<void>; qrShown: boolean;
     updateComplete: Promise<unknown>; pageY: Record<string, number>; page(): string } | undefined;
   if (b && saved.pages && !desktop()) Object.assign(b.pageY, saved.pages.y);
   const agentsToo = !!(b && saved.pages?.agents && !desktop());
@@ -532,9 +551,9 @@ function afterReload(root: ShadowRoot) {
     void (async () => {
       if (agentsToo) { scrollTo(0, b.pageY.cards ?? 0); await b.goPage('agents'); }
       if (saved!.settings) {
-        const { y, boardY, qr } = saved!.settings;
+        const { y, boardY, qr, tx } = saved!.settings;
         scrollTo(0, boardY);
-        await b.toggleSettings();
+        await b.toggleSettings(tx ?? null); // the transcript as it was, if it was open
         b.qrShown = !!qr; await b.updateComplete; scrollTo(0, y);
       }
     })();
@@ -592,7 +611,7 @@ function fit(ta: HTMLTextAreaElement) {
 }
 
 class TopicBoard extends LitElement {
-  static properties = { state: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, confirmCompact: { state: true }, confirmKill: { state: true }, agentSettingsFor: { state: true }, renameForm: { state: true }, reorder: { state: true }, agentMenu: { state: true }, spawnForm: { state: true }, addProject: { state: true }, quickSpawning: { state: true }, qrShown: { state: true }, undim: { state: true }, locked: { state: true }, settingsOpen: { state: true }, agentsOpen: { state: true }, peek: { state: true } };
+  static properties = { state: { state: true }, selected: { state: true }, sticky: { state: true }, starterAgent: { state: true }, pickerOpen: { state: true }, projectFilter: { state: true }, agentFilter: { state: true }, dismissedView: { state: true }, confirmDelete: { state: true }, confirmCompact: { state: true }, confirmKill: { state: true }, agentSettingsFor: { state: true }, renameForm: { state: true }, reorder: { state: true }, agentMenu: { state: true }, spawnForm: { state: true }, addProject: { state: true }, quickSpawning: { state: true }, qrShown: { state: true }, undim: { state: true }, locked: { state: true }, settingsOpen: { state: true }, transcriptOpen: { state: true }, transcript: { state: true }, agentsOpen: { state: true }, peek: { state: true } };
   // `declare`, not initialized fields: a class field would shadow Lit's reactive accessor.
   declare state: State;
   declare shown: Map<string, number>; // how many folded messages each card is showing
@@ -649,6 +668,8 @@ class TopicBoard extends LitElement {
     // Open unless this browser has closed it (never chosen: open).
     try { this.dismissedView = !!localStorage.getItem('dismissedView'); } catch { this.dismissedView = false; }
     try { this.undim = !!localStorage.getItem('undim'); } catch { this.undim = false; } // Settings → Outline busy cards: outlined, not dimmed
+    this.transcriptOpen = false; // Settings → Voice → Decker transcript: closed every time Settings opens
+    this.transcript = null;
     this.confirmDelete = null;
     this.confirmCompact = null;
     this.confirmKill = null;
@@ -1630,6 +1651,79 @@ class TopicBoard extends LitElement {
       <span class="fold-all-btn decker-btn ds-${k} ${k === 'cant' ? 'greyed' : ''}">${bullhornIcon}</span>
       <span><b>${name}</b>${k === now ? html` <span class="muted">(now)</span>` : nothing}: ${what}</span></li>`)}</ul>`;
   }
+  // Settings → Voice → Decker transcript: an accordion, closed every time Settings opens (a reload with it open keeps
+  // it, as part of the moment). TRANSCRIPT_PAGE messages at a time, the newest page first, each page oldest at top.
+  // Loaded fresh when it opens; on the newest page it follows along, polling while it's showing.
+  declare transcriptOpen: boolean;
+  declare transcript: Transcript | null;
+  private txPoll = 0;
+  async loadTranscript(before: number | null, quiet = false) {
+    clearTimeout(this.txPoll);
+    let next: Transcript;
+    try {
+      const r = await fetch(`/api/user/decker/transcript?limit=${TRANSCRIPT_PAGE}${before === null ? '' : `&before=${before}`}`, { headers: { 'x-card-mode-token': TOKEN } });
+      if (!r.ok) throw new Error(`the board said ${r.status}`);
+      next = { before, ...(await r.json()) };
+    } catch (e) {
+      if (quiet) next = this.transcript!; // a missed poll: keep what's shown
+      else next = { before, items: [], total: 0, older: false, newer: false, error: `Couldn't load the transcript (${(e as Error).message}).` };
+    }
+    if (!this.transcriptOpen || !this.settingsOpen) return;
+    const old = this.transcript;
+    if (quiet && old && next.total === old.total && !next.error) { this.schedulePoll(); return; }
+    // Nothing the user is looking at moves: a message arriving drops the oldest off the top, so the first message
+    // still shown keeps its place on screen.
+    const keep = quiet && old ? old.items.find((m) => next.items.some((n) => n.index === m.index)) : undefined;
+    const el = keep ? this.shadowRoot?.querySelector<HTMLElement>(`[data-tx="${keep.index}"]`) : null;
+    const top = el?.getBoundingClientRect().top;
+    this.transcript = next;
+    rec('transcript', { before, total: next.total, quiet });
+    if (el && top !== undefined) {
+      await this.updateComplete;
+      const now = this.shadowRoot?.querySelector<HTMLElement>(`[data-tx="${keep!.index}"]`);
+      if (now) scrollBy(0, now.getBoundingClientRect().top - top);
+    }
+    this.schedulePoll();
+  }
+  private schedulePoll() {
+    clearTimeout(this.txPoll);
+    if (this.transcript?.before === null) this.txPoll = window.setTimeout(() => {
+      if (this.transcriptOpen && this.settingsOpen && this.transcript?.before === null) void this.loadTranscript(null, true);
+    }, 5000);
+  }
+  toggleTranscript(open: boolean) {
+    if (open === this.transcriptOpen) return;
+    this.transcriptOpen = open;
+    rec('transcript', { open });
+    if (open) void this.loadTranscript(null);
+    else { clearTimeout(this.txPoll); this.transcript = null; }
+  }
+  transcriptBlock() {
+    const t = this.transcript, open = this.transcriptOpen;
+    const go = (before: number | null) => void this.loadTranscript(before);
+    let body: unknown = nothing;
+    if (open && !t) body = html`<p class="muted">Loading…</p>`;
+    else if (open && t?.error) body = html`<p class="muted">${t.error}</p>`;
+    else if (open && t && !t.total) body = html`<p class="muted">Nothing said yet.</p>`;
+    else if (open && t) {
+      const first = t.items[0]?.index ?? 0, end = first + t.items.length;
+      const pages = Math.max(1, Math.ceil(t.total / TRANSCRIPT_PAGE)), page = Math.ceil((t.total - end) / TRANSCRIPT_PAGE) + 1;
+      body = html`<div class="tx-nav">
+          <button class="quiet-pill" ?disabled=${!t.older} data-tip="Earlier messages" @click=${() => go(first)}>Older</button>
+          <span class="muted" data-tip=${`Messages ${first + 1}–${end} of ${t.total}`}>Page ${page} of ${pages}</span>
+          <button class="quiet-pill" ?disabled=${!t.newer} data-tip="Later messages" @click=${() => go(end + TRANSCRIPT_PAGE)}>Newer</button>
+          <button class="quiet-pill" ?disabled=${!t.newer} data-tip="The most recent messages" @click=${() => go(null)}>Latest</button>
+        </div>
+        <ol class="tx-list">${t.items.map((m) => html`<li data-tx=${m.index} class="tx-${m.role === 'user' ? 'you' : m.role === 'decker' ? 'decker' : 'other'}">
+          <div class="tx-head"><b>${m.role === 'user' ? 'You' : m.role === 'decker' ? 'Decker' : m.role || 'Unknown'}</b>${m.at ? html`
+            <span class="tx-when" data-tip=${new Date(m.at).toLocaleString()}>${txTime(m.at)}</span>` : nothing}</div>
+          <div class="tx-text">${txText(m)}</div></li>`)}</ol>`;
+    }
+    return html`<div class="tx ${open ? 'open' : ''}">
+      <button class="tx-summary" aria-expanded=${open} @click=${() => this.toggleTranscript(!open)}>
+        <span class="msym tx-chev">chevron_right</span>Decker transcript</button>
+      ${body}</div>`;
+  }
   // Follow Decker (the walking person): on unless turned off (slashed, inverted); greyed out with Decker's button.
   followButton() {
     const off = !!this.state.settings?.followOff, muted = !!this.state.settings?.deckerMuted, away = muted ? null : this.state.deckerAway ?? null;
@@ -2181,6 +2275,7 @@ class TopicBoard extends LitElement {
     this.pageY[from] = from === 'cards' ? (this.settingsOpen ? this.boardY : scrollY) : 0;
     this.settingsOpen = null;
     this.qrShown = false;
+    this.transcriptOpen = false; this.transcript = null; clearTimeout(this.txPoll);
     this.quietRender = true;
     this.agentsOpen = to === 'agents';
     this.dismissedView = to === 'dismissed';
@@ -2502,9 +2597,10 @@ class TopicBoard extends LitElement {
   // where you were. Agents (phone width) is the page left of the cards: the robot button goes there, or back to
   // the cards. The cards button (shown on Agents and Settings) goes to the cards.
   private boardY = 0;
-  async toggleSettings() {
+  async toggleSettings(tx: { before: number | null } | null = null) {
     if (this.settingsOpen) {
       this.settingsOpen = null;
+      this.transcriptOpen = false; this.transcript = null; clearTimeout(this.txPoll);
       this.qrShown = false;
       await this.updateComplete;
       scrollTo(0, this.boardY);
@@ -2513,6 +2609,7 @@ class TopicBoard extends LitElement {
     this.boardY = scrollY;
     await this.showSettings();
     if (!this.settingsOpen) return; // couldn't load it
+    if (tx) { this.transcriptOpen = true; await this.loadTranscript(tx.before); } // only after a reload with it open
     rec('page', { settings: true });
     await this.updateComplete;
     scrollTo(0, 0);
@@ -2613,6 +2710,7 @@ class TopicBoard extends LitElement {
         with hands-free off nobody is listening, so news waits until it's back on.</p>`)}
       ${this.state.settings?.deckerMuted && !DECKER_STATE_TEST ? nothing : html`<h4>What Decker is doing</h4>${this.deckerLegend()}`}
       ${toggle('followOff')}
+      ${this.transcriptBlock()}
       ${textSetting('helpersDir', html`<p class="muted">Where Decker's helper works when it looks something up for you, such as where a project's
         folder is: it may read anything in your home folder but is told never to change anything. Made if missing.</p>`)}
       <h3>New agents</h3>
@@ -3439,6 +3537,21 @@ class TopicBoard extends LitElement {
     .settings h3:first-child { margin-top: 0; }
     .quiet-pill.inverted { background: var(--fg); color: var(--bg); border-color: var(--fg); }
     .settings .row { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+    /* Settings → Voice → Decker transcript */
+    .tx { align-self: stretch; display: flex; flex-direction: column; gap: 8px; }
+    .tx-summary { align-self: flex-start; display: flex; align-items: center; gap: 2px; padding: 2px 6px 2px 0; border: 0; background: none;
+      font: inherit; font-size: 14px; color: var(--fg); cursor: pointer; }
+    .tx-chev { font-size: 20px; color: var(--muted); transition: transform .15s; }
+    .tx.open .tx-chev { transform: rotate(90deg); }
+    .tx-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .tx-nav .quiet-pill:disabled { opacity: .4; cursor: default; }
+    .tx-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+    .tx-list li { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 14px; overflow-wrap: anywhere; }
+    .tx-list li.tx-you { background: var(--card); }
+    .tx-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 2px; font-size: 13px; }
+    .tx-when, .tx-cut { color: var(--muted); }
+    .tx-when { font-size: 12px; }
+    .tx-cut { font-style: italic; }
     .settings .text-setting input { flex: 1; min-width: 0; font: inherit; font-size: 14px; color: var(--fg); background: var(--bg);
       border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
     /* A card's stamp (setting cardIcons): top-right, in one ink whatever colours the SVG has. */

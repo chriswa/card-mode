@@ -1069,6 +1069,29 @@ const authorized = (req, url) => {
   return given.length === TOKEN.length && crypto.timingSafeEqual(Buffer.from(given), Buffer.from(TOKEN));
 };
 const own = (obj, key) => Object.hasOwn(obj, key) && typeof obj[key] === 'function';
+// Settings → Voice → Decker transcript: everything Decker and the user said (decker/conversation.jsonl, never
+// trimmed), a page at a time. An item's index is its place among the file's lines (append-only, so it stays put).
+// The file is read whole when it changes (about 200 bytes a line: months of talk are well under a few MB), then
+// served from memory while its size and mtime hold.
+let transcriptCache = null;
+function deckerTranscript(before, limit) {
+  const file = path.join(DATA_DIR, 'decker', 'conversation.jsonl');
+  let st;
+  try { st = fs.statSync(file); } catch { return { items: [], total: 0, older: false, newer: false }; }
+  if (!transcriptCache || transcriptCache.size !== st.size || transcriptCache.mtimeMs !== st.mtimeMs) {
+    const items = [];
+    for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+      if (!line.trim()) continue;
+      try { const m = JSON.parse(line); if (m && typeof m.text === 'string') items.push({ at: typeof m.at === 'string' ? m.at : null, role: String(m.role ?? ''), text: m.text }); } catch {}
+    }
+    transcriptCache = { size: st.size, mtimeMs: st.mtimeMs, items };
+  }
+  const all = transcriptCache.items, total = all.length;
+  const end = before !== null && before >= 0 ? Math.min(before, total) : total;
+  const start = Math.max(0, end - limit);
+  return { items: all.slice(start, end).map((m, i) => ({ index: start + i, ...m })), total, older: start > 0, newer: end < total };
+}
+
 const json = (res, code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
 
 // Voice Operator (a separate macOS app: dictation, speech) serves a transcription API on loopback only,
@@ -1204,6 +1227,13 @@ const server = http.createServer(async (req, res) => {
     }
     // The Add project explorer's listing (listDirs).
     if (url.pathname === '/api/dirs' && req.method === 'GET') return json(res, 200, listDirs(url.searchParams.get('path') ?? ''));
+    // Settings → Voice → Decker transcript (deckerTranscript): `limit` items (10 by default, 50 at most) before
+    // index `before` (none: the newest), in the order they were said.
+    if (url.pathname === '/api/user/decker/transcript' && req.method === 'GET') {
+      const b = url.searchParams.get('before'), l = Number(url.searchParams.get('limit') ?? 10);
+      const before = b !== null && /^\d+$/.test(b) ? Number(b) : null;
+      return json(res, 200, deckerTranscript(before, Number.isInteger(l) ? Math.min(50, Math.max(1, l)) : 10));
+    }
     // /api/user/<action>/<card?>
     if (parts[0] === 'api' && parts[1] === 'user' && req.method === 'POST') {
       const b = await body(req);

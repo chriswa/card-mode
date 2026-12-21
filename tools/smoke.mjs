@@ -55,6 +55,28 @@ try {
   ok((await post('/api/agent/__proto__/c1', {})).status === 404, 'no prototype lookups as actions');
   ok(String(board(null, 'url', '--agent', 'alice')).startsWith(`${base}/?t=${token()}&agent=alice`), 'board url gives the link with the token');
 
+  // Settings → Voice → Decker transcript: conversation.jsonl a page at a time, newest page first, each in order
+  {
+    const tx = async (q = '') => (await fetch(`${base}/api/user/decker/transcript${q}`, authed())).json();
+    ok((await fetch(base + '/api/user/decker/transcript')).status === 401, 'the Decker transcript needs the token');
+    const none = await tx();
+    ok(none.total === 0 && none.items.length === 0 && !none.older && !none.newer, '…and with no conversation yet it is empty');
+    fs.mkdirSync(path.join(DATA, 'decker'), { recursive: true });
+    const lines = Array.from({ length: 25 }, (_, i) => JSON.stringify({ at: new Date(Date.UTC(2026, 11, 20, 10, i)).toISOString(), role: i % 2 ? 'decker' : 'user', text: `line ${i}` }));
+    lines.splice(5, 0, 'not json');
+    fs.writeFileSync(path.join(DATA, 'decker', 'conversation.jsonl'), lines.join('\n') + '\n');
+    const p1 = await tx();
+    ok(p1.total === 25 && p1.items.length === 10 && p1.items[0].index === 15 && p1.items[9].text === 'line 24' && p1.older && !p1.newer,
+      'the newest page is the last 10, oldest first, with older ones (a bad line skipped)');
+    ok(p1.items[0].role === 'decker' && typeof p1.items[0].at === 'string', '…each with who said it and when');
+    const p3 = await tx('?before=5&limit=10');
+    ok(p3.items.length === 5 && p3.items[0].index === 0 && !p3.older && p3.newer, 'the oldest page holds what is left, with newer ones');
+    ok((await tx('?limit=1000')).items.length === 25 && (await tx('?before=999')).items.length === 10, '…limit is capped, and before past the end is the newest');
+    fs.appendFileSync(path.join(DATA, 'decker', 'conversation.jsonl'), JSON.stringify({ at: new Date().toISOString(), role: 'decker', text: 'new *INTERRUPTED*' }) + '\n');
+    const p4 = await tx();
+    ok(p4.total === 26 && p4.items.at(-1).text === 'new *INTERRUPTED*', 'a line appended later shows up');
+  }
+
   // Settings and identity
   const info = await (await fetch(base + '/api/info', authed())).json();
   ok(info.root === ROOT && typeof info.version === 'string', '/api/info names the code the server runs');

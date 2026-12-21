@@ -66,6 +66,11 @@ const AGENT_SETTINGS = {
     choices: [[0, 'Off — Claude Code decides', 'Only Claude Code\'s own auto-compact'],
       ...[9, 8, 7, 6, 5, 4, 3, 2, 1].map((n) => [n * 100000, `${n * 100}k`, `Compact once its context passes ${n * 100}k tokens`])],
     help: 'Card Mode compacts this agent once its context passes the number (checked after each turn); Claude Code\'s own auto-compact still applies at its usual point.' },
+  // `ownedOnly`: means something only for agents the board started (spawned.json); the page shows it disabled for others.
+  autoSleep: { label: 'Auto-sleep after 60 idle minutes', kind: 'choice', default: true, ownedOnly: true,
+    choices: [[true, 'On', 'Card Mode closes its session after an idle hour and resumes it when something arrives for it'],
+      [false, 'Off', 'Its session stays open however long it idles']],
+    help: 'Idle: no turn running, no working line on its cards, nothing unread, no prompt in its terminal, no compact. Asleep, its session is closed; your next card or reply, a message, or Wake in its ⋯ menu resumes it (claude --resume).' },
 };
 const isAgentChoice = (key, v) => Object.hasOwn(AGENT_SETTINGS, key) && AGENT_SETTINGS[key].choices.some(([c]) => c === v);
 const agentDefault = (key) => (isAgentChoice(key, config.agentDefaults?.[key]) ? config.agentDefaults[key] : AGENT_SETTINGS[key].default);
@@ -208,7 +213,8 @@ function publicState() {
   const agentsOut = Object.fromEntries(Object.entries(agents).map(([k, a]) => [k, { ...a, color: effectiveColor(a), ...(isColor(a.color) ? { ownColor: a.color } : {}), status: agentStatus(k), lastSeen: new Date(liveOf(k).seen).toISOString(),
     ...((liveOf(k).context ?? a.context) !== undefined ? { context: liveOf(k).context ?? a.context } : {}),
     ...(liveOf(k).compact ? { compact: liveOf(k).compact.phase } : {}), ...(liveOf(k).compactError ? { compactError: liveOf(k).compactError.text } : {}),
-    ...(asking(k) ? { asking: { tool: liveOf(k).asking.tool, ...(liveOf(k).asking.summary ? { summary: liveOf(k).asking.summary } : {}), since: new Date(liveOf(k).asking.since).toISOString() } } : {}) }]));
+    ...(asking(k) ? { asking: { tool: liveOf(k).asking.tool, ...(liveOf(k).asking.summary ? { summary: liveOf(k).asking.summary } : {}), since: new Date(liveOf(k).asking.since).toISOString() } } : {}),
+    ...(liveOf(k).waking ? { waking: true } : {}), ...(liveOf(k).sleeping ? { sleeping: true } : {}), ...(liveOf(k).wakeError ? { wakeError: liveOf(k).wakeError.text } : {}) }]));
   // owned: the board started it (its session is in the spawner's registry), so the page offers to kill it;
   // attach: how to reach its terminal, from the same registry.
   const spawnedBy = spawnedSessions();
@@ -249,6 +255,7 @@ function changed() {
 function broadcast() {
   if (colorProjects()) save(); // a project that just appeared (a spawn's, say) gets its colour before anyone sees it
   feedDiff();
+  trackWorking();
   const data = `data: ${JSON.stringify(publicState())}\n\n`;
   for (const res of streams) res.write(data);
 }
@@ -371,6 +378,7 @@ function queueCompact(k, why, auto = false) {
   const l = liveOf(k);
   l.compact = { id: id('x'), at: Date.now(), phase: 'queued', ...(auto ? { auto: true } : {}) };
   delete l.compactError;
+  idleReset(k, 'a compact was asked for');
   note(why);
   broadcast();
 }
@@ -394,6 +402,7 @@ function compactFailed(l) {
 const asking = (k) => { const a = live.get(k)?.asking; return !!a && Date.now() - a.heard < ASKING_LAPSE_MS; };
 function agentStatus(k) {
   const l = liveOf(k), t = Date.now();
+  if (state.agents[k]?.asleep) return 'asleep'; // put to sleep by the board (auto-sleep): not gone, wakes on demand
   if (l.left) return 'disconnected';
   if (asking(k)) return 'asking';
   // (after handing it events, give it 5 minutes to work before expecting its listener back)
@@ -457,6 +466,7 @@ setInterval(() => {
     if (l.compactError && t - l.compactError.at > 2 * 60000) { delete l.compactError; expired = true; }
     if (l.asking && t - l.asking.heard >= ASKING_LAPSE_MS) { note(`${k} stopped asking for permission (not heard for ${Math.round((t - l.asking.heard) / 1000)}s)`); delete l.asking; expired = true; }
   }
+  if (sleepHousekeeping(t)) expired = true;
   for (const [k, s] of starting) if (t - s.at > STARTING_MS) { note(`${k} never joined (started ${Math.round(STARTING_MS / 60000)} min ago); placeholder dropped`); starting.delete(k); expired = true; }
   staleWorking(t);
   const now = JSON.stringify(Object.keys(state.agents).map((k) => [k, agentStatus(k)]));
@@ -476,7 +486,7 @@ function staleWorking(t) {
   for (const c of state.cards) {
     if (c.dismissed || !c.working || !c.agent || !state.agents[c.agent]) continue;
     const s = touched.get(c.id) ?? touched.set(c.id, { at: STARTED, told: 0 }).get(c.id);
-    if (s.told >= STALE_WORKING_TRIES || t - s.at < STALE_WORKING_MS || agentStatus(c.agent) === 'disconnected') continue;
+    if (s.told >= STALE_WORKING_TRIES || t - s.at < STALE_WORKING_MS || ['disconnected', 'asleep'].includes(agentStatus(c.agent))) continue;
     s.told++; s.at = t;
     const mins = Math.round(STALE_WORKING_MS / 60000);
     const quiet = mins >= 1 ? `${mins} minute${mins === 1 ? '' : 's'}` : `${Math.round(STALE_WORKING_MS / 1000)} seconds`;
@@ -486,11 +496,195 @@ function staleWorking(t) {
   }
 }
 
+// ---------- auto-sleep (agents the board started) ----------
+// An agent the board started (its session in the spawner's registry: `owned`), with its `autoSleep` setting on, is
+// put to sleep once it has been idle for SLEEP_MS (an hour): the spawner's `sleep --session` ends its session but
+// keeps it registered, asleep. Idle means ALL of these held the whole time: no turn running (its hooks module
+// reports turns: /api/agent/turn; a session that doesn't, an old or missing module, never sleeps), no working line on
+// any of its open cards, nothing waiting in its inbox, no prompt in its terminal (`asking`), no compact. Anything
+// that breaks one starts the clock again. Asleep (`asleep` on the agent, kept in board.json; never forgotten, status
+// 'asleep', not 'disconnected'), it is woken (`spawn wake --session`: claude --resume) as soon as something arrives
+// for it (toAgent), or by the user's Wake; it is awake again once its session registers or resumes. The idle clock and
+// turn state are in memory: after a board restart the clock starts afresh, and the turn state comes with the
+// module's next report (it repeats it every minute).
+const SLEEP_MS = Number(process.env.BOARD_SLEEP_MS || 60 * 60000);
+const SLEEP_CHECK_MS = Number(process.env.BOARD_SLEEP_CHECK_MS || 15000);
+const TURN_LAPSE_MS = Number(process.env.BOARD_TURN_LAPSE_MS || 3 * 60000); // turn state not repeated for this long: unknown
+const WAKE_MS = Number(process.env.BOARD_WAKE_MS || 3 * 60000); // woken but not back on the board after this: failed
+const QUIET_EVENTS = new Set(['dismissed', 'renamed', 'stale-working']);
+// The lifecycle diary: every sleep, wake and working-state change, to events.log (a line) and to
+// agent-lifecycle.jsonl (one JSON object per event, for piecing stories together later).
+const LIFECYCLE_LOG = path.join(DATA_DIR, 'agent-lifecycle.jsonl');
+function lifecycle(event, k, data, line) {
+  note(line);
+  try { fs.appendFileSync(LIFECYCLE_LOG, JSON.stringify({ at: now(), local: localStamp(), event, agent: k, ...(state.agents[k] ? { name: state.agents[k].name } : {}), ...data }) + '\n'); } catch {}
+}
+const mins = (ms) => Math.round(ms / 60000);
+// Claude Code's transcript of a session (~/.claude/projects/<dir slug>/<session>.jsonl), if it can be found.
+function transcriptOf(session, cwd) {
+  if (!session) return null;
+  const projects = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects');
+  if (cwd) { const f = path.join(projects, cwd.replace(/[^A-Za-z0-9]/g, '-'), `${session}.jsonl`); if (fs.existsSync(f)) return f; }
+  try { for (const d of fs.readdirSync(projects)) { const f = path.join(projects, d, `${session}.jsonl`); if (fs.existsSync(f)) return f; } } catch {}
+  return null;
+}
+const agentBySession = (session) => (session ? Object.keys(state.agents).find((k) => state.agents[k].session === session) : undefined);
+const openCardsOf = (k) => state.cards.filter((c) => !c.dismissed && c.agent === k).map((c) => ({ card: c.id, title: c.title }));
+// What keeps agent k awake right now (empty: it's idle).
+function sleepBlockers(k) {
+  const l = liveOf(k), t = Date.now(), out = [];
+  if (!l.turn || t - l.turn.heard > TURN_LAPSE_MS) out.push('its session reports no turns (hooks module old or missing)');
+  else if (l.turn.active) out.push('a turn is running');
+  const working = state.cards.filter((c) => !c.dismissed && c.agent === k && c.working);
+  if (working.length) out.push(`working on ${working.map((c) => c.id).join(', ')}`);
+  if (state.inbox.some((e) => e.agent === k)) out.push('events wait in its inbox');
+  if (asking(k)) out.push('a prompt waits in its terminal');
+  if (l.compact) out.push('a compact is under way');
+  return out;
+}
+const IDLE_SATISFIED = ['no turn running', 'no working lines', 'inbox empty', 'no terminal prompt', 'no compact'];
+// Whether agent k is one auto-sleep looks after at all.
+function sleepEligible(k) {
+  const a = state.agents[k], l = liveOf(k);
+  return !!(a?.session && spawnedSessions().has(a.session) && !a.asleep && agentSetting(k, 'autoSleep') && !l.left && !l.sleeping && !l.waking
+    && Date.now() >= (l.sleepBackoff ?? 0));
+}
+// The idle clock starts again (`why`). Noted only once it had run past half the wait, to keep the log terse.
+function idleReset(k, why) {
+  const l = live.get(k);
+  if (!l?.idleSince) return;
+  if (l.idleHalf) lifecycle('idle-reset', k, { reason: why, idleMinutes: mins(Date.now() - l.idleSince) }, `${k}'s idle clock reset after ${mins(Date.now() - l.idleSince)} min: ${why}`);
+  l.idleSince = null; l.idleHalf = false;
+}
+function sleepCheck() {
+  const t = Date.now();
+  for (const k of Object.keys(state.agents)) {
+    const l = liveOf(k);
+    if (!sleepEligible(k)) { if (l.idleSince && !l.sleeping) { l.idleSince = null; l.idleHalf = false; } continue; }
+    const why = sleepBlockers(k);
+    if (why.length) { idleReset(k, why[0]); continue; }
+    if (!l.idleSince) { l.idleSince = t; continue; }
+    const idle = t - l.idleSince;
+    if (!l.idleHalf && idle >= SLEEP_MS / 2) { l.idleHalf = true; lifecycle('idle', k, { idleMinutes: mins(idle), sleepsInMinutes: mins(SLEEP_MS - idle) }, `${k} idle ${mins(idle)} min (sleeps at ${mins(SLEEP_MS)} unless something happens)`); }
+    if (idle >= SLEEP_MS) void sleepAgent(k, 'idle');
+  }
+}
+setInterval(sleepCheck, SLEEP_CHECK_MS).unref();
+// Puts agent k to sleep (`by`: 'idle', or 'user': Sleep now). Resolves to the spawner's { ok, error?, output? }.
+async function sleepAgent(k, by) {
+  const a = state.agents[k], l = liveOf(k);
+  if (!a?.session) return { ok: false, error: `${a?.name ?? k}'s Claude session isn't known` };
+  if (a.asleep) return { ok: true, already: true };
+  if (l.sleeping) return { ok: true, pending: true };
+  l.sleeping = true;
+  const session = a.session, idleMinutes = l.idleSince ? mins(Date.now() - l.idleSince) : null, lastTurn = l.turn ? new Date(l.turn.since).toISOString() : null;
+  const r = await runSpawner(['sleep', '--session', session]);
+  l.sleeping = false;
+  const key = agentBySession(session) ?? k; // (renamed meanwhile: the same session)
+  const transcript = transcriptOf(session, state.agents[key]?.cwd);
+  if (!r.ok) {
+    liveOf(key).sleepBackoff = Date.now() + SLEEP_MS; liveOf(key).idleSince = null; liveOf(key).idleHalf = false;
+    lifecycle('sleep-failed', key, { by, session, error: r.error, spawner: spawner().own ? SPAWN_OVERRIDE : 'built-in' },
+      `sleep for ${key} (session ${session}) failed: ${r.error}${spawner().own ? ` (your spawner ${SPAWN_OVERRIDE} needs \`sleep --session <id>\`; not tried again for ${mins(SLEEP_MS)} min)` : ''}`);
+    broadcast();
+    return r;
+  }
+  const b = state.agents[key];
+  if (!b) return r;
+  const lk = liveOf(key);
+  b.asleep = { since: now(), session, ...(transcript ? { transcript } : {}) };
+  lk.idleSince = null; lk.idleHalf = false; delete lk.turn; delete lk.asking; delete lk.compact; delete lk.wakeError;
+  const open = openCardsOf(key);
+  lifecycle('sleep', key, { by, session, transcript, idleMinutes, lastTurnChange: lastTurn, ...(by === 'idle' ? { satisfied: IDLE_SATISFIED } : {}), openCards: open },
+    `${key} put to sleep (${by === 'idle' ? `idle ${idleMinutes} min: ${IDLE_SATISFIED.join(', ')}` : 'the user asked'}); session ${session}${transcript ? `, transcript ${transcript}` : ''}; open cards: ${open.map((c) => `${c.card} "${c.title}"`).join(', ') || 'none'}`);
+  changed();
+  // Something arrived while it was going to sleep: wake it straight away.
+  const waiting = state.inbox.find((e) => e.agent === key && !QUIET_EVENTS.has(e.type));
+  if (waiting) void wakeAgent(key, `${wakeTrigger(waiting)} (arrived while it was going to sleep)`);
+  return r;
+}
+// What woke it, in words, from the inbox event that did.
+const wakeTrigger = (e) => `${e.type}${e.card ? ` on ${e.card} "${card(e.card)?.title || e.title || 'untitled'}"` : ''}${e.from ? ` from ${e.from}` : ''}${e.msg ? ` (${e.msg})` : ''}`;
+// Wakes agent k (`trigger`: why, for the diary). One wake at a time; a failure is kept on the agent (wakeError,
+// shown on the page) and noted. Resolves to the spawner's { ok, error?, output? }.
+async function wakeAgent(k, trigger) {
+  const a = state.agents[k], l = liveOf(k);
+  if (!a?.asleep) return { ok: true, already: true };
+  if (l.waking) return { ok: true, pending: true };
+  const session = a.asleep.session ?? a.session;
+  l.waking = { at: Date.now(), trigger };
+  delete l.wakeError;
+  const transcript = transcriptOf(session, a.cwd);
+  lifecycle('wake', k, { trigger, session, transcript, asleepMinutes: mins(Date.now() - Date.parse(a.asleep.since)) },
+    `waking ${k} (asleep ${mins(Date.now() - Date.parse(a.asleep.since))} min): ${trigger}; session ${session}${transcript ? `, transcript ${transcript}` : ''}`);
+  broadcast();
+  const r = await runSpawner(['wake', '--session', session]);
+  const key = agentBySession(session) ?? k, lk = liveOf(key);
+  if (!r.ok) {
+    delete lk.waking;
+    lk.wakeError = { text: r.error, at: Date.now() };
+    lifecycle('wake-failed', key, { trigger, session, error: r.error }, `waking ${key} failed: ${r.error}`);
+    broadcast();
+    return r;
+  }
+  if (state.agents[key]?.asleep && lk.waking) note(`${key}'s session is starting again${r.output ? ` (${r.output.split('\n')[0]})` : ''}; awake once it is back on the board`);
+  return r;
+}
+// Agent k is back (its session registered, resumed or reported a turn): no longer asleep.
+function awoke(k, how) {
+  const a = state.agents[k];
+  if (!a?.asleep) return;
+  const l = liveOf(k);
+  lifecycle('awake', k, { how, session: a.asleep.session, asleepMinutes: mins(Date.now() - Date.parse(a.asleep.since)), ...(l.waking ? { trigger: l.waking.trigger, wakeSeconds: Math.round((Date.now() - l.waking.at) / 1000) } : {}) },
+    `${k} is awake again (${how}${l.waking ? `, ${Math.round((Date.now() - l.waking.at) / 1000)}s after waking it for ${l.waking.trigger}` : ''})`);
+  delete a.asleep; delete l.waking; delete l.wakeError;
+}
+// From the 5-second loop: a wake that never came back, a wake error that has been shown long enough, and an asleep
+// agent the spawner no longer knows (it can't be woken: it goes back to the usual rules). True if anything changed.
+function sleepHousekeeping(t) {
+  let changedAny = false;
+  for (const [k, l] of live) {
+    if (l.waking && t - l.waking.at > WAKE_MS) {
+      lifecycle('wake-failed', k, { trigger: l.waking.trigger, error: 'never came back to the board' }, `waking ${k} failed: its session never came back to the board (${mins(WAKE_MS)} min)`);
+      l.wakeError = { text: `its session was started again but never came back to the board`, at: t };
+      delete l.waking; changedAny = true;
+    }
+    if (l.wakeError && t - l.wakeError.at > 10 * 60000 && !state.agents[k]?.asleep) { delete l.wakeError; changedAny = true; }
+  }
+  for (const [k, a] of Object.entries(state.agents)) {
+    if (a.asleep && !spawnedSessions().has(a.asleep.session ?? a.session) && !liveOf(k).waking) {
+      lifecycle('asleep-dropped', k, { session: a.asleep.session }, `${k} no longer asleep: its session ${a.asleep.session} isn't in the spawner's registry any more`);
+      delete a.asleep; liveOf(k).left = true; liveOf(k).seen = 0; save(); changedAny = true;
+    }
+  }
+  return changedAny;
+}
+// Working-state changes per agent, for the diary: its first card starting to work (none → some), and its last one
+// stopping (some → none). Worked out on every broadcast, like the feed.
+let workingBy = null; // agent key -> Map(card id -> working line)
+function trackWorking() {
+  const nowBy = new Map();
+  for (const c of state.cards) if (!c.dismissed && c.working && c.agent) (nowBy.get(c.agent) ?? nowBy.set(c.agent, new Map()).get(c.agent)).set(c.id, c.working);
+  const list = (m) => [...m].map(([cid, line]) => ({ card: cid, title: card(cid)?.title ?? '', line }));
+  if (workingBy) {
+    for (const [k, m] of nowBy) if (!workingBy.has(k)) lifecycle('working-start', k, { cards: list(m) }, `${k} started working: ${list(m).map((c) => `${c.card} "${c.line}"`).join(', ')}`);
+    for (const [k, m] of workingBy) if (!nowBy.has(k)) lifecycle('working-stop', k, { cards: list(m) }, `${k} stopped working (last: ${list(m).map((c) => `${c.card} "${c.line}"`).join(', ')})`);
+  }
+  workingBy = nowBy;
+}
+
 // ---------- the agent's inbox ----------
 const waiters = [];
 function toAgent(event) {
-  state.inbox.push({ id: id('e'), at: now(), agent: card(event.card)?.agent, ...event });
+  const e = { id: id('e'), at: now(), agent: card(event.card)?.agent, ...event };
+  state.inbox.push(e);
   while (waiters.length) waiters.shift()();
+  // Something for it: its idle clock starts again, and an agent the board put to sleep wakes (not for a dismissal,
+  // a rename or the board's own reminder: nothing to do now; it finds them when it next wakes).
+  if (e.agent && state.agents[e.agent]) {
+    idleReset(e.agent, `${e.type} event`);
+    if (state.agents[e.agent].asleep && !QUIET_EVENTS.has(e.type)) void wakeAgent(e.agent, wakeTrigger(e));
+  }
 }
 
 // ---------- renaming agents ----------
@@ -1416,6 +1610,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 200, {});
         }
         if (agentStatus(k) === 'disconnected') return json(res, 400, { error: 'that agent is disconnected' });
+        if (agentStatus(k) === 'asleep') return json(res, 400, { error: `${state.agents[k].name} is asleep: wake it first` });
         if (!l.compact) queueCompact(k, `compact asked for ${k}`);
         return json(res, 200, { id: l.compact.id });
       }
@@ -1434,8 +1629,27 @@ const server = http.createServer(async (req, res) => {
           : `Couldn't kill ${a.name}: ${r.error}` });
         const l = liveOf(k);
         l.left = true; l.seen = 0; delete l.compact; delete l.asking; // (its open poll, if any, ends as the session dies)
+        if (a.asleep) { note(`${k} was asleep when killed`); delete a.asleep; delete l.waking; }
         changed();
         return json(res, 200, { ok: true, output: r.output });
+      }
+      // Put an agent the board started to sleep now (Sleep now in its ⋯ menu, `board user sleep`), or wake one that is
+      // asleep (Wake, `board user wake`): see auto-sleep. Agents started elsewhere: refused.
+      if (parts[2] === 'sleep' || parts[2] === 'wake') {
+        const k = resolveAgent(parts[3]);
+        if (!k || !Object.hasOwn(state.agents, k)) return json(res, 404, { error: 'unknown agent' });
+        const a = state.agents[k];
+        if (parts[2] === 'wake') {
+          if (!a.asleep) return json(res, 200, { already: true });
+          const r = await wakeAgent(k, 'the user (Wake)');
+          return r.ok ? json(res, 200, { ok: true, ...(r.pending ? { pending: true } : {}) }) : json(res, 500, { error: `Couldn't wake ${a.name}: ${r.error}` });
+        }
+        if (!a.session || !spawnedSessions().has(a.session)) return json(res, 403, { error: `${a.name} wasn't started by Card Mode, so the board can't put it to sleep` });
+        if (a.asleep) return json(res, 200, { already: true });
+        const r = await sleepAgent(k, 'user');
+        return r.ok ? json(res, 200, { ok: true }) : json(res, 500, { error: spawner().own
+          ? `Your spawner (${SPAWN_OVERRIDE}) couldn't put ${a.name} to sleep: ${r.error}. A spawner does it with \`spawn sleep --session <id>\` (see spawn/README.md).`
+          : `Couldn't put ${a.name} to sleep: ${r.error}` });
       }
       // Decker is talking about this card (it spoke of it or acted on it): see deckerFocus.
       if (parts[2] === 'focus') {
@@ -1567,7 +1781,7 @@ const server = http.createServer(async (req, res) => {
       } finally { if (l) { l.polls--; l.seen = Date.now(); } }
       if (gone) return;
       const events = state.inbox.filter(mine);
-      if (l && events.length) l.busyUntil = Date.now() + 5 * 60000;
+      if (l && events.length) { l.busyUntil = Date.now() + 5 * 60000; idleReset(resolveAgent(who), 'it took events from its inbox'); }
       state.inbox = state.inbox.filter((e) => !mine(e));
       // What the agent has now read, per card: its replies answer up to here (`unread`).
       for (const e of events) {
@@ -1618,6 +1832,7 @@ const server = http.createServer(async (req, res) => {
         if (b.project === undefined && !project) project = r.old.project;
         note(`renamed agent ${from} to ${key}`);
       }
+      awoke(key, 'its session registered');
       const prev = state.agents[key];
       // A colour is the user's to give (/api/user/agentColor): one sent here is ignored; a set one is kept (a rename's too).
       const ownColor = prev?.color ?? (from ? r.old.color : undefined);
@@ -1694,6 +1909,33 @@ const server = http.createServer(async (req, res) => {
       // The agent's threshold (0: off), and whether a compact waits for it: the hooks module then takes it at once.
       return json(res, 200, { autoCompactEarly: agentSetting(b.agent, 'autoCompactEarly'), compactQueued: !!l.compact });
     }
+    // The agent's session started a turn of its main loop (`active: true`) or ended one (`false`), repeated every minute
+    // while nothing changes: the hooks module does it, not the agent. Auto-sleep goes by it (a session that never
+    // reports, or stopped reporting for TURN_LAPSE_MS, is never put to sleep). A report also says the session is
+    // alive, so an asleep agent reporting is awake.
+    if (url.pathname === '/api/agent/turn' && req.method === 'POST') {
+      const b = await body(req);
+      const k = typeof b.agent === 'string' ? resolveAgent(b.agent) : undefined;
+      if (!k || !Object.hasOwn(state.agents, k)) return json(res, 404, { error: 'unknown agent' });
+      if (typeof b.active !== 'boolean') return json(res, 400, { error: 'active must be true or false' });
+      const l = liveOf(k), t = Date.now(), was = l.turn;
+      l.turn = { active: b.active, heard: t, since: was && was.active === b.active ? was.since : t };
+      if (b.active || was?.active) idleReset(k, b.active ? 'a turn is running' : 'a turn ended');
+      if (state.agents[k].asleep) { awoke(k, 'its session reported a turn'); changed(); }
+      return json(res, 200, { autoSleep: agentSetting(k, 'autoSleep') });
+    }
+    // An agent turning its own auto-sleep on or off (`board autosleep on|off`): the same setting as in its Settings….
+    if (url.pathname === '/api/agent/autosleep' && req.method === 'POST') {
+      const b = await body(req);
+      const k = typeof b.agent === 'string' ? resolveAgent(b.agent) : undefined;
+      if (!k || !Object.hasOwn(state.agents, k)) return json(res, 404, { error: 'unknown agent: say which agent you are (--agent)' });
+      if (typeof b.on !== 'boolean') return json(res, 400, { error: 'on must be true or false' });
+      state.agents[k].settings = { ...state.agents[k].settings, autoSleep: b.on };
+      note(`${k}'s autoSleep = ${b.on} (board autosleep, from the agent)`);
+      changed();
+      const a = state.agents[k], owned = !!(a.session && spawnedSessions().has(a.session));
+      return json(res, 200, { autoSleep: b.on, owned });
+    }
     // The agent's session is showing a prompt in its terminal that waits for the user (`asking: true`, with the
     // tool and a one-line summary), or no longer is (`asking: false`). From the hooks module, not the agent.
     if (url.pathname === '/api/agent/permission' && req.method === 'POST') {
@@ -1706,6 +1948,7 @@ const server = http.createServer(async (req, res) => {
         const same = l.asking && l.asking.tool === tool && l.asking.summary === summary;
         if (!same) note(`${b.agent} is asking for permission: ${tool}${summary ? ` (${summary})` : ''}`);
         l.asking = { tool, ...(summary ? { summary } : {}), since: same ? l.asking.since : t, heard: t };
+        idleReset(b.agent, 'a prompt is waiting in its terminal');
         l.seen = Math.max(l.seen, t); // a sign of life: once the prompt is answered it isn't counted as long gone
         if (!same) broadcast();
       } else if (l.asking) {
@@ -1781,6 +2024,7 @@ const server = http.createServer(async (req, res) => {
         k = key; recreated = true;
       }
       if (session) state.agents[k].session = session;
+      awoke(k, 'its session resumed');
       const l = liveOf(k);
       l.seen = l.acted = Date.now(); delete l.left;
       note(`agent ${k} resumed (its Claude session came back${recreated ? '; brought back after being forgotten' : ''})`);
@@ -1795,10 +2039,10 @@ const server = http.createServer(async (req, res) => {
         changed();
         return json(res, 200, {});
       }
-      if (parts[2] === 'create') { const c = agent.create(b); if (b.agent) liveOf(b.agent).acted = Date.now(); changed(); return json(res, 200, { id: c.id }); }
+      if (parts[2] === 'create') { const c = agent.create(b); if (b.agent) { liveOf(b.agent).acted = Date.now(); idleReset(b.agent, 'it made a card'); } changed(); return json(res, 200, { id: c.id }); }
       const c = card(parts[3]);
       if (!c || !own(agent, parts[2])) return json(res, 404, { error: 'unknown' });
-      if (c.agent) liveOf(c.agent).acted = Date.now();
+      if (c.agent) { liveOf(c.agent).acted = Date.now(); idleReset(c.agent, `it used ${parts[2]} on ${c.id}`); }
       touch(c);
       try { agent[parts[2]](c, b); } catch (e) { if (e instanceof BadRequest) return json(res, 400, { error: e.message }); throw e; }
       changed();
@@ -1843,6 +2087,7 @@ function sortOrder(byPriority) {
 }
 
 feedDiff(); // the feed starts from the board as it is now
+trackWorking(); // …and so does the working-state diary
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`card mode on http://127.0.0.1:${PORT}/`);
   drawIcons(); // stamps missing or out of date (STAMP_VERSION)

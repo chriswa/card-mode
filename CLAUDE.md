@@ -153,6 +153,17 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   button (modal confirm; `/api/user/kill/<agent>` runs `spawn kill --session <id>`, which ends the session and drops it from
   the registry so it isn't revived, then the agent is gone at once as on `board leave`; 403 for others); agents started
   elsewhere wear a quiet mark in the filter list instead.
+- **Auto-sleep** (owned agents, per-agent setting `autoSleep`, on by default, `ownedOnly`): idle for `BOARD_SLEEP_MS`
+  (60 min) = no turn running (the hooks module posts `/api/agent/turn {active}` at main-turn start/end and every minute;
+  never reported or lapsed 3 min: never sleeps), no working line, nothing in its inbox, not `asking`, not compacting; any
+  of them resets the in-memory clock (`sleepCheck`, every `BOARD_SLEEP_CHECK_MS`). Sleep = `spawn sleep --session`
+  (registry entry kept, `asleep: true`; revive skips it); the agent gets `asleep` in board.json, status `asleep` (never
+  forgotten, not disconnected: cards and messages to it are accepted). Anything for it in `toAgent` (not dismissed,
+  renamed, stale-working) or the user's Wake runs `spawn wake --session` (`claude --resume`), one at a time; register,
+  resume or a turn report clears `asleep`; failures go to `wakeError` (page toasts). `board autosleep on|off`,
+  `board user sleep|wake`. **Lifecycle log**: sleeps, wakes (trigger, transcript path), failures, idle past half the wait
+  and resets after that, and per-agent working none→some / some→none go to events.log and, structured, one JSON object
+  per line, to `~/.card-mode/agent-lifecycle.jsonl` (`lifecycle()` in server.mjs).
 
 ## Page behaviour the owner cares about
 

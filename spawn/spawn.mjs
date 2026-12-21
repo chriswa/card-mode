@@ -6,12 +6,16 @@
 //   spawn.mjs --dir <dir> [--project <name>] [--name <agent>] [--fork <claude-session-id>] [--permission-mode <mode>]
 //   spawn.mjs revive        after a reboot: bring back the sessions it started (claude --resume)
 //   spawn.mjs kill --session <claude-session-id>   end a session it started, and forget it (not revived)
+//   spawn.mjs sleep --session <claude-session-id>  end a session it started, but keep it (asleep: true) to wake later
+//   spawn.mjs wake --session <claude-session-id>   bring an asleep session back (claude --resume), as revive does
 //
 // Its registry, <board data>/spawned.json (BOARD_DATA, else ~/.card-mode), keeps one entry per session it
-// started: { tmux, attach, dir, project, name, session, boot, created, forkOf }. `session` is the Claude
+// started: { tmux, attach, dir, project, name, session, boot, created, forkOf, asleep, sleptAt }. `session` is the Claude
 // session id (given with --session-id, so known from the start); `boot` is when the computer last booted,
 // so `revive` can tell a session lost to a reboot (bring it back) from one someone closed (forget it).
-// The board reads `attach` (matched by session id) for its "copy the attach command" button.
+// The board reads `attach` (matched by session id) for its "copy the attach command" button. An `asleep` entry
+// was put to sleep by the board (auto-sleep, or Sleep now): its tmux session is gone on purpose, `revive` leaves
+// it alone, and `wake` brings it back when something arrives for it.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -108,6 +112,13 @@ function firstPrompt({ name, project, fork }) {
   return `/card-mode Register ${who}.`;
 }
 
+// How a registry entry comes back (revive, wake): its conversation resumed, or, if it never got as far as a
+// transcript, a fresh start under the same session id.
+function resumeArgs(e) {
+  const mode = e.permissionMode ? ['--permission-mode', e.permissionMode] : [];
+  return hasTranscript(e.session) ? ['--resume', e.session, ...mode] : [...mode, '--session-id', e.session, firstPrompt(e)];
+}
+
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30);
 function uniqueName(base) {
   for (let i = 1; ; i++) { const n = i === 1 ? base : `${base}-${i}`; if (!hasSession(n) && !readRegistry().some((e) => e.tmux === n)) return n; }
@@ -149,11 +160,11 @@ if (cmd === 'revive') {
   const boot = bootTime();
   const keep = [];
   for (const e of readRegistry()) {
+    if (e.asleep) { keep.push(e); console.log(`left ${e.tmux} asleep (it wakes when something arrives for it)`); continue; }
     if (hasSession(e.tmux)) { keep.push(e); continue; }
     if (Math.abs(boot - (e.boot ?? boot)) < 120) { console.log(`forgot ${e.tmux} (closed)`); continue; }
     if (!fs.existsSync(e.dir)) { console.log(`forgot ${e.tmux} (${e.dir} is gone)`); continue; }
-    const mode = e.permissionMode ? ['--permission-mode', e.permissionMode] : [];
-    const claudeArgs = hasTranscript(e.session) ? ['--resume', e.session, ...mode] : [...mode, '--session-id', e.session, firstPrompt(e)];
+    const claudeArgs = resumeArgs(e);
     try {
       tmux('new-session', '-d', '-s', e.tmux, '-c', e.dir, '-x', '200', '-y', '50',
         ...['BOARD_PORT', 'BOARD_DATA'].filter((k) => process.env[k]).flatMap((k) => ['-e', `${k}=${process.env[k]}`]), command(claudeArgs));
@@ -182,6 +193,44 @@ if (cmd === 'kill') {
   }
   writeRegistry(readRegistry().filter((x) => x.session !== k.session));
   console.log(`killed ${e.tmux}`);
+  process.exit(0);
+}
+
+if (cmd === 'sleep') {
+  // The board's auto-sleep (or Sleep now): end the tmux session like kill, but keep the entry, marked asleep, so
+  // `wake` can resume it and `revive` leaves it be. Already gone: just marked.
+  const [k] = args(process.argv.slice(3));
+  if (typeof k.session !== 'string' || !k.session) fail('usage: spawn sleep --session <claude-session-id>');
+  const e = readRegistry().find((x) => x.session === k.session);
+  if (!e) fail(`no session ${k.session} among the ones this spawner started`);
+  if (hasSession(e.tmux)) {
+    try { tmux('kill-session', '-t', `=${e.tmux}`); }
+    catch (err) { fail(`tmux could not end ${e.tmux}: ${String(err.stderr || err.message).trim()}`); }
+  }
+  writeRegistry(readRegistry().map((x) => (x.session === k.session ? { ...x, asleep: true, sleptAt: new Date().toISOString() } : x)));
+  console.log(`asleep ${e.tmux}`);
+  process.exit(0);
+}
+
+if (cmd === 'wake') {
+  // Bring an asleep session back: `claude --resume <session>` in a new tmux session of the same name, in its
+  // directory, as revive does after a reboot (the plugin's reconnect gets it listening again). Its tmux session
+  // already up (someone resumed it by hand): just no longer asleep.
+  const [k] = args(process.argv.slice(3));
+  if (typeof k.session !== 'string' || !k.session) fail('usage: spawn wake --session <claude-session-id>');
+  const e = readRegistry().find((x) => x.session === k.session);
+  if (!e) fail(`no session ${k.session} among the ones this spawner started`);
+  const awake = (x) => { const { asleep: _a, sleptAt: _s, ...rest } = x; return { ...rest, boot: bootTime() }; };
+  if (hasSession(e.tmux)) {
+    writeRegistry(readRegistry().map((x) => (x.session === k.session ? awake(x) : x)));
+    console.log(`${e.tmux} was already up`);
+    process.exit(0);
+  }
+  if (!fs.existsSync(e.dir)) fail(`its directory ${e.dir} is gone`);
+  answerLater(e.tmux);
+  start(e.tmux, e.dir, resumeArgs(e));
+  writeRegistry(readRegistry().map((x) => (x.session === k.session ? awake(x) : x)));
+  console.log(`woke ${e.tmux}: ${e.attach ?? `tmux attach -t ${e.tmux}`}`);
   process.exit(0);
 }
 

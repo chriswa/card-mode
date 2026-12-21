@@ -44,6 +44,8 @@
 //   board message <agent> <text>                     message another agent (its key or name): its board next prints
 //        BOARD message from <your name> (<your key>): <text>. Refused if it's disconnected (not listening).
 //   board inbox [--wait S]                           the user's events since last read (long-polls)
+//   board autosleep on|off                           your own auto-sleep (agents Card Mode started are put to sleep after
+//        60 idle minutes and resumed when something arrives; a --working line on a card also keeps you awake)
 //   board register --name N [--project P]   → prints your key (colours are the user's: projects have them);
 //        --project (optional) badges your cards with the project you're working in; --project "" clears it.
 //        Renaming yourself: run it again with the new --name (from the same Claude session, or with your current
@@ -180,7 +182,8 @@ page does: agents must never use them.
        {"type":"sync","boot","seq"}: where the feed is (pass both back to resume after a restart without missing
        anything). Then events, each with seq and at: card-new, message (by agent or user), card-changed
        (changes: the fields that changed, with their new values), dismissed, revived, deleted, agent-new,
-       agent-renamed, agent-status (connected, disconnected, unresponsive, asking: waiting on a terminal prompt),
+       agent-renamed, agent-status (connected, disconnected, unresponsive, asking: waiting on a terminal prompt,
+       asleep: the board put it to sleep, and anything sent to it wakes it),
        agent-forgotten, decker-message (an agent's answer to a side question). Card events carry status: needs-you, waiting-on-agent, working, done or null.
        {"type":"reset",…}: events were missed (the board restarted): read the board afresh.
        {"type":"unreachable"}: the board is down; it keeps trying.
@@ -200,7 +203,10 @@ page does: agents must never use them.
   board user rename <agent> <name>      rename an agent (its key or name); it's told, and its old key keeps working
        for its session; prints the new key
   board user color <agent> <color|none> give an agent its own colour, or none: it wears its
-       project's (colours: blue|green|purple|orange|pink|teal|red|amber|lime|cyan|indigo|brown)`;
+       project's (colours: blue|green|purple|orange|pink|teal|red|amber|lime|cyan|indigo|brown)
+  board user sleep <agent>              put an agent Card Mode started to sleep now (its session closes; it wakes
+       when something arrives for it)
+  board user wake <agent>               wake an asleep agent (claude --resume)`;
 const cardStatus = (c) => c.needs ? 'needs-you' : c.waiting ? 'waiting-on-agent' : c.working ? 'working' : c.dismissProposal ? 'done' : null;
 const fail = (msg) => { console.error(`board: ${msg}`); process.exit(1); };
 const errorOf = (e) => { try { return JSON.parse(e.message).error ?? e.message; } catch { return e.message; } };
@@ -299,6 +305,15 @@ async function userCommand(sub, rest, o) {
       const k = s.agents[want] ? want : Object.keys(s.agents).find((x) => s.agents[x].name.toLowerCase() === want);
       if (!k) fail(`no agent "${rest[0]}" on the board`);
       console.log((await post(`/api/user/agentColor/${k}`, { color: c === 'none' ? null : c })).color ?? 'none');
+      return;
+    }
+    case 'sleep': case 'wake': {
+      if (!rest[0]) fail(`board user ${sub} <agent>`);
+      const s = await st(), want = rest[0].toLowerCase();
+      const k = s.agents[want] ? want : Object.keys(s.agents).find((x) => s.agents[x].name.toLowerCase() === want);
+      if (!k) fail(`no agent "${rest[0]}" on the board`);
+      const r = await post(`/api/user/${sub}/${k}`, {});
+      console.log(r.already ? (sub === 'wake' ? 'not asleep' : 'already asleep') : sub === 'wake' ? (r.pending ? 'already waking' : 'waking') : 'asleep');
       return;
     }
     case 'summarize': await post(`/api/user/summarize/${rest[0]}`, {}); return;
@@ -468,6 +483,13 @@ switch (cmd) {
       let msg = e.message; try { msg = JSON.parse(msg).error ?? msg; } catch {}
       console.error(`board message: ${msg}`); process.exit(1);
     }
+    break;
+  }
+  case 'autosleep': {
+    if (!me()) { console.error('board autosleep: say which agent you are (--agent or $BOARD_AGENT)'); process.exit(2); }
+    if (rest[0] !== 'on' && rest[0] !== 'off') { console.error('board autosleep on|off'); process.exit(2); }
+    const r = await post('/api/agent/autosleep', { agent: me(), on: rest[0] === 'on' }).catch((e) => fail(errorOf(e)));
+    console.log(`auto-sleep ${r.autoSleep ? 'on' : 'off'}${r.owned ? '' : ' (it only applies to agents Card Mode started; you were started elsewhere)'}`);
     break;
   }
   case 'inbox': console.log(JSON.stringify(await (await api(`/api/agent/inbox?wait=${o.wait ?? 0}${me() ? `&agent=${me()}` : ''}`)).json(), null, 1)); break;

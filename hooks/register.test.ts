@@ -69,11 +69,27 @@ test('after a turn the board hears the context usage, as the agent the mute link
   sent.length = 0
   await $.turn.complete(turn)
   await settle()
-  expect(sent.length).toBe(1)
-  expect(sent[0]?.url).toBe('http://127.0.0.1:48231/api/agent/context')
-  expect(sent[0]?.init.method).toBe('POST')
-  expect(sent[0]?.init.headers['x-card-mode-token']).toBe('tok')
-  expect(JSON.parse(sent[0]?.init.body)).toEqual({ agent: 'juniper', tokens: 125432 })
+  const reports = sent.filter(e => String(e.url).endsWith('/api/agent/context'))
+  expect(reports.length).toBe(1)
+  expect(reports[0]?.url).toBe('http://127.0.0.1:48231/api/agent/context')
+  expect(reports[0]?.init.method).toBe('POST')
+  expect(reports[0]?.init.headers['x-card-mode-token']).toBe('tok')
+  expect(JSON.parse(reports[0]?.init.body)).toEqual({ agent: 'juniper', tokens: 125432 })
+})
+
+test('the board hears when a main turn starts and ends (auto-sleep goes by it)', async ($, on) => {
+  const sent: any[] = []
+  reporting(on, sent)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__card-mode__mute_text_output', url: 'http://127.0.0.1:48231/?t=tok&agent=juniper' } as any)
+  await settle()
+  sent.length = 0
+  await $.turn.start({} as any).catch(() => {})
+  await settle()
+  await $.turn.complete(turn)
+  await settle()
+  const turns = sent.filter(e => String(e.url).endsWith('/api/agent/turn')).map(e => JSON.parse(e.init.body))
+  expect(turns).toEqual([{ agent: 'juniper', active: true }, { agent: 'juniper', active: false }])
 })
 
 test("the report carries the session's directory, for the board's forks and projects", async ($, on) => {
@@ -86,7 +102,7 @@ test("the report carries the session's directory, for the board's forks and proj
   sent.length = 0
   await $.turn.complete(turn)
   await settle()
-  expect(JSON.parse(sent[0]?.init.body)).toEqual({ agent: 'juniper', tokens: 125432, cwd: '/Users/me/proj' })
+  expect(JSON.parse(sent.find(e => String(e.url).endsWith('/api/agent/context'))?.init.body)).toEqual({ agent: 'juniper', tokens: 125432, cwd: '/Users/me/proj' })
 })
 
 test('with no context figure yet, the directory is still reported', async ($, on) => {

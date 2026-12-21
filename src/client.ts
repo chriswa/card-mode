@@ -27,7 +27,10 @@ type Card = {
 // color: the colour it wears (its own, else its project's; none: the page's neutral grey); ownColor: its own, which only
 // the user sets (Colour… in its ⋯ menu).
 type Agent = { key: string; name: string; color?: string; ownColor?: string; project?: string;
-  status?: 'connected' | 'disconnected' | 'unresponsive' | 'asking'; lastSeen?: string;
+  status?: 'connected' | 'disconnected' | 'unresponsive' | 'asking' | 'asleep'; lastSeen?: string;
+  asleep?: { since: string; session?: string }; // the board put it to sleep (auto-sleep, or Sleep now): anything sent to it wakes it
+  waking?: boolean; sleeping?: boolean; // its session is being started again / closed
+  wakeError?: string; // the last wake failed
   asking?: { tool: string; summary?: string; since: string }; // its terminal is waiting for you on a prompt (status 'asking')
   context?: number; // tokens in its session's context window, as its hooks module last reported
   compact?: 'queued' | 'compacting'; // a compact the user asked for: waiting for its session to take it, or under way
@@ -38,8 +41,9 @@ type Agent = { key: string; name: string; color?: string; ownColor?: string; pro
   attach?: string; // the command that reaches its terminal (an agent the board started: tmux attach -t …)
   settings?: Record<string, AgentSettingValue> }; // its own per-agent settings (AgentSetting), set in its Settings…
 // A per-agent setting, from the server's AGENT_SETTINGS: a row in an agent's Settings… and a New agents default in Settings.
-type AgentSettingValue = string | number;
-type AgentSetting = { key: string; label: string; kind: 'choice'; default: AgentSettingValue; choices: [AgentSettingValue, string, string][]; help?: string; value?: AgentSettingValue };
+type AgentSettingValue = string | number | boolean;
+type AgentSetting = { key: string; label: string; kind: 'choice'; default: AgentSettingValue; choices: [AgentSettingValue, string, string][]; help?: string; value?: AgentSettingValue;
+  ownedOnly?: boolean }; // only for agents the board started: shown disabled for the others
 type Settings = { settings: { key: string; label: string; restart: boolean; kind?: 'agent' | 'choice' | 'text'; default?: string; choices?: [string, string, string][]; value: boolean | string | null }[];
   agentDefaults?: AgentSetting[]; service: boolean; serviceInstalled: boolean;
   platform: string; connect: { lan: boolean; port?: number; urls: string[]; forward?: boolean | null; tailscaleControl?: string | null } | null };
@@ -438,6 +442,14 @@ function age(iso: string) {
   if (s < 86400) return `${Math.floor(s / 3600)}h`;
   if (s < 365 * 86400) return `${Math.floor(s / 86400)}d`;
   return `${Math.floor(s / (365 * 86400))}y`;
+}
+
+// An asleep agent's tip: since when (the time, and how long ago), and what wakes it.
+function asleepTip(a: Agent) {
+  if (a.waking) return `Waking ${a.name}…`;
+  const since = a.asleep ? new Date(a.asleep.since) : null;
+  const at = since ? since.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+  return `Asleep since ${at}${since ? ` (${age(a.asleep!.since)} ago)` : ''}; wakes when you write to it`;
 }
 
 // Whether the card is blocked on the user: the agent isn't busy with it, and it has asked or answered
@@ -902,7 +914,10 @@ class TopicBoard extends LitElement {
     super.connectedCallback();
     board = this;
     liveFeed.start((data) => {
+      const before = this.state?.agents;
       this.state = JSON.parse(data);
+      // A wake that just failed (an automatic one too: the user wrote to an asleep agent): say so.
+      for (const a of Object.values(this.state.agents ?? {})) if (a.wakeError && before && before[a.key]?.wakeError !== a.wakeError) toast(`Couldn't wake ${a.name}: ${a.wakeError}`, 8000);
       rec('state', { cards: this.state.cards.map((c) => `${c.id}${c.waiting ? '*' : ''}`).join(' ') });
       this.takeFocus();
     }, () => { this.locked = true; });
@@ -1975,22 +1990,31 @@ class TopicBoard extends LitElement {
     if (m?.project) return list(m.key, projectItems(m.key, !!m.merged), { project: m.key });
     const a = this.state.agents?.[m?.key ?? ''];
     if (!m || !a) return nothing;
-    const gone = a.status === 'disconnected';
+    const gone = a.status === 'disconnected', asleep = !!a.asleep;
     const forkWhy = !a.session ? `Its Claude session id isn't known`
       : !(a.cwd ?? this.state.projects?.[a.project ?? '']?.dir) ? `Its directory isn't known yet` : null;
     const items: Item[] = [
-      { icon: 'compress', label: a.compact ? 'Compacting…' : 'Compact context…', why: gone ? `${a.name} is disconnected` : a.compact ? 'Already under way' : null,
+      ...(a.owned ? [asleep
+        ? { icon: 'wb_sunny', label: a.waking ? 'Waking…' : 'Wake', why: a.waking ? 'Already waking' : null, act: () => void this.sleepWake(a.key, 'wake') }
+        : { icon: 'bedtime', label: a.sleeping ? 'Going to sleep…' : 'Sleep now', why: a.sleeping ? 'Already going to sleep' : null, act: () => void this.sleepWake(a.key, 'sleep') }] : []),
+      { icon: 'compress', label: a.compact ? 'Compacting…' : 'Compact context…', why: gone ? `${a.name} is disconnected` : asleep ? `${a.name} is asleep` : a.compact ? 'Already under way' : null,
         act: () => { this.confirmCompact = a.key; } },
       { icon: 'fork_right', label: 'Fork…', why: forkWhy, act: () => this.openSpawn(a.key) },
       { icon: 'edit', label: 'Rename…', why: null, act: () => this.openRename(a.key) },
       { icon: 'palette', label: 'Colour…', why: null, sw: [a.color], act: () => { this.colorFor = { agent: a.key }; } },
       { icon: 'tune', label: 'Settings…', why: null, act: () => { this.agentSettingsFor = a.key; } },
-      ...(a.attach && desktop() ? [{ icon: 'terminal', label: 'Copy terminal command', why: null,
+      ...(a.attach && desktop() ? [{ icon: 'terminal', label: 'Copy terminal command', why: asleep ? `Asleep: ${a.name} has no terminal until it wakes` : null,
         act: () => void navigator.clipboard.writeText(a.attach!).then(() => toast(`Copied: ${a.attach}`), () => toast(a.attach!)) }] : []),
       ...(a.owned ? [{ icon: 'power_settings_new', label: 'Kill…', why: null, act: () => { this.confirmKill = a.key; } }] : []),
     ];
     if (m.merged && a.project) items.push({ icon: '-', label: '', act: () => {} }, ...projectItems(a.project, true));
     return list(a.name, items, { agent: a.key });
+  }
+  // Sleep now / Wake (an agent's ⋯ menu, agents the board started): the board closes or resumes its session.
+  async sleepWake(key: string, what: 'sleep' | 'wake') {
+    rec('sleep-wake', { agent: key, what });
+    const r = await post(`/api/user/${what}/${key}`, {});
+    if (!r.ok) toast(String((await r.json().catch(() => ({}))).error ?? (what === 'wake' ? "Couldn't wake it" : "Couldn't put it to sleep")), 8000);
   }
   // A colour as a small dot (none: an empty ring, the page's neutral).
   swatch(color?: string) {
@@ -2031,11 +2055,12 @@ class TopicBoard extends LitElement {
   }
   // Per-agent settings (the server's AGENT_SETTINGS, every entry): rows of choice chips with their help. The same
   // rows serve an agent's Settings… (its own values) and Settings → New agents (the defaults).
-  agentSettingRows(rows: AgentSetting[], set: (key: string, v: AgentSettingValue) => void) {
-    return rows.map((x) => html`<div class="row">${x.label}</div>
-      <nav class="filter-bar setting-choice" role="radiogroup" aria-label=${x.label}>${x.choices.map(([v, label, tip]) => html`<button role="radio" aria-checked=${x.value === v}
-        class="chip ${x.value === v ? 'on' : ''}" data-tip=${tip} @click=${() => { x.value = v; this.requestUpdate(); set(x.key, v); }}>${label}</button>`)}</nav>
-      ${x.help ? html`<p class="muted">${x.help}</p>` : nothing}`);
+  // `off(row)`: why a row can't be changed here (shown under it, its chips disabled), or null.
+  agentSettingRows(rows: AgentSetting[], set: (key: string, v: AgentSettingValue) => void, off: (x: AgentSetting) => string | null = () => null) {
+    return rows.map((x) => { const why = off(x); return html`<div class="row ${why ? 'muted' : ''}">${x.label}</div>
+      <nav class="filter-bar setting-choice ${why ? 'disabled' : ''}" role="radiogroup" aria-label=${x.label} aria-disabled=${!!why}>${x.choices.map(([v, label, tip]) => html`<button role="radio" aria-checked=${x.value === v}
+        ?disabled=${!!why} class="chip ${x.value === v ? 'on' : ''}" data-tip=${why ? nothing : tip} @click=${() => { if (why) return; x.value = v; this.requestUpdate(); set(x.key, v); }}>${label}</button>`)}</nav>
+      ${why ? html`<p class="muted">${why}</p>` : x.help ? html`<p class="muted">${x.help}</p>` : nothing}`; });
   }
   // An agent's own settings (Settings… in its ⋯ menu): saved on every change.
   declare agentSettingsFor: string | null;
@@ -2053,7 +2078,8 @@ class TopicBoard extends LitElement {
     return html`<div class="modal-back" @click=${close}>
       <div class="modal agent-settings" role="dialog" aria-modal="true" aria-label=${`${a.name}'s settings`} @click=${(e: Event) => e.stopPropagation()}>
         <h3>${a.name}</h3>
-        <div class="settings">${this.agentSettingRows(rows, (k, v) => void set(k, v))}</div>
+        <div class="settings">${this.agentSettingRows(rows, (k, v) => void set(k, v),
+          (x) => x.ownedOnly && !a.owned ? `Only for agents Card Mode started: ${a.name} was started elsewhere, so the board can't close and resume its session.` : null)}</div>
         <div class="modal-buttons"><button class="quiet-pill" @click=${close}>Done</button></div>
       </div></div>`;
   }
@@ -3089,9 +3115,15 @@ class TopicBoard extends LitElement {
     // Started outside Card Mode (not in the spawner's registry): a quiet mark, as the board can't kill it.
     const outsideMark = (a: (typeof agents)[number]) => a.owned ? nothing
       : html`<span class="ctx outside" data-tip="Started outside Card Mode (can't be killed from here)"><span class="msym">login</span></span>`;
+    // Asleep (the board closed its session after an idle hour): a moon; waking, a spinner; a wake that failed, an error.
+    const sleepMark = (a: (typeof agents)[number]) => a.waking
+      ? html`<span class="ctx compacting" data-tip=${`Waking ${a.name}…`}><span class="msym">progress_activity</span></span>`
+      : a.wakeError ? html`<span class="ctx compact-failed" data-tip=${`Couldn't wake ${a.name}: ${a.wakeError}`}><span class="msym">error</span></span>`
+      : a.asleep ? html`<span class="ctx asleep-mark" data-tip=${asleepTip(a)}><span class="msym">bedtime</span></span>` : nothing;
+    const dim = (a: (typeof agents)[number]) => a.status === 'disconnected' || a.status === 'asleep';
     const agentChip = (a: (typeof agents)[number]) => html`<span class="agent-item ${this.agentFilter === a.key ? 'on' : ''}"><button
-      class="chip agent-chip ${this.agentFilter === a.key ? 'on' : ''} ${a.status === 'disconnected' ? 'off' : ''}" style=${themeStyle(a)}
-      data-tip=${a.status === 'disconnected' ? 'Disconnected: its listener stopped' : nothing}
+      class="chip agent-chip ${this.agentFilter === a.key ? 'on' : ''} ${dim(a) ? 'off' : ''}" style=${themeStyle(a)}
+      data-tip=${a.status === 'disconnected' ? 'Disconnected: its listener stopped' : a.asleep ? asleepTip(a) : nothing}
       @click=${() => (this.agentFilter === a.key ? set(null, null) : set(a.project ?? null, a.key))}><span class="chip-name">${a.name}</span></button>${newCardButton(a)}</span>`;
     // The row's right end: the started-elsewhere mark, then one slot that is both the context size and ⋯ (compact,
     // fork, terminal, kill: agentMenu). The size shows until the mouse is over the row, when ⋯ takes its place (same
@@ -3106,7 +3138,7 @@ class TopicBoard extends LitElement {
         data-tip=${`${size}Compact, fork${a.attach && desktop() ? ', terminal' : ''}${a.owned ? ', kill' : ''}${merged ? `, new agent in ${a.project}` : ''}…`}
         @click=${(e: Event) => this.toggleAgentMenu(a.key, e.currentTarget as HTMLElement, false, merged)}><span class="slot-ctx">${ctx(a)}</span><span class="msym slot-dots">more_horiz</span></button>`;
     };
-    const agentEnd = (a: (typeof agents)[number], merged = false) => html`<span class="row-end">${merged ? spawningMark(a.project!) : nothing}${outsideMark(a)}${moreButton(a, merged)}</span>`;
+    const agentEnd = (a: (typeof agents)[number], merged = false) => html`<span class="row-end">${merged ? spawningMark(a.project!) : nothing}${sleepMark(a)}${outsideMark(a)}${moreButton(a, merged)}</span>`;
     // A one-line project (no + of its own) starting an agent from its ⋯: a spinner at the row's end until the board has it.
     const spawningMark = (p: string) => this.quickSpawning.includes(p)
       ? html`<span class="ctx compacting" data-tip=${`Starting an agent in ${p}…`}><span class="msym">progress_activity</span></span>` : nothing;
@@ -3114,10 +3146,10 @@ class TopicBoard extends LitElement {
     // agent (which shows its project too, and fixes the new-card box's recipient); it reads as on with either picked.
     const singleOn = (p: string, a: (typeof agents)[number]) => this.agentFilter === a.key || (this.projectFilter === p && !this.agentFilter);
     const singleLabel = (p: string, a: (typeof agents)[number]) => html`${this.projectMark(p)}<span class="chip-name">${p}</span><span
-      class="agent-badge ${a.status === 'disconnected' ? 'off' : ''}" style=${themeStyle(a)}><span class="chip-name">${a.name}</span></span>`;
+      class="agent-badge ${dim(a) ? 'off' : ''}" style=${themeStyle(a)}><span class="chip-name">${a.name}</span></span>`;
     const singleItem = (p: string, a: (typeof agents)[number]) => html`<span class="agent-item single-item ${singleOn(p, a) ? 'on' : ''}"><button
       class="chip single-chip ${singleOn(p, a) ? 'on' : ''}"
-      data-tip=${a.status === 'disconnected' ? `${a.name} is disconnected: its listener stopped` : this.state.projects?.[p]?.dir ? this.tilde(this.state.projects[p].dir) : nothing}
+      data-tip=${a.status === 'disconnected' ? `${a.name} is disconnected: its listener stopped` : a.asleep ? asleepTip(a) : this.state.projects?.[p]?.dir ? this.tilde(this.state.projects[p].dir) : nothing}
       @click=${() => (singleOn(p, a) ? set(null, null) : set(p, a.key))}>${singleLabel(p, a)}</button>${newCardButton(a)}</span>`;
     const singleRow = (p: string, a: (typeof agents)[number]) => html`<div class="pgroup-head"><span class="chip single-chip">${singleLabel(p, a)}</span>${grip(p)}</div>`;
     const projectChip = (p: string) => html`<button class="chip ${this.projectFilter === p && !this.agentFilter ? 'on' : ''}"
@@ -3132,7 +3164,7 @@ class TopicBoard extends LitElement {
     // Reorder mode: the bare chips (nothing to click, no buttons or marks), each row with a grip at its end.
     const grip = (what: string) => html`<span class="grip" aria-label=${`Drag to move ${what}`}><span class="msym">drag_handle</span></span>`;
     const projectRow = (p: string) => html`<div class="pgroup-head"><span class="chip">${this.projectMark(p)}<span class="chip-name">${p}</span></span>${grip(p)}</div>`;
-    const agentRow = (a: (typeof agents)[number]) => html`<span class="agent-item"><span class="chip agent-chip ${a.status === 'disconnected' ? 'off' : ''}" style=${themeStyle(a)}><span class="chip-name">${a.name}</span></span></span>${grip(a.name)}`;
+    const agentRow = (a: (typeof agents)[number]) => html`<span class="agent-item"><span class="chip agent-chip ${dim(a) ? 'off' : ''}" style=${themeStyle(a)}><span class="chip-name">${a.name}</span></span></span>${grip(a.name)}`;
     // Start a new agent in this project (only one with a directory).
     const projectNew = (p: string) => only || !this.state.projects?.[p]?.dir ? nothing : this.quickSpawning.includes(p)
       ? html`<button class="chip-act new-card-act off spawning" aria-label=${`Starting an agent in ${p}…`} aria-disabled="true"
@@ -3160,7 +3192,7 @@ class TopicBoard extends LitElement {
     // (filterDown); keyed, so a drop moves the very rows that were dragged.
     const agentLines = (group: string, list: ReturnType<typeof agentsIn>, coming: typeof starting) => only ? nothing : html`${repeat(list, (a) => a.key,
       (a, i) => html`<div class="tree-row ${i === list.length - 1 && !coming.length ? 'last' : ''}" data-key=${a.key} data-group=${group}>${re ? agentRow(a)
-        : html`${agentChip(a)}${screen ? this.agentWarn(a.key) : this.askMark(a)}${agentEnd(a)}`}</div>`)}${coming.map(
+        : html`${agentChip(a)}${screen && a.status !== 'asleep' ? this.agentWarn(a.key) : this.askMark(a)}${agentEnd(a)}`}</div>`)}${coming.map(
       (s, i) => html`<div class="tree-row ${i === coming.length - 1 ? 'last' : ''}">${startingChip(s)}</div>`)}`;
     const looseStarting = starting.filter((s) => !s.project);
     const toggle = html`<button class="chip-act reorder-toggle ${re ? 'on' : ''}" aria-pressed=${re} aria-label=${re ? 'Done reordering' : 'Reorder projects and agents'}
@@ -3173,7 +3205,7 @@ class TopicBoard extends LitElement {
         const list = agentsIn(p), coming = starting.filter((s) => s.project === p);
         const one = !only && list.length === 1 && !coming.length ? list[0]! : null, none = !only && !list.length && coming.length < 2;
         if (one) return html`<div class="pgroup single" data-key=${p}>${re ? singleRow(p, one)
-          : html`<div class="pgroup-line">${singleItem(p, one)}${screen ? this.agentWarn(one.key) : this.askMark(one)}${agentEnd(one, true)}</div>`}</div>`;
+          : html`<div class="pgroup-line">${singleItem(p, one)}${screen && one.status !== 'asleep' ? this.agentWarn(one.key) : this.askMark(one)}${agentEnd(one, true)}</div>`}</div>`;
         return html`<div class="pgroup ${none ? 'single' : ''}" data-key=${p}>${re ? projectRow(p) : html`<div class="pgroup-line">${none
           ? html`<span class="agent-item project-item">${projectChip(p)}</span>` : projectItem(p)}${only ? nothing : projectMore(p, none)}</div>`}${agentLines(p, list, coming)}</div>`;
       })}
@@ -3236,15 +3268,16 @@ class TopicBoard extends LitElement {
     const st = this.agentState(key);
     const warn = st === 'gone' ? html`<span class="agent-warn bad" data-tip=${a ? `${a.name}'s listener stopped ${age(a.lastSeen ?? '')} ago` : 'This agent is gone'}><span class="msym">error</span>disconnected</span>`
       : st === 'unresponsive' ? html`<span class="agent-warn" data-tip=${`${a!.name} hasn't responded to your last message`}><span class="msym">warning</span>no response</span>`
-      : st === 'asking' ? this.askMark(a) : nothing;
+      : st === 'asking' ? this.askMark(a)
+      : st === 'asleep' ? html`<span class="asleep-badge" data-tip=${asleepTip(a!)} aria-label=${asleepTip(a!)}><span class="msym">bedtime</span></span>` : nothing;
     if (warnOnly) return warn;
     return html`<span class="agent-badge" style=${themeStyle(a)}>${a?.name ?? key ?? '?'}</span>${warn}`;
   }
-  agentState(key?: string): 'ok' | 'gone' | 'unresponsive' | 'asking' {
+  agentState(key?: string): 'ok' | 'gone' | 'unresponsive' | 'asking' | 'asleep' {
     const a = this.state.agents?.[key ?? ''];
     if (!key) return 'ok';
     if (!a || a.status === 'disconnected') return 'gone';
-    return a.status === 'unresponsive' ? 'unresponsive' : a.status === 'asking' ? 'asking' : 'ok';
+    return a.status === 'unresponsive' ? 'unresponsive' : a.status === 'asking' ? 'asking' : a.status === 'asleep' ? 'asleep' : 'ok';
   }
   // An agent whose terminal is showing a prompt (a permission dialog, an app-access request, a question): a
   // magenta hand beside it, saying what it waits for. Its hooks module tells the board (hooks/register.ts).
@@ -3589,6 +3622,12 @@ class TopicBoard extends LitElement {
     .row-end .ctx.compact-failed { display: inline-grid; place-items: center; }
     .row-end .ctx.compact-failed .msym { font-size: 15px; }
     .row-end .ctx.outside { display: inline-grid; place-items: center; opacity: .55; }
+    .row-end .ctx.asleep-mark { display: inline-grid; place-items: center; }
+    .row-end .ctx.asleep-mark .msym { font-size: 15px; }
+    .asleep-badge { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 22px; height: 22px; margin-right: 7px; color: var(--muted); }
+    .asleep-badge .msym { font-size: 16px; }
+    .side-filters .asleep-badge, .agents-screen .asleep-badge { margin: 0 0 0 4px; }
+    .setting-choice.disabled .chip { opacity: .45; cursor: default; }
     .row-end .ctx.outside .msym { font-size: 14px; }
     .row-end .ctx.compacting .msym { font-size: 15px; animation: stamp-spin 1.2s linear infinite; }
     @media (hover: none) { .chip-act { opacity: .85; } }

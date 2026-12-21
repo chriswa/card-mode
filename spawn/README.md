@@ -77,6 +77,23 @@ doesn't come back after a reboot; exit 0 once it's gone (already gone counts), n
 reason on stderr otherwise. A spawner that doesn't support it should fail (any non-zero exit): the
 page shows the error. The board then treats the agent as gone at once, like `board leave`.
 
+### Sleeping and waking a session
+
+```
+spawn sleep --session <claude-session-id>
+spawn wake --session <claude-session-id>
+```
+
+The board puts an agent it started to sleep after 60 idle minutes (its `autoSleep` setting, on by default; or
+**Sleep now** in its ⋯ menu), and wakes it when something arrives for it (a card or reply from the user, another
+agent's message, a side question through Decker, or **Wake**). `sleep` ends the session like `kill` but keeps it
+in the registry marked `"asleep": true` (exit 0 once it's gone; already gone counts). `wake` brings it back with
+`claude --resume <id>` in its directory, as after a reboot, and clears the mark; exit 0 once it has started. The
+resumed session gets listening again by itself (the plugin's reconnect). Never revive an asleep entry after a
+reboot: it wakes on demand. A spawner that doesn't support them should fail (any non-zero exit, reason on
+stderr): the board notes it and doesn't try that agent again for another idle hour, so it effectively never
+sleeps; a failed wake is shown on the page.
+
 Optional extras the board picks up if you provide them:
 
 - **The attach button.** Write `$BOARD_DATA/spawned.json` (default
@@ -114,7 +131,10 @@ computer has rebooted since comes back with `claude --resume <session id>` in
 its directory (or starts afresh under the same id if it never got as far as a
 transcript), and the plugin's reconnect gets it listening again. An entry
 whose session is gone without a reboot was closed on purpose (you quit Claude,
-or killed the tmux session) and is forgotten. `spawn.mjs kill --session <id>` (the board's
-kill button) kills the tmux session and drops its entry at once.
+or killed the tmux session) and is forgotten. An entry marked `asleep` (the board put it to
+sleep) is left as it is: it comes back only through `spawn.mjs wake`. `spawn.mjs kill --session <id>` (the
+board's kill button) kills the tmux session and drops its entry at once; `spawn.mjs sleep --session <id>` kills
+it but keeps the entry, asleep; `spawn.mjs wake --session <id>` resumes it in a new tmux session of the same
+name.
 
 Needs tmux (`brew install tmux`).

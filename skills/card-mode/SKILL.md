@@ -111,6 +111,12 @@ acting on what it printed. Events, one line each,
 - `BOARD message from <Name> (<key>): …` — another agent wrote to you (see
   Other agents), not the user, and on no card.
 
+If Card Mode started you, it puts you to sleep after 60 idle minutes (your
+session closes) and resumes you when something arrives for you; you're then
+told to get listening again. Background work counts as idle, so while some runs
+keep a `--working` line on its card (that keeps you awake), or run
+`board autosleep off`.
+
 ## 4. Work the cards
 
 ```bash

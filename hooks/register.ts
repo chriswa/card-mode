@@ -184,6 +184,29 @@ async function checkCompact($: EngineInterface) {
 }
 const checkCompactSoon = ($: EngineInterface) => void checkCompact($).catch(() => {})
 
+// Turns, for the board's auto-sleep (server.mjs): the board puts an agent it started to sleep only after an idle
+// hour with no turn running, and only knows that from here. Said at the main loop's turn start and end, and again
+// every minute (counted in the compact poll's ticks) so a restarted board learns it without waiting for a turn.
+const TURN_REPEAT_TICKS = 20 // × COMPACT_POLL_MS: once a minute
+let turnTicks = 0
+async function reportTurn($: EngineInterface, active: boolean) {
+  const where = boardAgent(await read($, boardUrl))
+  if (where === null) return
+  await $.http.fetch(`${where.origin}/api/agent/turn`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-card-mode-token': where.token },
+    body: JSON.stringify({ agent: where.agent, active }),
+  })
+}
+const reportTurnSoon = ($: EngineInterface, active: boolean) => {
+  turnTicks = 0
+  void reportTurn($, active).catch(() => {})
+}
+function turnHeartbeat($: EngineInterface) {
+  if (++turnTicks < TURN_REPEAT_TICKS) return
+  reportTurnSoon($, turnStarted !== 0)
+}
+
 // The poll's timer, started by whichever hook runs first in this copy of the module (a hot reload drops
 // the old copy's timers, and `session.start` doesn't fire again then).
 function pollCompacts($: EngineInterface) {
@@ -192,6 +215,7 @@ function pollCompacts($: EngineInterface) {
     compactTimer = $.clock.every(COMPACT_POLL_MS, () => {
       checkCompactSoon($)
       askHeartbeat($)
+      turnHeartbeat($)
     })
   } catch {
     // no clock: compacts are still picked up at the end of each turn
@@ -608,6 +632,7 @@ export const register: Register = on => {
     if (e.agentId === undefined) {
       quietly(() => closeAsks($, () => true)) // a prompt still open was answered or dismissed
       turnStarted = 0
+      reportTurnSoon($, false)
       if (e.reason === 'error') recoverLaterSoon($) // see recoverLater
       else stopRecovery()
       reportSoon($)
@@ -623,6 +648,7 @@ export const register: Register = on => {
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) {
       turnStarted = Date.now()
+      reportTurnSoon($, true)
       pollCompacts($)
     }
     return next(e)

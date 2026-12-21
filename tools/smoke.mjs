@@ -867,5 +867,151 @@ console.log('started fake');
     fs.rmSync(D3, { recursive: true, force: true });
   }
 }
+// Auto-sleep, on a board of its own with a stub spawner and a tiny idle wait: agents the board started sleep once idle
+// (turn reported ended, nothing working, nothing unread, no prompt, no compact), each condition holds it off, and
+// anything sent to an asleep agent wakes it (spawn wake), once.
+{
+  const D4 = fs.mkdtempSync(path.join(os.tmpdir(), 'card-mode-smoke-sleep-'));
+  fs.writeFileSync(path.join(D4, 'config.json'), JSON.stringify({ deckerMuted: true }));
+  const slog = path.join(D4, 'spawn-args.jsonl'), reg = path.join(D4, 'spawned.json');
+  fs.writeFileSync(path.join(D4, 'spawn'), `#!${process.execPath}
+const fs = require('fs'), a = process.argv.slice(2), f = ${JSON.stringify(reg)};
+fs.appendFileSync(${JSON.stringify(slog)}, JSON.stringify(a) + '\\n');
+if (a[0] === 'sleep' || a[0] === 'wake') {
+  const s = a[2];
+  if (a[0] === 'sleep' && s === 'sess-sfail') { console.error('no sleeping here'); process.exit(3); }
+  if (a[0] === 'wake' && s === 'sess-wfail') { console.error('no tmux today'); process.exit(4); }
+  if (a[0] === 'wake') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);
+  const l = JSON.parse(fs.readFileSync(f, 'utf8')).map((e) => e.session === s ? { ...e, asleep: a[0] === 'sleep' } : e);
+  fs.writeFileSync(f, JSON.stringify(l));
+  console.log(a[0] === 'sleep' ? 'asleep cm-x' : 'woke cm-x');
+}
+`, { mode: 0o755 });
+  const owned = ['sam', 'quiet', 'busy', 'worker', 'unread', 'asker', 'compacter', 'nosleep', 'w1', 'w2', 'w3', 'w4', 'w5', 'wdis', 'wfail', 'sfail'];
+  fs.writeFileSync(reg, JSON.stringify(owned.map((k) => ({ tmux: `cm-${k}`, attach: `tmux attach -t cm-${k}`, session: `sess-${k}` }))));
+  const env4 = { ...env, BOARD_PORT: '48293', BOARD_DATA: D4, BOARD_SLEEP_MS: '1500', BOARD_SLEEP_CHECK_MS: '100', BOARD_REVIVE_DELAY_MS: '600000', BOARD_ASKING_LAPSE_MS: '60000' };
+  const b4 = 'http://127.0.0.1:48293', t4 = () => fs.readFileSync(path.join(D4, 'token'), 'utf8').trim();
+  const st4 = async () => (await fetch(b4 + '/api/state', { headers: { 'x-card-mode-token': t4() } })).json();
+  const post4 = (p, b) => fetch(b4 + p, { method: 'POST', headers: { 'content-type': 'application/json', 'x-card-mode-token': t4() }, body: JSON.stringify(b) });
+  const cli4 = (agent, ...args) => { try { return execFileSync(process.execPath, [path.join(ROOT, 'tools/board.mjs'), ...args], { env: { ...env4, BOARD_AGENT: agent ?? '' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(); } catch (e) { return { failed: true, err: String(e.stderr) }; } };
+  const until = async (cond, ms = 6000) => { for (let t = 0; t < ms; t += 100) { if (await cond()) return true; await new Promise((r) => setTimeout(r, 100)); } return false; };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const spawnCalls = () => (fs.existsSync(slog) ? fs.readFileSync(slog, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const called = (what, k) => spawnCalls().filter((a) => a[0] === what && a[2] === `sess-${k}`).length;
+  const lifeLog = () => (fs.existsSync(path.join(D4, 'agent-lifecycle.jsonl')) ? fs.readFileSync(path.join(D4, 'agent-lifecycle.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
+  const turn = (k, active) => post4('/api/agent/turn', { agent: k, active });
+  const asleep = async (k) => (await st4()).agents[k]?.status === 'asleep';
+  const s4 = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], { env: env4, stdio: 'ignore' });
+  try {
+    for (let i = 0; i < 50; i++) { try { await fetch(b4 + '/'); break; } catch { await wait(100); } }
+    for (const k of [...owned, 'ext']) await post4('/api/agent/register', { name: k[0].toUpperCase() + k.slice(1), session: `sess-${k}` });
+    const s0 = await st4();
+    ok(s0.agents.sam.owned && !s0.agents.ext.owned && s0.agents.sam.settings.autoSleep === true, 'agents start with autoSleep on (the board started sam, not ext)');
+    ok(s0.agentSettings.some((x) => x.key === 'autoSleep' && x.ownedOnly && x.label === 'Auto-sleep after 60 idle minutes'), 'autoSleep is in the per-agent settings table, marked owned-only');
+    ok((await turn('nobody', false)).status === 404 && (await post4('/api/agent/turn', { agent: 'sam', active: 'x' })).status === 400, '/api/agent/turn refuses an unknown agent or a bad active');
+
+    // Each condition holds sleep off; sam (all clear) sleeps meanwhile.
+    const samCard = (await (await post4('/api/agent/create', { agent: 'sam', title: 'Sam card', kind: 'update' })).json()).id;
+    const workCard = (await (await post4('/api/agent/create', { agent: 'worker', title: 'Long build', kind: 'update' })).json()).id;
+    await post4(`/api/agent/working/${workCard}`, { text: 'building in the background' });
+    await post4('/api/user/new', { agent: 'unread', text: 'are you there?' }); // sits in its inbox: nobody polls
+    await post4('/api/agent/permission', { agent: 'asker', asking: true, tool: 'Bash', summary: 'rm -rf x' });
+    await post4('/api/user/compact/compacter', {});
+    await post4('/api/user/agentSettings/nosleep', { key: 'autoSleep', value: false });
+    for (const k of ['sam', 'ext', 'worker', 'unread', 'asker', 'compacter', 'nosleep', 'sfail', 'w1', 'w2', 'w3', 'w4', 'w5', 'wdis', 'wfail']) await turn(k, false);
+    await turn('busy', true);
+    ok(await until(() => asleep('sam')), 'an idle agent the board started is put to sleep');
+    ok(called('sleep', 'sam') === 1, '…by the spawner: sleep --session <its session>');
+    const disk = JSON.parse(fs.readFileSync(path.join(D4, 'board.json'), 'utf8'));
+    ok(typeof disk.agents.sam.asleep?.since === 'string' && disk.agents.sam.asleep.session === 'sess-sam', '…marked asleep in board.json');
+    const sl = lifeLog().find((e) => e.event === 'sleep' && e.agent === 'sam');
+    ok(sl && sl.session === 'sess-sam' && sl.by === 'idle' && sl.satisfied?.length === 5 && sl.openCards?.[0]?.card === samCard, 'agent-lifecycle.jsonl has the sleep: session, idle reasons satisfied, open cards');
+    ok(/sam put to sleep \(idle \d+ min: no turn running/.test(fs.readFileSync(path.join(D4, 'events.log'), 'utf8')), '…and events.log a line');
+    await wait(1800);
+    const s1 = await st4();
+    for (const [k, why] of [['ext', 'started elsewhere'], ['quiet', 'no turn reports (old hooks module)'], ['busy', 'a turn running'], ['worker', 'a working line'],
+      ['unread', 'an unread event in its inbox'], ['asker', 'a terminal prompt'], ['compacter', 'a compact under way'], ['nosleep', 'autoSleep off']]) {
+      ok(s1.agents[k].status !== 'asleep' && called('sleep', k) === 0, `no sleep with ${why}`);
+    }
+    ok(s1.agents.sfail.status !== 'asleep' && called('sleep', 'sfail') === 1 && lifeLog().some((e) => e.event === 'sleep-failed' && e.agent === 'sfail' && /no sleeping here/.test(e.error)), 'a spawner that can\'t sleep it: noted, not asleep, not tried again at once');
+    ok(lifeLog().some((e) => e.event === 'working-start' && e.agent === 'worker' && e.cards[0].card === workCard && e.cards[0].line === 'building in the background'), 'working-start is logged with the card and its line');
+    await post4(`/api/agent/working/${workCard}`, { text: '' });
+    ok(lifeLog().some((e) => e.event === 'working-stop' && e.agent === 'worker' && e.cards[0].line === 'building in the background'), '…and working-stop with the last line');
+    ok(await until(() => asleep('worker')), '…after which it can sleep');
+
+    // Wake triggers. w1–w5, wdis, wfail asleep first.
+    ok(await until(async () => { const s = await st4(); return ['w1', 'w2', 'w3', 'w4', 'w5', 'wdis', 'wfail'].every((k) => s.agents[k].status === 'asleep'); }), 'the others fall asleep too');
+    const w2card = (await (await post4('/api/agent/create', { agent: 'w2', title: 'W2 card', kind: 'update' })).json()).id;
+    ok(called('wake', 'w2') === 0 && await asleep('w2'), 'a card made on its behalf does not wake it');
+    const wdisCard = (await (await post4('/api/agent/create', { agent: 'wdis', title: 'Wdis card', kind: 'update' })).json()).id;
+    await post4(`/api/user/dismiss/${wdisCard}`, {});
+    await wait(500);
+    ok(called('wake', 'wdis') === 0 && await asleep('wdis'), 'dismissing its card does not wake it');
+    ok((await post4('/api/user/new', { agent: 'w1', text: 'wake up for this' })).status === 200, "a new card for an asleep agent is accepted (it isn't disconnected)");
+    await post4(`/api/user/reply/${w2card}`, { text: 'a reply' });
+    await post4('/api/agent/message', { agent: 'ext', to: 'w3', text: 'hi from ext' });
+    await post4('/api/user/message/w4', { text: 'a side question' });
+    { const o = cli4(null, 'user', 'wake', 'W5'); ok(o === 'waking', `board user wake wakes one (${JSON.stringify(o)})`); }
+    ok(await until(() => ['w1', 'w2', 'w3', 'w4', 'w5'].every((k) => called('wake', k) === 1)), 'a new card, a reply, an agent message, a Decker question, and Wake each run spawn wake --session');
+    const wakes = Object.fromEntries(lifeLog().filter((e) => e.event === 'wake').map((e) => [e.agent, e.trigger]));
+    ok(/^new-topic on c\d+/.test(wakes.w1) && /^reply on c\d+ "W2 card"/.test(wakes.w2) && /^message from ext/.test(wakes.w3) && /^message from decker/.test(wakes.w4) && wakes.w5 === 'the user (Wake)', `…each logged with its trigger (${JSON.stringify(wakes)})`);
+    ok((await st4()).agents.w1.waking === true || called('wake', 'w1') === 1, 'the page sees it waking');
+    // Twice at once: one wake.
+    await post4(`/api/user/reply/${w2card}`, { text: 'another' });
+    await post4('/api/user/message/w2', { text: 'and another' });
+    await wait(600);
+    ok(called('wake', 'w2') === 1, "messages while it's waking don't wake it twice");
+    ok((await post4('/api/agent/resume', { session: 'sess-w1', agent: 'w1' })).status === 200 && !(await st4()).agents.w1.asleep, 'its session resuming: awake again');
+    await post4('/api/agent/register', { name: 'W3', session: 'sess-w3' });
+    await turn('w4', false);
+    { const s = await st4(); ok(!s.agents.w3.asleep && !s.agents.w4.asleep && s.agents.w3.status !== 'asleep', 'registering, or a turn report, also says it is awake'); }
+    ok(lifeLog().some((e) => e.event === 'awake' && e.agent === 'w1' && /resumed/.test(e.how) && /^new-topic/.test(e.trigger)), `awake is logged, with what woke it${lifeLog().some((e) => e.event === 'awake' && e.agent === 'w1' && /^new-topic/.test(e.trigger)) ? '' : ` ${JSON.stringify(lifeLog().filter((e) => e.agent === 'w1'))}`}`);
+    ok(await until(async () => (await st4()).agents.wfail.status === 'asleep') && (await post4('/api/user/wake/wfail', {})).status === 500, "a wake that fails: the user's Wake gets the error");
+    { const s = await st4(); ok(s.agents.wfail.wakeError === 'no tmux today' && s.agents.wfail.status === 'asleep' && lifeLog().some((e) => e.event === 'wake-failed' && e.agent === 'wfail'), '…kept on the agent for the page (still asleep), and logged'); }
+    // Sleep now / autosleep from the CLI.
+    ok(cli4(null, 'user', 'sleep', 'ext').failed, "board user sleep refuses an agent the board didn't start");
+    { const o = cli4('nosleep', 'autosleep', 'on'); ok(o === 'auto-sleep on' && (await st4()).agents.nosleep.settings.autoSleep === true, `board autosleep on sets its own setting (${JSON.stringify(o)})`); }
+    ok(String(cli4('ext', 'autosleep', 'off')).includes('started elsewhere'), '…and says when it means nothing (started elsewhere)');
+    await turn('busy', true);
+    ok(cli4(null, 'user', 'sleep', 'busy') === 'asleep' && await asleep('busy'), 'board user sleep puts one to sleep now, even mid-turn');
+    ok((await post4('/api/user/compact/busy', {})).status === 400, 'an asleep agent is not compacted');
+    ok((await post4('/api/user/kill/busy', {})).status === 200 && (await st4()).agents.busy.status === 'disconnected', 'killing an asleep agent: gone, no longer asleep');
+  } finally {
+    s4.kill();
+    await new Promise((r) => setTimeout(r, 300));
+    fs.rmSync(D4, { recursive: true, force: true });
+  }
+}
+// The built-in spawner's sleep and wake, with a fake tmux, and revive leaving asleep entries alone.
+{
+  const rd = fs.mkdtempSync(path.join(os.tmpdir(), 'card-mode-sleepwake-'));
+  const tlog = path.join(rd, 'tmux.log');
+  // has-session: up only once a new-session for it was made (a marker file), down after kill-session.
+  fs.writeFileSync(path.join(rd, 'tmux'), `#!/bin/sh
+echo "$@" >> ${JSON.stringify(tlog)}
+case "$1" in
+  has-session) [ -f ${JSON.stringify(rd)}/up-"\${3#=}" ] && exit 0; exit 1;;
+  new-session) touch ${JSON.stringify(rd)}/up-"$4"; exit 0;;
+  kill-session) rm -f ${JSON.stringify(rd)}/up-"\${3#=}"; exit 0;;
+esac
+exit 0
+`, { mode: 0o755 });
+  fs.writeFileSync(path.join(rd, 'up-cm-s'), '');
+  fs.mkdirSync(path.join(rd, 'claude', 'projects', '-x'), { recursive: true });
+  fs.writeFileSync(path.join(rd, 'claude', 'projects', '-x', 'sid-s.jsonl'), '{}\n');
+  fs.writeFileSync(path.join(rd, 'spawned.json'), JSON.stringify([{ tmux: 'cm-s', dir: rd, session: 'sid-s', boot: 500 }, { tmux: 'cm-z', dir: rd, session: 'sid-z', boot: 500, asleep: true }]));
+  const env5 = { ...process.env, BOARD_DATA: rd, SPAWN_TMUX: path.join(rd, 'tmux'), SPAWN_BOOT: '1000', SPAWN_CLAUDE: 'claude', SPAWN_SETTLE: '0', CLAUDE_CONFIG_DIR: path.join(rd, 'claude') };
+  const sp = (...a) => execFileSync(process.execPath, [path.join(ROOT, 'spawn', 'spawn.mjs'), ...a], { encoding: 'utf8', env: env5, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const regOf = () => JSON.parse(fs.readFileSync(path.join(rd, 'spawned.json'), 'utf8'));
+  ok(sp('sleep', '--session', 'sid-s') === 'asleep cm-s' && fs.readFileSync(tlog, 'utf8').includes('kill-session -t =cm-s') && regOf().find((e) => e.session === 'sid-s')?.asleep === true, 'the built-in sleep ends the tmux session and keeps the entry, asleep');
+  const revived = sp('revive');
+  ok(!fs.readFileSync(tlog, 'utf8').includes('new-session') && /left cm-s asleep/.test(revived) && /left cm-z asleep/.test(revived) && regOf().length === 2, 'revive (after a reboot) leaves asleep entries alone, and keeps them');
+  ok(/^woke cm-s/.test(sp('wake', '--session', 'sid-s')), 'the built-in wake starts it again');
+  const nl = fs.readFileSync(tlog, 'utf8').split('\n').find((l) => l.startsWith('new-session'));
+  const w = regOf().find((e) => e.session === 'sid-s');
+  ok(nl?.includes('-s cm-s') && nl.includes('--resume') && nl.includes('sid-s') && !w.asleep && w.boot === 1000, '…with claude --resume in a tmux session of the same name; no longer asleep');
+  ok(sp('wake', '--session', 'sid-s') === 'cm-s was already up', '…and waking one already up just clears the mark');
+  fs.rmSync(rd, { recursive: true, force: true });
+}
 console.log(failures ? `${failures} failed` : 'all passed');
 process.exit(failures ? 1 : 0);

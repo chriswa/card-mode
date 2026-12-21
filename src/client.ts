@@ -1994,9 +1994,6 @@ class TopicBoard extends LitElement {
     const forkWhy = !a.session ? `Its Claude session id isn't known`
       : !(a.cwd ?? this.state.projects?.[a.project ?? '']?.dir) ? `Its directory isn't known yet` : null;
     const items: Item[] = [
-      ...(a.owned ? [asleep
-        ? { icon: 'wb_sunny', label: a.waking ? 'Waking…' : 'Wake', why: a.waking ? 'Already waking' : null, act: () => void this.sleepWake(a.key, 'wake') }
-        : { icon: 'bedtime', label: a.sleeping ? 'Going to sleep…' : 'Sleep now', why: a.sleeping ? 'Already going to sleep' : null, act: () => void this.sleepWake(a.key, 'sleep') }] : []),
       { icon: 'compress', label: a.compact ? 'Compacting…' : 'Compact context…', why: gone ? `${a.name} is disconnected` : asleep ? `${a.name} is asleep` : a.compact ? 'Already under way' : null,
         act: () => { this.confirmCompact = a.key; } },
       { icon: 'fork_right', label: 'Fork…', why: forkWhy, act: () => this.openSpawn(a.key) },
@@ -2009,12 +2006,6 @@ class TopicBoard extends LitElement {
     ];
     if (m.merged && a.project) items.push({ icon: '-', label: '', act: () => {} }, ...projectItems(a.project, true));
     return list(a.name, items, { agent: a.key });
-  }
-  // Sleep now / Wake (an agent's ⋯ menu, agents the board started): the board closes or resumes its session.
-  async sleepWake(key: string, what: 'sleep' | 'wake') {
-    rec('sleep-wake', { agent: key, what });
-    const r = await post(`/api/user/${what}/${key}`, {});
-    if (!r.ok) toast(String((await r.json().catch(() => ({}))).error ?? (what === 'wake' ? "Couldn't wake it" : "Couldn't put it to sleep")), 8000);
   }
   // A colour as a small dot (none: an empty ring, the page's neutral).
   swatch(color?: string) {

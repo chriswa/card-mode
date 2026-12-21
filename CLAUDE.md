@@ -281,6 +281,8 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   fresh one (full state first). A connection that died quietly (laptop asleep, network change) never
   errors, so this is the only way out. Down for 3s+ (or a missed ping): a small "Reconnecting…" pill
   at the bottom. Same `boot` on reconnect = no reload; a new one still reloads.
+  User actions (`post()`, `src/retry.ts`) that never reached the board (fetch threw, 502/503) retry for up to 60s ("Waiting for the
+  board…" pill), then a toast says what wasn't done; anything the board answered is never resent.
 - Top bar (phone width): one row, always shown (it can't be hidden any more): the logo (the Agents button) + "Card Mode" (in the app,
   the board's name; cut short with …), or the filter title in the name's place; then Follow (walking person: tap = `followOff`,
   slashed and inverted), Decker (our own filled bullhorn SVG, `bullhornIcon`: tap = `deckerMuted`, slashed and inverted; `slashed()`

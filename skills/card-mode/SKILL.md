@@ -139,7 +139,8 @@ Rules:
    (you're blocked on them), `--working <what>` (a check-in; follow up when finished).
    The tool refuses a reply without one, and a new card too: a card that only
    needs reading (an update, a finished task) is created `--done "<reason>"` so it
-   arrives ready to dismiss.
+   arrives ready to dismiss. A card you'll bring back later with more (a report, a
+   second review) isn't done: it's `--working "<what you're doing>"`.
    `--needs-you` takes the ask itself, short and plain: what you need from the
    user and the shape of an answer ("Go ahead with X, or Y instead?"). The card
    shows it as a bar at the bottom until they answer.

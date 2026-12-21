@@ -18,7 +18,7 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { SYSTEM_PROMPT, renderTurn, clockLine, reminder, unsaidNote } from './prompt.mjs';
 import { speechParts, heardOf, joined } from './speech.mjs';
-import { classify, fromBoard, stances, cardLine, queueOrder, waitsOnUser } from './news.mjs';
+import { classify, fromBoard, stances, cardLine, queueOrder, waitsOnUser, asksUser } from './news.mjs';
 import { makeModel, Busy } from './model.mjs';
 import { textSpeaker } from './text-speaker.mjs';
 import { helperLine } from './project-tools.mjs';
@@ -341,7 +341,7 @@ export class Decker {
   async cueText() {
     let state = this.board_;
     try { state = await this.board.get('/api/state'); } catch {}
-    return cueText(state?.cards?.filter((c) => waitsOnUser(c)).length ?? 0);
+    return cueText(state?.cards?.filter((c) => asksUser(c)).length ?? 0); // only real asks: a finished card doesn't wait on them
   }
 
   // ---------- what Decker is doing, for the page ----------
@@ -999,7 +999,7 @@ export function optionMenu(say, words = []) {
   return null;
 }
 
-// The "Watching cards." cue ("Watching cards; two wait for you." while cards wait on the user) ends a reply when Decker will be free to tell new events once it's said: no card in hand,
+// The "Watching cards." cue ("Watching cards; two wait for you." while cards ask the user something) ends a reply when Decker will be free to tell new events once it's said: no card in hand,
 // not stopping or away, the reply doesn't end on a question (which holds the floor) and doesn't already say it.
 // Model failures, in words the user can act on.
 const LOGIN_ERROR = /authenticat|log ?in|credential|oauth|401/i;

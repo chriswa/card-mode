@@ -5,7 +5,7 @@ import { spoken, speechParts, joined, heardOf } from '../speech.mjs';
 import { modelTrouble, primedCue, cueText, CUE_END, parseReply, check, unbacked, optionMenu, snoozeUntil, Decker } from '../decker.mjs';
 import { renderTurn, clockLine, SYSTEM_PROMPT, reminder, unsaidNote } from '../prompt.mjs';
 import { TOOLS, ALIASES, problems, usageLine, shortList, example } from '../tools.mjs';
-import { classify, fromBoard, stances, queueOrder } from '../news.mjs';
+import { classify, fromBoard, stances, queueOrder, asksUser } from '../news.mjs';
 import { nameFromDir, helperLine } from '../project-tools.mjs';
 import { askHelper, helpersDir, helperPrompt } from '../helper.mjs';
 import fs from 'node:fs';
@@ -687,4 +687,11 @@ test('a login error: one fresh process and a retry; if it still fails, Decker sa
   assert.match(said[0], /can't answer right now: my Claude login has expired/);
   assert.deepEqual(d.failedWords, ['can you hear me?']);
   assert.equal(d.state().state, 'down');
+});
+
+test('the cue counts only cards that ask the user something, not finished ones', () => {
+  assert.equal(asksUser({ needs: 'Go?' }), true);
+  assert.equal(asksUser({ ask: { answered: false } }), true);
+  assert.equal(asksUser({ dismissProposal: { reason: 'parked, back later' } }), false);
+  assert.equal(asksUser({ needs: 'Go?', snooze: { until: new Date(Date.now() + 60000).toISOString() } }), false);
 });

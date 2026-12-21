@@ -105,6 +105,10 @@ export function fromBoard(state) {
 // first. So a new card, or one whose agent wrote again (its skip is dropped), comes before every skipped card.
 export const waitsOnUser = (c, now = Date.now()) => !(c.snooze && Date.parse(c.snooze.until) > now) && stance(statusOf(c), !!(c.ask && !c.ask.answered)) !== 'busy';
 
+// Waits on an answer from the user: a question (needs-you) or an unanswered form. Not a card merely finished and
+// ready to dismiss: dismissing is optional, and agents sometimes park a card as done while they carry on. The cue's count.
+export const asksUser = (c, now = Date.now()) => !(c.snooze && Date.parse(c.snooze.until) > now) && (statusOf(c) === 'needs-you' || !!(c.ask && !c.ask.answered));
+
 export function queueOrder(state, skipped = new Map(), now = Date.now()) {
   const at = (id) => { const i = state.order.indexOf(id); return i < 0 ? Infinity : i; };
   const num = (id) => Number(String(id).replace(/\D/g, '')) || 0;

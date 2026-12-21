@@ -349,10 +349,97 @@ test('cut off: what they never heard is kept, merged with an earlier cut, cleare
   await nothing.say([{ from: 'decker', text: 'All of it.' }], { names: {} }, 0);
   assert.ok(nothing.unheard.nothing);
   assert.match(unsaidNote(nothing.unheard), /they heard none of your last reply: "All of it\."/);
-  assert.match(unsaidNote(d.unheard), /^STILL UNSAID \(they never heard it\): .*Answer what they just said, then bring back what mattered from it in a sentence, unless their words made it moot\.$/);
+  assert.match(unsaidNote(d.unheard), /^STILL UNSAID \(they never heard it\): .*Answer what they just said; then, if they stayed on the same thing, bring back what mattered from it in a sentence, unless their words made it moot\.$/);
   d.hear('stop');
   await d.speaking; await new Promise((r) => setTimeout(r, 0));
   assert.equal(d.unheard, null, '"stop": not brought back');
+});
+
+// A whole Decker on a fake board and model: each turn's prompt kept, each reply scripted, each speech cut at its offset
+// (Infinity: heard through). Turns run by hand (kick is off).
+const scripted = (cards, replies, offsets) => {
+  const prompts = [], spoken = [];
+  const state = { cards, order: cards.map((c) => c.id), dismissed: [], agents: { wren: { name: 'Wren' }, central: { name: 'Central' }, iris: { name: 'Iris' } } };
+  const board = { get: async (u) => (u === '/api/agent/cards' ? state.cards : state),
+    post: async (u) => { const m = u.match(/^\/api\/user\/reply\/(\w+)/); if (m) Object.assign(state.cards.find((c) => c.id === m[1]), { needs: undefined, working: true }); return {}; } };
+  const model = { ask: async ({ prompt }) => { prompts.push(prompt); return { result: JSON.stringify(replies.shift()), session_id: 's1' }; } };
+  const speaker = { speak: (parts) => { spoken.push(parts.map((p) => p.text).join(' ')); const offset = offsets.shift() ?? Infinity; return { done: Promise.resolve(offset === Infinity ? { completed: true } : { completed: false, offset }), cancel() {} }; } };
+  const files = { log() {}, record() {}, session: () => ({ sessionId: 's1', promptHash: 'x' }), conversation: () => [], saveSession() {} };
+  const d = new Decker({ board, speaker, model, files, settleMs: 0, quietMs: 5000 });
+  d.kick = () => {};
+  return { d, prompts, spoken, state };
+};
+
+test('cut off before a word of a new card, then asked about another: the repeat never brings that card in; it waits, and comes back first', async () => {
+  // Dec 21, 2:01 pm: Wren's c3469 news, cut at once; the user asks about Central's c3410.
+  const cards = [qcard('c3469', 5, { agent: 'wren', title: 'Decker missing from Voice Operator' }), qcard('c3410', 2, { agent: 'central', title: 'Money database' }), qcard('c1956', 1, { agent: 'iris', title: 'Review' })];
+  const { d, prompts, spoken } = scripted(cards, [
+    { tools: [], say: [{ from: 'decker', text: 'On Decker missing from Voice Operator.', card: 'c3469' }, { from: 'wren', text: 'Unmuted.', card: 'c3469' }] },
+    { tools: [], say: [{ from: 'decker', text: 'In plain terms: the money jobs cannot reach their database. Central needs your yes or no.', card: 'c3410' }] },
+    { tools: [{ tool: 'reply', card: 'c3410', text: 'Yes, approved.' }], say: [{ from: 'decker', text: 'Told Central yes.' }] },
+    { tools: [], say: [{ from: 'wren', text: 'Unmuted.', card: 'c3469' }] },
+  ], [0]);
+  // Its retries already used up: the cut-off turn alone would lose it.
+  d.news.push({ level: 'urgent', card: 'c3469', line: 'Wren (wren) marked card c3469 "Decker missing from Voice Operator" finished: Unmuted', at: 0, seq: ++d.seq, tries: 2 });
+  await d.runTurn({ release: 'idle' });
+  assert.equal(d.current, null, 'nothing of c3469 heard: not the card being talked about');
+  assert.ok(!d.news.some((n) => n.card === 'c3469'), '(the turn itself gave up on its news)');
+  d.words.push('explain the production money database issue');
+  await d.runTurn();
+  const p = prompts[1];
+  assert.match(p, /THE USER CUT YOU OFF\. They heard: "\*INTERRUPTED\*"\. What they did not hear was about another card: it waits its turn, so leave it\./);
+  assert.doesNotMatch(p, /Unmuted|bring back/, "c3469's text is not there to be said");
+  assert.match(p, /A NEW CARD IS WAITING/);
+  assert.doesNotMatch(spoken[1], /Watching cards/, 'answering what they asked after the cut: holding, not watching');
+  assert.equal(d.current, 'c3410');
+  assert.equal(d.unheard, null);
+  assert.ok(d.news.some((n) => n.card === 'c3469'), "c3469's news is queued again");
+  assert.equal(d.state().state, 'on-card');
+  d.words.push('yes, approved');
+  await d.runTurn();
+  assert.equal(d.advance, true, 'c3410 moved forward: on to the next');
+  await d.runTurn({ release: 'next' });
+  assert.match(prompts[3], /EVENTS:\n- Wren \(wren\) marked card c3469/, 'the interrupted card comes back first, ahead of a higher-priority one');
+  assert.doesNotMatch(prompts[3], /c1956/);
+});
+
+test('cut off, then the user asks about something else with no card in hand: holding until it settles, not watching', async () => {
+  const { d, prompts, spoken } = scripted([qcard('c7', 5, { agent: 'wren' })], [
+    { tools: [], say: [{ from: 'wren', text: 'The build is green.', card: 'c7' }] },
+    { tools: [], say: [{ from: 'decker', text: 'It is three in the afternoon.' }] },
+  ], [0]);
+  d.news.push({ level: 'urgent', card: 'c7', line: 'Wren (wren) marked card c7 finished', at: 0, seq: ++d.seq });
+  await d.runTurn({ release: 'idle' });
+  d.words.push('what time is it');
+  await d.runTurn();
+  assert.doesNotMatch(prompts[1], /green/);
+  assert.doesNotMatch(spoken[1], /Watching cards/);
+  assert.equal(d.current, null);
+  const now = Date.now();
+  assert.equal(d.state(now).state, 'on-card', 'holding: what they asked is the subject');
+  assert.match(d.state(now).detail, /held until what you asked about is settled; it knows a new card waits/);
+  assert.equal(d.state(now + 6000).state, 'idle', '…until a quiet spell settles it');
+});
+
+test('cut off on the card in hand, or asked "what?": what they missed is brought back', async () => {
+  const { d, prompts } = scripted([qcard('c1', 5, { agent: 'wren' })], [
+    { tools: [], say: [{ from: 'wren', text: 'The tests pass. The deploy needs your yes.', card: 'c1' }] },
+    { tools: [], say: [{ from: 'decker', text: 'Yes, all of them.' }] },
+  ], [10]);
+  d.board_ = { cards: [qcard('c1', 5, { agent: 'wren' })] };
+  d.heardCard('c1');
+  d.turnNews = [];
+  await d.say([{ from: 'wren', text: 'The tests pass. The deploy needs your yes.', card: 'c1' }], { names: { wren: 'Wren' } }, 0);
+  d.words.push('all of them?');
+  await d.runTurn();
+  assert.match(prompts[0], /They did not hear: ".*deploy needs your yes\."\. Answer what they just said; then, if they stayed on the same thing or only asked what you said, bring back/);
+  const other = scripted([qcard('c3469', 5, { agent: 'wren' })], [
+    { tools: [], say: [{ from: 'wren', text: 'Unmuted.', card: 'c3469' }] }, { tools: [], say: [{ from: 'wren', text: 'Unmuted.', card: 'c3469' }] }], [0]);
+  other.d.news.push({ level: 'urgent', card: 'c3469', line: 'c3469 finished', at: 0, seq: ++other.d.seq });
+  await other.d.runTurn({ release: 'idle' });
+  other.d.words.push('what?');
+  await other.d.runTurn();
+  assert.match(other.prompts[1], /They did not hear: "Wren says: Unmuted\."\. Answer what they just said; then, if they stayed on the same thing or only asked what you said, bring back/, '"what?": they only asked what it said');
 });
 
 test('missed words: "(unheard)" recorded; Decker says it did not catch that, repeating its open question', async () => {

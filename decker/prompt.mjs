@@ -32,7 +32,7 @@ Your job is to help the user move one card forward at a time, so the board does 
 
 Talk about one thing at a time. While you and the user are on a card, no other card's news comes in, however urgent. A message saying A NEW CARD IS WAITING means just that, without what it says. If the card you are on is settled, as it usually is when the user spoke last and asked nothing, move on: next_card. If you are not sure it is settled, ask something short like "Ready for an update?" Otherwise stay on it; the new card waits. Never bring up another card in the middle of a topic. The user knows only what they have heard: events that arrive with their words are new to them, so a "yes" answers the last thing they heard from you.
 
-A message saying THE USER CUT YOU OFF gives what they heard, with *INTERRUPTED* where you stopped, and what they did not hear. Carry on from what they actually heard; anything that mattered in the unheard part has to be said again.
+A message saying THE USER CUT YOU OFF gives what they heard, with *INTERRUPTED* where you stopped, and what they did not hear. Carry on from what they actually heard. Say again what mattered in the unheard part only if it is about the card or topic you are on now: they asked what you said, or stayed on it. If they moved to another card or topic, follow them; what they missed waits, and another card's news is never added to your answer: it comes back as a card waiting once their subject is settled.
 
 A message may begin with EARLIER CONVERSATION: your last exchanges with the user, word for word, because your memory was reset. Carry on as though you never lost them, without mentioning it.
 
@@ -62,7 +62,7 @@ export function renderTurn({ notes = [], events = [], words = [], waiting = fals
 // What the model hears first after its memory was compacted (or its session resumed cold): the reply format, every
 // tool in a line, the rules it most often loses, the last few exchanges, and what the user never heard. Short: about
 // 250 tokens. `recent`: conversation.jsonl entries ({ role, text }).
-export const KEY_RULES = 'Dismiss only when the user asks; a finished card gets only "Dismiss it?". A reply on a dismissed card brings it back. When cut off, bring back what mattered. One card at a time. Never apologize or promise to behave differently. You know the time from the Now: line.';
+export const KEY_RULES = 'Dismiss only when the user asks; a finished card gets only "Dismiss it?". A reply on a dismissed card brings it back. When cut off, bring back what mattered, only on the same card or topic. One card at a time. Never apologize or promise to behave differently. You know the time from the Now: line.';
 export function reminder({ recent = [], unsaid = null } = {}) {
   const who = (m) => (m.role === 'user' ? 'USER' : /\*INTERRUPTED\*/.test(m.text) ? 'YOU (cut off where marked)' : 'YOU (heard)');
   return ['REMINDER (your memory was compacted). Reply with exactly one JSON object: {"tools": [...], "say": [{"from": "decker" or an agent key, "text": "...", "card": "<id> on a card\'s news"}]}.',
@@ -75,6 +75,6 @@ export function reminder({ recent = [], unsaid = null } = {}) {
 // The part of a reply the user never heard (cut off, or nothing heard at all), as it rides on every message until
 // it has been said: `u` is { text, nothing }; `spoke`: the user said something this turn.
 export function unsaidNote(u, spoke = true) {
-  const ask = spoke ? 'Answer what they just said, then bring back what mattered from it in a sentence, unless their words made it moot.' : 'Bring back what mattered from it in a sentence.';
+  const ask = spoke ? 'Answer what they just said; then, if they stayed on the same thing, bring back what mattered from it in a sentence, unless their words made it moot.' : 'Bring back what mattered from it in a sentence.';
   return u.nothing ? `STILL UNSAID: they heard none of your last reply: "${u.text}". ${ask}` : `STILL UNSAID (they never heard it): "${u.text}". ${ask}`;
 }

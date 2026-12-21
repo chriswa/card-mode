@@ -45,10 +45,11 @@ export function speechParts(say, names) {
 export const joined = (parts) => parts.map((p) => p.text).join(' ');
 
 // What the user heard of `parts`, cut off at `offset` (end-exclusive, into `joined`): the heard text with
-// the word in progress replaced by *INTERRUPTED*, the rest unheard, and which parts they heard whole.
+// the word in progress replaced by *INTERRUPTED*, the rest unheard (and, part by part, `pieces`: { text, card }),
+// and which parts they heard whole.
 export function heardOf(parts, offset) {
   const all = joined(parts);
-  if (offset >= all.length) return { heard: all, unheard: '', whole: parts.map((_, i) => i), cut: false };
+  if (offset >= all.length) return { heard: all, unheard: '', pieces: [], whole: parts.map((_, i) => i), cut: false };
   const whole = [];
   let start = 0;
   parts.forEach((p, i) => { if (start + p.text.length <= offset) whole.push(i); start += p.text.length + 1; });
@@ -56,5 +57,12 @@ export function heardOf(parts, offset) {
   let end = Math.max(0, offset);
   if (end > 0 && !/\s/.test(all[end] ?? ' ')) while (end > 0 && !/\s/.test(all[end - 1])) end--;
   const heard = all.slice(0, end).trimEnd();
-  return { heard: heard ? `${heard} *INTERRUPTED*` : '*INTERRUPTED*', unheard: all.slice(end).trim(), whole, cut: true };
+  const pieces = [];
+  start = 0;
+  for (const p of parts) {
+    const text = p.text.slice(Math.max(0, end - start)).trim();
+    if (text && start + p.text.length > end) pieces.push({ text, ...(p.card ? { card: p.card } : {}) });
+    start += p.text.length + 1;
+  }
+  return { heard: heard ? `${heard} *INTERRUPTED*` : '*INTERRUPTED*', unheard: all.slice(end).trim(), pieces, whole, cut: true };
 }

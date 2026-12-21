@@ -39,6 +39,8 @@ const NEXT = /\b(?:next|go on|move on|keep going|carry on|what'?s new|anything (
 const HUSH = /^(?:ok(?:ay)?[, ]+)?(?:stop|stop talking|stop it|quiet|be quiet|silence|hush|shush|shut up|enough|that's enough|thats enough|that'll do|never ?mind|cancel)[.!]*$/i;
 // Dismissing is the user's call (B2): the words that ask for it, and the yes that answers "Dismiss it?".
 const DISMISS_ASK = /\b(?:dismiss\w*|clear|archive\w*|arcade|done with|finished with|get rid of|close (?:it|that|this|them|the card|that card|this card)|trash|bin it|delete|remove)\b/i;
+// Only asking what Decker said, after cutting it off: what they missed may be repeated, whatever it was about.
+const AGAIN = /^\W*(?:what|huh|sorry|pardon|excuse me|come again|say (?:that|it) again|repeat(?: that)?|what was that|what did you say|i missed that)\W*$/i;
 const YES = /^\W*(?:yes|yeah|yep|yup|ya|sure|ok(?:ay)?|please|do it|go ahead|go for it|sounds good|absolutely|definitely|right|correct|uh[- ]huh|mm[- ]hmm|fine|that'?s fine)\b/i;
 const UNSAID_TURNS = 3, UNSAID_MS = 5 * 60000; // how long the part of a reply the user never heard rides along (B1)
 const RESTORE_MS = 10 * 60000; // saved state older than this (Decker was off a while) is not replayed
@@ -136,7 +138,8 @@ export class Decker {
     this.remind = null;      // why the model's memory was (or is about to be) compacted: the next ask carries a reminder
     this.lastContext = 0;    // the context the last turn ended on (tokens), to see a big drop
     this.autoCompactAt = 0;  // when the daemon's idle compaction is due (ms)
-    this.unheard = null;     // the part of a reply the user never heard: { text, card, at, turns, shown, nothing, merged }
+    this.unheard = null;     // the part of a reply the user never heard: { text, pieces: [{ text, card }], news, cut, at, turns, shown, nothing, merged }
+    this.cutHold = 0;        // cut off, then asked something (when): that is the subject, held like a card until settled
     this.openQuestion = null; // the question Decker's last reply ended on, while unanswered: { text, card, at }
     this.offeredDismiss = null; // Decker's last reply asked "Dismiss it?": { card, at }
     this.prevTurn = null;    // the last turn with the user's words: { words, dropped, askedBack, at }
@@ -335,8 +338,9 @@ export class Decker {
   //   speaking   this.speech                            it is talking
   //   thinking   this.busy                              a turn is running: the model, its lookups and actions
   //   asking     openQuestion, < quietMs×3 old          its question holds the floor: nothing else comes in until answered
-  //   on-card    this.current                           a card is being talked about: other news is held until it moves
-  //                                                     forward (reply, dismiss, skip, snooze, summarize) or "next"
+  //   on-card    this.current, or answering()           a card is being talked about (or what the user asked after cutting
+  //                                                     it off): other news is held until it moves forward (reply, dismiss,
+  //                                                     skip, snooze, summarize) or "next"
   //   idle       otherwise                              free: news is told once it settles and the user is quiet a while
   // held: news not told yet (this.news: on a card or away, held; idle, about to be told); skipped and stack: counts.
   state(now = Date.now()) {
@@ -353,8 +357,17 @@ export class Decker {
     if (this.speech) return s('speaking');
     if (this.busy) return s('thinking');
     if (asking) return s('asking', `nothing else comes in until you answer (or ${Math.round(this.quietMs * 3 / 1000)}s pass)`);
+    if (!this.current && this.answering(now)) return s('on-card', `other news is held until what you asked about is settled${flagged ? '; it knows a new card waits' : ''}`);
     if (this.current) return s('on-card', `other news is held until this card moves forward (a reply, dismiss, skip or snooze) or you say "next"${flagged ? '; it knows a new card waits' : ''}`);
     return s('idle', held ? `news is told once you've been quiet ${Math.round(this.quietMs / 1000)}s` : 'news is told as it arrives');
+  }
+
+  // Cut off, then asked something: what they asked is the subject, held like a card (no other news, no "Watching
+  // cards.") until it's settled: an action moves it forward, or the user and Decker are quiet quietMs, as kick's idle
+  // release waits for anyway.
+  answering(now = Date.now()) {
+    if (this.cutHold && !this.busy && now - Math.max(this.cutHold, this.lastTalk) >= this.quietMs) this.cutHold = 0;
+    return !!this.cutHold;
   }
 
   // Where every card stands now (at start, and after the board restarted), so only a change from here is news.
@@ -422,6 +435,7 @@ export class Decker {
       const not = new Set([this.current, this.movedOn].filter(Boolean));
       let pick;
       if (next) while (!pick && this.stack.length) { const id = this.stack.pop(); if (waits(id) && !not.has(id)) pick = id; }
+      else pick = [...this.stack].reverse().find((id) => waits(id) && !not.has(id) && settled.some((n) => n.card === id));
       pick ??= queueOrder(state, this.skipped, now).find((id) => !not.has(id) && (next || settled.some((n) => n.card === id)));
       if (pick) {
         out = this.news.filter((n) => n.card === pick);
@@ -486,6 +500,8 @@ export class Decker {
       this.board_ = state;
       const asked = words.length > 0 && NEXT.test(words.join(' '));
       if (release || asked) { const r = this.release(state, { next: asked || release === 'next', tellEmpty: asked, skipCurrent: asked }); events.push(...r.lines); notes.push(...r.notes); }
+      if (this.unheard) this.keepToSubject(news.find((n) => n.card && n.level !== 'answer')?.card ?? this.current, words, state, notes);
+      if (words.length && notes.some((n) => n.startsWith('THE USER CUT YOU OFF'))) this.cutHold = Date.now();
       const waiting = this.news.length > 0 && news.length === answers.length;
       if (waiting) this.flaggedSeq = Math.max(...this.news.map((n) => n.seq));
       if (!words.length && !news.length && !waiting && !notes.some((n) => /^(?:THE USER (IS BACK|CUT YOU OFF)|YOU RESTARTED)/.test(n))) { this.notes.unshift(...notes); this.boardChanges.unshift(...board); return; }
@@ -499,7 +515,7 @@ export class Decker {
       else if (u) {
         u.turns++; u.shown++;
         const i = notes.findIndex((n) => /^(?:THE USER CUT YOU OFF|YOU RESTARTED)/.test(n));
-        if (i >= 0 && !u.merged) notes[i] += words.length ? ' Answer what they just said, then bring back what mattered from the unheard part in a sentence, unless their words made it moot.' : '';
+        if (i >= 0 && !u.merged) notes[i] += words.length ? ' Answer what they just said; then, if they stayed on the same thing or only asked what you said, bring back what mattered from the unheard part in a sentence. If they moved to another card or topic, follow them: it waits.' : '';
         else unsaid = unsaidNote(u, words.length > 0);
       }
       let prompt = renderTurn({ notes, events, words, waiting, current: this.current, now: clockLine(), board, unsaid });
@@ -612,12 +628,36 @@ export class Decker {
         if ((n.tries ?? 0) < 2) this.news.unshift({ ...n, tries: (n.tries ?? 0) + 1 });
       }
       // The card talked about moved forward: on to the next (unless this turn already brought one up).
-      if (progressed) { this.current = null; if (!news.some((n) => n.card && n.level !== 'answer')) this.advance = true; }
+      if (progressed) { this.current = null; this.cutHold = 0; if (!news.some((n) => n.card && n.level !== 'answer')) this.advance = true; }
       if (!this.advance) this.movedOn = null;
       if (words.length) this.prevTurn = { words: words.join(' '), dropped: turn.dropped, askedBack: turn.askedBack, at: Date.now() };
       this.busy = false; this.turn = null;
       setTimeout(() => this.kick(), 0);
     }
+  }
+
+  // What the user never heard of an earlier reply is brought back only on the subject in hand: the card this turn
+  // brings up, else the one being talked about (with neither, nothing to keep it from; asking what Decker said keeps
+  // it all). Another card's unheard part is never shown to the model: that card goes back in line, first (the stack),
+  // its news queued again even when its retries ran out, to come as a card waiting once this subject is settled.
+  keepToSubject(subject, words, state, notes) {
+    const u = this.unheard;
+    if (words.length ? AGAIN.test(words.join(' ')) : !subject) return;
+    const off = (u.pieces ?? []).filter((p) => p.card && p.card !== subject);
+    if (!off.length) return;
+    const now = Date.now(), ids = [...new Set(off.map((p) => p.card))];
+    for (const id of ids) {
+      const c = state.cards.find((x) => x.id === id);
+      if (!c || !waitsOnUser(c, now)) continue;
+      if (!this.news.some((n) => n.card === id)) this.news.push(...(u.news ?? []).filter((n) => n.card === id).map((n) => ({ ...n, at: now - this.settleMs })));
+      this.stack = [...this.stack.filter((x) => x !== id), id].slice(-5);
+    }
+    u.pieces = u.pieces.filter((p) => !off.includes(p));
+    const kept = u.pieces.map((p) => p.text).join(' ');
+    const i = notes.findIndex((n) => n.startsWith('THE USER CUT YOU OFF'));
+    if (i >= 0) notes[i] = notes[i].replace(` They did not hear: "${u.cut}".`, () => (kept ? ` They did not hear: "${kept}".` : ' What they did not hear was about another card: it waits its turn, so leave it.'));
+    this.files.log({ kind: 'unsaid-held', cards: ids, subject: subject ?? null });
+    if (kept) u.text = kept; else this.unheard = null;
   }
 
   // The cards a reply speaks of that were open when the turn began and are dismissed now, not by this turn's actions.
@@ -717,11 +757,17 @@ export class Decker {
 
   // What the user didn't hear of a reply (cut off, or none of it): kept until said. A second cut while the first is
   // still unsaid keeps the first.
-  setUnheard(text, { nothing = false, card = this.current } = {}) {
+  // `pieces`: the unheard text part by part, with the card each was about; `news`: this turn's news for those cards,
+  // to queue again if the subject has moved on (keepToSubject).
+  setUnheard(text, { nothing = false, pieces = [{ text }] } = {}) {
     text = String(text).replace(/\s*Watching cards\.\s*$/, '');
     if (!text.trim()) return;
+    pieces = pieces.map((p) => ({ ...p, text: p.text.replace(/\s*Watching cards\.\s*$/, '') })).filter((p) => p.text.trim());
+    const cards = new Set(pieces.map((p) => p.card).filter(Boolean));
+    const news = this.turnNews.filter((n) => cards.has(n.card)).map(({ level, card, line, seq, tries, queued }) => ({ level, card, line, seq, tries, queued }));
     const old = this.unheard;
-    this.unheard = { text: old ? `${clip(old.text, 500)} … ${clip(text, 500)}` : clip(text, 800), card, at: Date.now(), turns: 0, shown: 0, nothing: nothing && !old, merged: !!old };
+    this.unheard = { text: old ? `${clip(old.text, 500)} … ${clip(text, 500)}` : clip(text, 800), pieces: [...(old?.pieces ?? []), ...pieces], news: [...(old?.news ?? []), ...news],
+      cut: text, at: Date.now(), turns: 0, shown: 0, nothing: nothing && !old, merged: !!old };
   }
 
   async sayParts(parts, upTo, { sticky = true } = {}) {
@@ -738,7 +784,7 @@ export class Decker {
       // Nobody heard any of it: its news stays unheard, and the model is told.
       this.files.log({ kind: 'unheard', why: result.muted ? 'speaker off' : result.failed });
       this.notes.push(`THE USER DID NOT HEAR YOUR LAST REPLY (${result.muted ? 'their speaker is off' : result.failed}). Anything in it that matters must be said again once they can hear you.`);
-      if (sticky) this.setUnheard(joined(parts), { nothing: true });
+      if (sticky) this.setUnheard(joined(parts), { nothing: true, pieces: parts.filter((p) => !p.cue).map((p) => ({ text: p.text, ...(p.card ? { card: p.card } : {}) })) });
       if (result.muted) this.setAway('speaker off');
       return;
     }
@@ -769,10 +815,10 @@ export class Decker {
     if (h.cut && this.stopCut) {
       // Cut off by the restart itself, not by the user: the next Decker says so (restore).
       this.restartCut = { heard: h.heard, unheard: h.unheard };
-      if (sticky) this.setUnheard(h.unheard, { nothing: !heardSome });
+      if (sticky) this.setUnheard(h.unheard, { nothing: !heardSome, pieces: h.pieces });
     } else if (h.cut) {
       this.notes.push(`THE USER CUT YOU OFF. They heard: "${h.heard}". They did not hear: "${h.unheard}".`);
-      if (sticky) this.setUnheard(h.unheard, { nothing: !heardSome });
+      if (sticky) this.setUnheard(h.unheard, { nothing: !heardSome, pieces: h.pieces });
     }
     return h;
   }
@@ -931,7 +977,7 @@ export function modelTrouble(msg = '') {
 }
 export const CUE = 'Watching cards.';
 export function primedCue(parts, d) {
-  if (!parts.length || d.current || d.stopping || d.away) return false;
+  if (!parts.length || d.current || d.answering?.() || d.stopping || d.away) return false;
   const last = parts.at(-1).text.trim();
   return !/\?["”']?$/.test(last) && !/\bwatching (the )?cards\b/i.test(last);
 }

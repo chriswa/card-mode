@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spoken, speechParts, joined, heardOf } from '../speech.mjs';
-import { modelTrouble, primedCue, parseReply, check, unbacked, optionMenu, snoozeUntil, Decker } from '../decker.mjs';
+import { modelTrouble, primedCue, cueText, CUE_END, parseReply, check, unbacked, optionMenu, snoozeUntil, Decker } from '../decker.mjs';
 import { renderTurn, clockLine, SYSTEM_PROMPT, reminder, unsaidNote } from '../prompt.mjs';
 import { TOOLS, ALIASES, problems, usageLine, shortList, example } from '../tools.mjs';
 import { classify, fromBoard, stances, queueOrder } from '../news.mjs';
@@ -79,6 +79,53 @@ test('check: start_agent', () => {
   assert.equal(bad({ dir: 'relative' }).length, 1);
   assert.match(bad({ project: 'alpha', name: 'juniper' })[0], /already an agent named Juniper/);
   assert.equal(bad({ project: 'alpha', name: '../x' }).length, 1);
+});
+
+test('check: start_agent where an agent already is takes a new card instead, unless the user asked for a new agent', () => {
+  // Dec 21, 11:03: "a new card" to look into something in card-mode started a second agent there.
+  const state = { agents: { rowan: { name: 'Rowan', project: 'card-mode', status: 'connected' }, iris: { name: 'Iris', project: 'beta', status: 'disconnected' }, juno: { name: 'Juno', project: 'gamma', status: 'asleep' } },
+    cards: [], projects: { 'card-mode': { name: 'card-mode', dir: '/x/card-mode' }, beta: { name: 'beta', dir: '/x/beta' }, gamma: { name: 'gamma', dir: '/x/gamma' } } };
+  const bad = (t, words) => problems({ tool: 'start_agent', ...t }, { state, cards: [], words });
+  const [r] = bad({ project: 'card-mode', text: 'look into it' }, ['make a new card to investigate the feed in card mode']);
+  assert.match(r, /^NOTHING WAS DONE: Rowan \(rowan\) is already on the board in card-mode.*new_card with "agent": "rowan"/);
+  assert.equal(bad({ dir: '/x/card-mode/' }, ['look into it']).length, 1, 'by its folder too');
+  assert.equal(bad({ project: 'gamma' }, ['work on gamma']).length, 1, 'asleep counts: it wakes');
+  assert.deepEqual(bad({ project: 'beta' }, ['work on beta']), [], 'a disconnected agent cannot take a card');
+  for (const w of ['start another agent in card mode', 'spin up a fresh agent there', 'I want a second agent on card-mode', 'start an agent in card-mode'])
+    assert.deepEqual(bad({ project: 'card-mode' }, [w]), [], w);
+  // The driver: the last turn's words count when Decker asked back (which project?).
+  const d = mkDecker();
+  d.prevTurn = { words: 'start a new agent', askedBack: true, at: Date.now() };
+  assert.deepEqual(problems({ tool: 'start_agent', project: 'card-mode' }, { state, cards: [], newAgentAsked: () => d.newAgentAsked(['card mode']) }), []);
+  d.prevTurn.askedBack = false;
+  assert.equal(problems({ tool: 'start_agent', project: 'card-mode' }, { state, cards: [], newAgentAsked: () => d.newAgentAsked(['card mode']) }).length, 1);
+});
+
+test('resync: after a feed reset, a card that turned to the user meanwhile is queued as news; nothing known or queued twice', async () => {
+  // Dec 21, 2:33 pm: Rowan's needs-you landed during a board and Decker restart, and nothing told it.
+  const d = mkDecker();
+  d.kick = () => {};
+  const cards = [qcard('c1'), qcard('c2'), qcard('c3', 5, { working: 'building' }), qcard('c4'), qcard('c5', 5, { dismissProposal: 'Done', needs: undefined })];
+  const state = qstate(cards);
+  d.seen = new Map([['c1', 'busy'], ['c2', 'needs-you'], ['c3', 'busy'], ['c4', 'busy'], ['c5', 'busy']]);
+  d.news.push({ level: 'urgent', card: 'c4', line: 'already queued', at: 0, seq: ++d.seq });
+  assert.deepEqual(d.resync(state), ['c1', 'c5'], 'c1 turned (needs you), c5 turned (finished); c2 was known, c3 is busy, c4 already queued');
+  assert.equal(d.news.filter((n) => n.card === 'c4').length, 1);
+  assert.match(d.news.find((n) => n.card === 'c1').line, /card c1 .*needs you: Ok\?/);
+  assert.equal(d.seen.get('c1'), 'needs-you', 'stances taken from the board');
+  assert.deepEqual(d.resync(state), [], 'again: nothing new');
+  // Through the feed: a reset fetches the board and resyncs; the model is told.
+  const e = mkDecker(); e.kick = () => {};
+  e.board = { get: async () => qstate([qcard('c9')]) };
+  e.seen = new Map([['c9', 'busy']]);
+  e.feed([{ type: 'reset' }]);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.ok(e.news.some((n) => n.card === 'c9'));
+  assert.ok(e.notes.some((n) => n.startsWith('THE BOARD RESTARTED')));
+  // A restore that saved the same card's news does not queue it twice.
+  e.apply({ news: [{ level: 'urgent', card: 'c9', line: 'saved' }, { level: 'urgent', card: 'c8', line: 'other' }] });
+  assert.equal(e.news.filter((n) => n.card === 'c9').length, 1);
+  assert.ok(e.news.some((n) => n.card === 'c8'));
 });
 
 test('classify: a card is news only when it turns to wait on the user', () => {
@@ -581,6 +628,29 @@ test('the "Watching cards." cue: only when primed, not after a question, never t
   assert.equal(primedCue(p('Told Wren.'), { current: 'c1' }), false);
   assert.equal(primedCue(p('Told Wren.'), { away: 'speaker off' }), false);
   assert.equal(primedCue(p('Done. Watching cards.'), {}), false);
+  assert.equal(primedCue(p('Done. Watching cards; two wait for you.'), {}), false);
+});
+
+test('the cue counts the cards waiting on the user', async () => {
+  assert.equal(cueText(0), 'Watching cards.');
+  assert.equal(cueText(1), 'Watching cards; one waits for you.');
+  assert.equal(cueText(2), 'Watching cards; two wait for you.');
+  assert.equal(cueText(12), 'Watching cards; 12 wait for you.');
+  assert.equal('Told Wren. Watching cards; three wait for you.'.replace(CUE_END, ''), 'Told Wren.');
+  assert.equal('Told Wren. Watching cards.'.replace(CUE_END, ''), 'Told Wren.');
+  // Said: counted from the board at speak time (working and snoozed cards don't wait on the user).
+  const spoken = [];
+  const later = new Date(Date.now() + 60000).toISOString();
+  const state = qstate([qcard('c1'), qcard('c2'), qcard('c3', 5, { working: 'x' }), qcard('c4', 5, { snooze: { until: later } })]);
+  const d = mkDecker({ log() {}, record() {} }, { board: { get: async () => state, post: async () => ({}) },
+    speaker: { speak: (parts) => { spoken.push(parts.map((x) => x.text).join(' ')); return { done: Promise.resolve({ completed: true }), cancel() {} }; } } });
+  await d.say([{ from: 'decker', text: 'Told Wren.' }], { names: {} }, 0);
+  assert.equal(spoken[0], 'Told Wren. Watching cards; two wait for you.');
+  assert.equal(d.endedPrimed, true);
+  state.cards = [];
+  d.endedPrimed = false;
+  await d.say([{ text: 'Watching cards.', cue: true }], { names: {} }, 0, { sticky: false });
+  assert.equal(spoken[1], 'Watching cards.');
 });
 
 test('the cue on its own: primed without having said so, once quiet; not twice, not before speaking at all', async () => {

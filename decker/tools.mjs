@@ -199,12 +199,18 @@ export const TOOLS = {
     fields: { project: { type: 'string', example: '"<project>"' }, dir: { type: 'path', example: '"<full path>"', show: false }, name: { type: 'string', example: '"..."' }, text: { type: 'string', example: '"..."' } },
     short: 'starts a new agent in a project (its first message optional)',
     help: 'starts a new agent in that project\'s directory (or "dir": "<full path>" instead of "project", only when the user gives a directory). Leave "name" out unless the user gives one: the board names it. "text" is the user\'s first message to it, which becomes a card with it once it joins the board, a minute or so later; leave it out if they gave none. Its confirmation, naming the agent, is said for you: add nothing about it.',
-    check(t, { state }) {
-      const bad = [];
+    check(t, ctx) {
+      const { state } = ctx, bad = [];
       if (!t.project === !t.dir) bad.push('start_agent needs "project" or "dir", not both');
       else if (t.project && !state.projects?.[t.project]?.dir) bad.push(`no project "${t.project}" to start an agent in (projects: ${Object.values(state.projects ?? {}).filter((p) => p.dir).map((p) => p.name).join(', ') || 'none'})`);
       if (t.name !== undefined && !AGENT_NAME.test(String(t.name))) bad.push('an agent "name" is letters, digits, spaces, - or _, starting with a letter');
       else if (t.name !== undefined && Object.hasOwn(state.agents, keyOf(t.name))) bad.push(`there is already an agent named ${state.agents[keyOf(t.name)].name}: choose another name, or leave "name" out`);
+      // An agent already on the board in that project (connected, or asleep: it wakes) takes new work as a new card,
+      // unless the user asked for another agent (Dec 21: "a new card" became a second agent).
+      if (!bad.length && !newAgentAsked(ctx)) {
+        const there = agentsIn(state, t);
+        if (there.length) bad.push(`NOTHING WAS DONE: ${there.map(([k, a]) => `${a.name} (${k})`).join(' and ')} ${there.length > 1 ? 'are' : 'is'} already on the board in ${projectOf(state, t)}, and the user did not ask for a new agent. For new work there, new_card with "agent": "${there[0][0]}"; start_agent only when the user asks for a new or another agent`);
+      }
       return bad;
     },
     async run(t, decker, { state }) {
@@ -220,6 +226,16 @@ export const TOOLS = {
   },
   ...PROJECT_TOOLS,
 };
+
+// start_agent's project: the one named, else the one whose folder that is, else the folder's name (as run does).
+const expand = (d) => path.resolve(String(d).replace(/^~(?=$|\/)/, os.homedir()));
+const projectOf = (state, t) => t.project ?? Object.values(state.projects ?? {}).find((p) => p.dir && expand(p.dir) === expand(t.dir))?.name ?? path.basename(expand(t.dir));
+// Agents on the board in start_agent's project that can take a card: anything but disconnected (asleep wakes).
+const agentsIn = (state, t) => { const p = projectOf(state, t); return Object.entries(state.agents).filter(([, a]) => a.project === p && a.status !== 'disconnected'); };
+// The user's words ask for a new agent, not just new work. `ctx.newAgentAsked()` (the driver: this turn's words, or
+// the last turn's when Decker asked back) else `ctx.words`.
+export const NEW_AGENT = /\b(?:new|another|second|fresh|extra|other)\s+agent\b|\bstart (?:up )?(?:an |a )?agent\b|\bspin up\b/i;
+const newAgentAsked = (ctx) => (ctx.newAgentAsked ? ctx.newAgentAsked() : NEW_AGENT.test((ctx.words ?? []).join(' ')));
 
 const cardAgent = (state, id) => { const k = (state.cards.find((c) => c.id === id) ?? {}).agent; return state.agents[k]?.name ?? k; };
 export const dismissRefusal = (card) => `NOTHING WAS DONE: the user did not ask to dismiss ${card}. Ask "Dismiss it?"`;

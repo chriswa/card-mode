@@ -22,7 +22,7 @@ import { classify, fromBoard, stances, cardLine, queueOrder, waitsOnUser } from 
 import { makeModel, Busy } from './model.mjs';
 import { textSpeaker } from './text-speaker.mjs';
 import { helperLine } from './project-tools.mjs';
-import { TOOLS, LOOKUPS, ACTIONS, ALIASES, problems, usageLine } from './tools.mjs';
+import { TOOLS, LOOKUPS, ACTIONS, ALIASES, NEW_AGENT, problems, usageLine } from './tools.mjs';
 import { localTime, snoozeUntil } from './clock.mjs';
 export { localTime, snoozeUntil };
 
@@ -180,8 +180,8 @@ export class Decker {
   feed(events) {
     for (const e of events) {
       if (e.type === 'reset') {
-        this.notes.push('THE BOARD RESTARTED: events may have been missed. Look with list_cards before relying on what you knew.');
-        this.board.get('/api/state').then((state) => this.know(state), () => {});
+        this.notes.push('THE BOARD RESTARTED: events may have been missed (cards that turned to wait on the user meanwhile come to you as news). Look with list_cards before relying on what you knew.');
+        this.board.get('/api/state').then((state) => this.resync(state), () => {});
         continue;
       }
       if (e.type === 'unreachable') { this.files.log({ kind: 'board-unreachable', error: e.error }); continue; }
@@ -290,6 +290,14 @@ export class Decker {
     return !!p && (p.dropped || p.askedBack) && Date.now() - p.at < 180000 && DISMISS_ASK.test(p.words);
   }
 
+  // Whether the user asked for a new agent (start_agent's guard, tools.mjs): this turn's words, or their last turn's
+  // when Decker asked back (which project?) or that turn was dropped.
+  newAgentAsked(words) {
+    if (NEW_AGENT.test(words.join(' '))) return true;
+    const p = this.prevTurn;
+    return !!p && (p.dropped || p.askedBack) && Date.now() - p.at < 180000 && NEW_AGENT.test(p.words);
+  }
+
   // Cut off, then no words came (a cough, a noise): carry on from where it stopped.
   resume() {
     const i = this.notes.findIndex((n) => n.startsWith('THE USER CUT YOU OFF'));
@@ -326,7 +334,14 @@ export class Decker {
     if (!this.lastTalk || now - this.lastTalk < this.quietMs) return; // not before it has said anything since starting
     if (this.state(now).state !== 'idle' || this.news.length) return;
     this.endedPrimed = true;
-    this.say([{ text: CUE }], { names: {} }, 0, { sticky: false }).catch(() => {});
+    this.say([{ text: CUE, cue: true }], { names: {} }, 0, { sticky: false }).catch(() => {});
+  }
+
+  // The cue as said now: how many cards wait on the user, from the board as it is (else as last read).
+  async cueText() {
+    let state = this.board_;
+    try { state = await this.board.get('/api/state'); } catch {}
+    return cueText(state?.cards?.filter((c) => waitsOnUser(c)).length ?? 0);
   }
 
   // ---------- what Decker is doing, for the page ----------
@@ -372,6 +387,21 @@ export class Decker {
 
   // Where every card stands now (at start, and after the board restarted), so only a change from here is news.
   know(state) { stances(state, this.seen); }
+
+  // Back on the feed after a gap (a feed reset, or starting from a saved place): events may have been missed, so the
+  // board is compared with what Decker knew. Every open card waiting on the user in a stance Decker didn't know it in
+  // (it turned meanwhile) is news, unless its news is already queued or being told; then the stances are taken from
+  // the board. Done here, not left to the model, which once looked, saw a card needing the user, and said nothing.
+  resync(state) {
+    const now = Date.now(), was = new Map(this.seen);
+    stances(state, this.seen);
+    const queued = new Set([...this.news.map((n) => n.card), ...this.untold.keys(), ...this.turnNews.map((n) => n.card)].filter(Boolean));
+    const missed = state.cards.filter((c) => waitsOnUser(c, now) && was.get(c.id) !== this.seen.get(c.id) && !queued.has(c.id));
+    for (const c of missed) this.news.push({ level: 'urgent', card: c.id, at: now - this.settleMs, seq: ++this.seq, line: cardLine(c, state, 'turned to the user while you were not following the board') });
+    this.files.log?.({ kind: 'resync', missed: missed.map((c) => c.id) });
+    if (missed.length) this.kick();
+    return missed.map((c) => c.id);
+  }
 
   // The first time Decker runs on a board (no place in the feed yet), what is already there is news.
   seed(state) {
@@ -505,7 +535,7 @@ export class Decker {
       const waiting = this.news.length > 0 && news.length === answers.length;
       if (waiting) this.flaggedSeq = Math.max(...this.news.map((n) => n.seq));
       if (!words.length && !news.length && !waiting && !notes.some((n) => /^(?:THE USER (IS BACK|CUT YOU OFF)|YOU RESTARTED)/.test(n))) { this.notes.unshift(...notes); this.boardChanges.unshift(...board); return; }
-      const ctx = { state, cards, names: Object.fromEntries(Object.entries(state.agents).map(([k, a]) => [k, a.name])), dismissAllowed: (card) => this.dismissAllowed(card, words) };
+      const ctx = { state, cards, names: Object.fromEntries(Object.entries(state.agents).map(([k, a]) => [k, a.name])), dismissAllowed: (card) => this.dismissAllowed(card, words), newAgentAsked: () => this.newAgentAsked(words) };
       if (words.length && this.compacting && Date.now() - this.compacting < 120000) this.speakNow([{ from: 'decker', text: 'Compacting.' }], ctx, upTo);
       // What the user never heard of an earlier reply rides along until it has been said (or 3 turns, or 5 minutes).
       // On the turn right after the cut-off, its own note (heard / not heard) says it; after that, STILL UNSAID.
@@ -741,11 +771,17 @@ export class Decker {
     if (!parts.length) return;
     // Primed (free to tell new events: no card in hand, no question asked): every reply ends with the cue, added here,
     // not left to the model, so it's always there.
-    if (sticky && primedCue(parts, this)) parts.push({ who: 'decker', text: CUE, cue: true });
+    const cue = sticky && primedCue(parts, this);
     const before = this.speaking;
     let finished;
     this.speaking = new Promise((r) => { finished = r; });
-    try { await before; return await this.sayParts(parts, upTo, { sticky }); } finally { finished(); }
+    try {
+      await before;
+      if (cue) parts.push({ who: 'decker', text: await this.cueText(), cue: true });
+      // On its own (cueIfPrimed): the count as it is now.
+      else if (parts.length === 1 && parts[0].cue) parts[0] = { ...parts[0], text: await this.cueText() };
+      return await this.sayParts(parts, upTo, { sticky });
+    } finally { finished(); }
   }
 
   // Decker mentions a card (speaks of it, reads it, acts on it, starts it): the board draws lines beside it on every
@@ -760,9 +796,9 @@ export class Decker {
   // `pieces`: the unheard text part by part, with the card each was about; `news`: this turn's news for those cards,
   // to queue again if the subject has moved on (keepToSubject).
   setUnheard(text, { nothing = false, pieces = [{ text }] } = {}) {
-    text = String(text).replace(/\s*Watching cards\.\s*$/, '');
+    text = String(text).replace(CUE_END, '');
     if (!text.trim()) return;
-    pieces = pieces.map((p) => ({ ...p, text: p.text.replace(/\s*Watching cards\.\s*$/, '') })).filter((p) => p.text.trim());
+    pieces = pieces.map((p) => ({ ...p, text: p.text.replace(CUE_END, '') })).filter((p) => p.text.trim());
     const cards = new Set(pieces.map((p) => p.card).filter(Boolean));
     const news = this.turnNews.filter((n) => cards.has(n.card)).map(({ level, card, line, seq, tries, queued }) => ({ level, card, line, seq, tries, queued }));
     const old = this.unheard;
@@ -790,7 +826,7 @@ export class Decker {
     }
     const h = heardOf(parts, result.completed ? Infinity : result.offset);
     // The cue is the driver's, not something the model said: never part of what it's told was unheard.
-    if (parts.at(-1)?.cue && h.unheard) h.unheard = h.unheard.replace(/\s*Watching cards\.\s*$/, '');
+    if (parts.at(-1)?.cue && h.unheard) h.unheard = h.unheard.replace(CUE_END, '');
     const heardSome = !!h.heard.replace('*INTERRUPTED*', '').trim();
     if (heardSome) this.heardAny = true;
     // A card's news is heard once its agent's part is heard to the end (only news older than this reply).
@@ -810,7 +846,7 @@ export class Decker {
       this.openQuestion = !h.cut && /\?["”']?$/.test(last) ? { text: last.split(/(?<=[.!])\s+/).at(-1), card: this.current, at: Date.now() } : null;
     }
     // The cue heard to the end: the user knows it's watching. Anything else said since: they assume it holds.
-    this.endedPrimed = !h.cut && (parts.at(-1)?.cue === true || parts.at(-1)?.text === CUE);
+    this.endedPrimed = !h.cut && (parts.at(-1)?.cue === true || CUE_END.test(parts.at(-1)?.text ?? ''));
     this.files.record('decker', h.heard);
     if (h.cut && this.stopCut) {
       // Cut off by the restart itself, not by the user: the next Decker says so (restore).
@@ -880,7 +916,7 @@ export class Decker {
   apply(s) {
     this.files.log({ kind: 'restored', words: s.words?.length ?? 0, news: s.news?.length ?? 0, cut: !!s.cut });
     this.notes.push(...(s.notes ?? []));
-    for (const n of s.news ?? []) this.news.push({ ...n, at: Date.now() - this.settleMs, seq: ++this.seq });
+    for (const n of s.news ?? []) if (!n.card || !this.news.some((m) => m.card === n.card)) this.news.push({ ...n, at: Date.now() - this.settleMs, seq: ++this.seq });
     if (s.current) this.current = s.current;
     for (const [k, v] of s.presented ?? []) this.presented.set(k, v);
     if (s.unheard) this.unheard = { ...s.unheard, at: Date.now() };
@@ -963,7 +999,7 @@ export function optionMenu(say, words = []) {
   return null;
 }
 
-// The "Watching cards." cue ends a reply when Decker will be free to tell new events once it's said: no card in hand,
+// The "Watching cards." cue ("Watching cards; two wait for you." while cards wait on the user) ends a reply when Decker will be free to tell new events once it's said: no card in hand,
 // not stopping or away, the reply doesn't end on a question (which holds the floor) and doesn't already say it.
 // Model failures, in words the user can act on.
 const LOGIN_ERROR = /authenticat|log ?in|credential|oauth|401/i;
@@ -976,6 +1012,10 @@ export function modelTrouble(msg = '') {
   return 'my model call failed';
 }
 export const CUE = 'Watching cards.';
+// "Watching cards." with nothing waiting on the user, else "Watching cards; two wait for you."
+const WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
+export const cueText = (n) => (n > 0 ? `Watching cards; ${WORDS[n] ?? n} wait${n === 1 ? 's' : ''} for you.` : CUE);
+export const CUE_END = /\s*Watching cards(?:; \w+ waits? for you)?\.\s*$/;
 export function primedCue(parts, d) {
   if (!parts.length || d.current || d.answering?.() || d.stopping || d.away) return false;
   const last = parts.at(-1).text.trim();
@@ -1062,8 +1102,10 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
   decker.restore({ later: !text });
   const cursor = files.cursor();
   // The cards' stances are kept with the place in the feed, so news missed while Decker was away still counts.
+  // Starting from a saved place, the board may have moved on unseen (a card turned to the user during the restart):
+  // compared with those stances, what turned is news (resync), as after a feed reset.
   if (cursor?.stances) for (const [k, v] of cursor.stances) decker.seen.set(k, v);
-  else { const state = await board.get('/api/state').catch(() => null); if (state) { if (cursor) decker.know(state); else decker.seed(state); } }
+  { const state = await board.get('/api/state').catch(() => null); if (state) { if (cursor?.stances) decker.resync(state); else if (cursor) decker.know(state); else decker.seed(state); } }
   board.follow(cursor, (events, c) => { decker.feed(events); files.saveCursor({ ...c, stances: [...decker.seen] }); });
   if (text) {
     const rl = readline.createInterface({ input: process.stdin });

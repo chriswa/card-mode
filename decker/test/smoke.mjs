@@ -92,7 +92,7 @@ try {
   const fc = await firstCard();
   ok(fc?.thread?.[0]?.text === 'Look at the logs' || fc?.body === 'Look at the logs', "…carrying the user's first message");
   ok(await untilAsync(async () => (await focused()) === fc?.id), '…which Decker focuses as soon as it is made');
-  say('start ghost');
+  say('start another agent, Ghost');
   ok(await until(() => out.includes('Decker: Starting Ghost in alpha.')), 'a name the user gives is used');
   ok(await until(() => prompts().some((p) => p.includes('Ghost, the agent you started in alpha, has not joined the board')), 6000), '…and an agent that never joins: after the timeout, the model is told');
 

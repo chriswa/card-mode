@@ -11,6 +11,7 @@ import '@a2ui/lit';
 import { runAnimSelfTest } from './selftest';
 import { markdownHtml, WHEN_MARK } from './markdown';
 import { setupFlash, flashChange, htmlText } from './flash';
+import { untilReached, BoardUnreachable } from './retry';
 
 type Msg = { id: string; role: 'user' | 'agent'; text: string; at: string; structured?: unknown };
 type Card = {
@@ -296,13 +297,56 @@ if (new URLSearchParams(location.search).has('tsc')) {
 }
 const withToken = (url: string) => `${url}${url.includes('?') ? '&' : '?'}t=${encodeURIComponent(TOKEN)}`;
 
-const post = (url: string, body: unknown = {}) => {
+// What a user action was doing, for the toast when the board couldn't be reached to do it.
+const DOING: Record<string, string> = {
+  spawn: 'starting an agent', reply: 'sending your reply', new: 'starting your new card', dismiss: 'dismissing the card',
+  setPriority: 'setting the priority', unlockPriority: 'unlocking the priority', renameAgent: 'renaming the agent',
+  agentColor: "changing the agent's colour", projectColor: "changing the project's colour", answer: 'sending your answer',
+  takeEdit: "taking the agent's edit", takePriority: "taking the agent's priority", summarize: 'summarizing the card',
+  deleteCard: 'deleting the card', compact: 'compacting the agent', agentSettings: "changing the agent's setting",
+  kill: 'stopping the agent', addProject: 'adding the project', filterOrder: 'saving the order', bug: 'filing the bug report',
+  restamp: 'redrawing the stamp', settings: 'changing the setting', service: 'changing the login service',
+};
+const doing = (url: string, body: unknown) => {
+  const what = url.replace(/^\/api\/(user\/)?/, '').split(/[/?]/)[0]!;
+  const b = body as { text?: string; dismiss?: boolean } | null;
+  if (what === 'reply' && b?.dismiss) return b.text?.trim() ? 'sending your reply and dismissing the card' : 'dismissing the card';
+  return DOING[what] ?? 'that';
+};
+// Every user action goes through here. While the board is down (restarting: it can take half a minute), the
+// action waits for it, tried again with backoff for up to a minute (retry.ts: only when it never reached the
+// board), a "Waiting for the board…" pill showing; after that a toast says it wasn't done and the promise
+// rejects as a failed fetch did. The same action (same URL and body) asked again while one waits joins it,
+// so it's never sent twice. Each caller gets its own copy of the answer to read.
+const posting = new Map<string, Promise<Response>>();
+let waitingPosts = 0;
+const post = (url: string, body: unknown = {}): Promise<Response> => {
+  const json = JSON.stringify(body);
+  const key = `${url} ${json}`;
+  const joined = posting.get(key);
+  if (joined) { rec('post-join', { url }); return joined.then((r) => r.clone()); }
   const sent = Date.now();
-  const r = fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-card-mode-token': TOKEN }, body: JSON.stringify(body) });
-  // Every user action changes the board, so the live feed should echo it within moments. If it doesn't, the
-  // feed has died quietly (the card you just made would never show): reconnect, which brings the whole state.
-  if (url.startsWith('/api/user/')) void r.then((res) => { if (res.ok) setTimeout(() => liveFeed.checkEcho(sent), 2500); }, () => {});
-  return r;
+  let waiting = false;
+  const p = untilReached(() => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-card-mode-token': TOKEN }, body: json }), {
+    onRetry: ({ attempt, wait, why }) => {
+      rec('post-retry', { url, attempt, wait, why });
+      if (!waiting) { waiting = true; waitingPosts++; liveFeed.waiting(true); }
+    },
+  }).then((res) => {
+    if (waiting) rec('post-reached', { url, status: res.status });
+    // Every user action changes the board, so the live feed should echo it within moments. If it doesn't, the
+    // feed has died quietly (the card you just made would never show): reconnect, which brings the whole state.
+    if (url.startsWith('/api/user/') && res.ok) setTimeout(() => liveFeed.checkEcho(sent), 2500);
+    return res;
+  }, (err) => {
+    if (err instanceof BoardUnreachable) { rec('post-gave-up', { url }); toast(`Couldn't reach the board for a minute: ${doing(url, body)} wasn't done.`, 6000); }
+    throw err;
+  }).finally(() => {
+    posting.delete(key);
+    if (waiting && !--waitingPosts) liveFeed.waiting(false);
+  });
+  posting.set(key, p);
+  return p.then((r) => r.clone());
 };
 
 // A2UI Text is markdown; without a renderer it shows the raw ** and _.
@@ -476,10 +520,16 @@ const liveFeed = (() => {
   const note = document.createElement('div');
   note.className = 'reconnecting';
   note.textContent = 'Reconnecting…';
-  const showDown = (down: boolean) => {
-    if (down === note.isConnected) return;
-    rec('feed', { down });
-    if (down) document.body.append(note); else note.remove();
+  // The same pill says "Waiting for the board…" while a user action waits for it to come back (post()).
+  let down = false, waiting = false;
+  const showPill = () => {
+    note.textContent = waiting ? 'Waiting for the board…' : 'Reconnecting…';
+    if (down || waiting) { if (!note.isConnected) document.body.append(note); } else note.remove();
+  };
+  const showDown = (d: boolean) => {
+    if (d === down) return;
+    rec('feed', { down: d });
+    down = d; showPill();
   };
   const isUp = () => !!es && es.readyState === EventSource.OPEN && Date.now() - heard < MISSED_PING_MS;
   const heardNow = () => { heard = Date.now(); showDown(false); };
@@ -524,9 +574,13 @@ const liveFeed = (() => {
     wake() { if (es && !isUp()) restart('wake'); },
     // A user action at `sent`: if nothing has arrived since, the feed missed the change.
     checkEcho(sent: number) { if (es && heard < sent) restart('no echo'); },
+    waiting(w: boolean) { waiting = w; showPill(); },
   };
 })();
+// A user action still waiting for the board (post()) holds the reload off until it's done, so the restarted
+// board's new `boot` doesn't throw the action away.
 function reloadPage() {
+  if (posting.size) { rec('reload-held', { posts: posting.size }); void Promise.allSettled([...posting.values()]).then(() => setTimeout(reloadPage, 50)); return; }
   try { sessionStorage.setItem('reloadToast', '1'); } catch {}
   location.reload(); // pagehide saves the moment
 }
@@ -1748,7 +1802,7 @@ class TopicBoard extends LitElement {
     this.state = { ...this.state, settings: { cardIcons: false, ...this.state.settings, [key]: on },
       ...(key === 'deckerMuted' ? { deckerState: { state: on ? 'muted' : 'starting' } as DeckerState } : {}),
       ...(key === 'deckerMuted' && !on ? { deckerAway: "it's starting" } : {}) };
-    void fetch('/api/settings', { method: 'POST', headers: { 'content-type': 'application/json', 'x-card-mode-token': TOKEN }, body: JSON.stringify({ key, value: on }) });
+    void post('/api/settings', { key, value: on }).catch(() => {});
   }
 
   card(c: Card, gone = false) {
@@ -2683,13 +2737,11 @@ class TopicBoard extends LitElement {
   settingsSheet() {
     const st = this.settingsOpen!;
     const set = async (key: string, value: boolean | string | null) => {
-      await fetch('/api/settings', { method: 'POST', headers: { 'content-type': 'application/json', 'x-card-mode-token': TOKEN },
-        body: JSON.stringify({ key, value }) });
+      await post('/api/settings', { key, value }).catch(() => {});
       setTimeout(() => void this.showSettings(), 1500);
     };
     const service = async (install: boolean) => {
-      await fetch('/api/service', { method: 'POST', headers: { 'content-type': 'application/json', 'x-card-mode-token': TOKEN },
-        body: JSON.stringify({ install }) });
+      await post('/api/service', { install }).catch(() => {});
       setTimeout(() => void this.showSettings(), 2500);
     };
     const toggle = (key: string, note?: unknown) => {
@@ -2771,8 +2823,7 @@ class TopicBoard extends LitElement {
         the fork buttons, and Decker.</p>`)}
       ${st.agentDefaults?.length ? html`<p class="muted">The settings every agent has (⋯ → Settings… on its row) start as these, for agents that
         join from now on; agents already here keep their own.</p>
-        ${this.agentSettingRows(st.agentDefaults, (key, value) => void fetch('/api/settings', { method: 'POST',
-          headers: { 'content-type': 'application/json', 'x-card-mode-token': TOKEN }, body: JSON.stringify({ agentDefault: key, value }) }))}` : nothing}
+        ${this.agentSettingRows(st.agentDefaults, (key, value) => void post('/api/settings', { agentDefault: key, value }).catch(() => {}))}` : nothing}
       ${st.platform === 'darwin' ? html`<h3>Running</h3>
         <div class="row">${st.serviceInstalled
           ? html`Runs at login (launchd service). <button class="quiet-pill" @click=${() => service(false)}>Uninstall login service</button>`

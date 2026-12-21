@@ -6,6 +6,7 @@ import type { EngineInterface, Register, TurnStepTextChunk } from 'claude-code'
 const muted = atom({ plugin: 'card-mode', key: 'muted' } as const, false)
 const pending = atom({ plugin: 'card-mode', key: 'pending' } as const, false)
 const boardUrl = atom({ plugin: 'card-mode', key: 'url' } as const, '')
+const interactive = atom({ plugin: 'card-mode', key: 'interactive' } as const, false)
 
 // A spawning session puts this at the start of a child's prompt to mute the child
 // before its first reply: `[[mute-tui]]` or `[[mute-tui: how to reach the user]]`.
@@ -452,6 +453,62 @@ async function rejoin($: EngineInterface, interactive: boolean) {
     .catch(() => {})
 }
 
+// A turn an API error ended (a login that expired, the API down, a rate limit) leaves a board agent deaf: the
+// `board next` that woke it has exited, the failed turn never re-armed it, so the board marks it disconnected and
+// nothing wakes it again. So in an interactive session that is a board agent, this module starts a turn of its own
+// telling the agent to listen again, after a wait that grows (a login stays expired until someone runs /login,
+// and each try that fails is one more failed turn), until a turn ends any other way (answered, or interrupted:
+// the user is at the terminal). Gives up after a day, or once the agent ran `board leave`.
+const RECOVER_DELAYS_MS = [60_000, 120_000, 300_000, 600_000, 1_800_000] // then every 30 minutes
+const RECOVER_GIVE_UP_MS = 24 * 3600_000
+let recoverTimer: { cancel: () => void } | undefined
+let recoverTries = 0 // tries started since the first failed turn
+let recoverSince = 0 // when the first failed turn ended (0: not recovering)
+let recoverGen = 0 // bumped by stopRecovery, so a recoverLater still reading the note calls itself off
+let apiError = '' // the kind of the last API error (StopFailure's), for the prompt
+
+const recoverPrompt = (root: string, a: { name: string; key: string; muted: boolean; error: string }) =>
+  `Your last turn as Card Mode agent ${a.name} (${a.key}) ended on an API error${a.error ? ` (${a.error})` : ''}, so ` +
+  'the board could not reach you meanwhile: the `board next` listener that woke you for that turn has exited and ' +
+  'was never re-armed. If no `board next` of yours is running in the background, start it again now: run ' +
+  `\`node "${root}/tools/board.mjs" next --agent ${a.key}\` with Bash, run_in_background: true, and re-arm it each ` +
+  `time it exits, as before. Then check \`board cards\` for anything on your cards (agent "${a.key}") still pending ` +
+  '(the event that woke you was never handled, messages you have not answered, cards waiting on you, working lines ' +
+  'that went stale) and carry on.' +
+  (a.muted ? ' Your plain-text replies are still muted: talk to the user only on the board.' : '')
+
+function stopRecovery() {
+  recoverTimer?.cancel()
+  recoverTimer = undefined
+  recoverTries = 0
+  recoverSince = 0
+  recoverGen++
+}
+
+async function recoverLater($: EngineInterface) {
+  const gen = recoverGen
+  if (!(await read($, interactive))) return
+  const note = await readNote($)
+  if (gen !== recoverGen) return
+  if (note === undefined || note.left) return stopRecovery()
+  const now = Date.now()
+  if (recoverSince === 0) recoverSince = now
+  if (now - recoverSince > RECOVER_GIVE_UP_MS) return stopRecovery()
+  recoverTimer?.cancel()
+  const ms = RECOVER_DELAYS_MS[Math.min(recoverTries, RECOVER_DELAYS_MS.length - 1)]!
+  recoverTimer = $.clock.after(ms, () => {
+    recoverTimer = undefined
+    recoverTries++
+    void (async () => {
+      const fresh = (await readNote($)) ?? note
+      if (fresh.left) return stopRecovery()
+      const text = recoverPrompt($.plugin.root, { name: fresh.name ?? fresh.agent, key: fresh.agent, muted: await read($, muted), error: apiError })
+      await $.prompt.submit({ text })
+    })().catch(() => recoverLaterSoon($)) // no turn started, so no failed turn will ask again
+  })
+}
+const recoverLaterSoon = ($: EngineInterface) => void recoverLater($).catch(() => {})
+
 // `board leave` in a Bash call (the agent said goodbye): the session won't come back as that agent.
 const LEAVES = /\bboard(\.mjs"?)?\s+leave\b/
 
@@ -493,6 +550,7 @@ export const register: Register = on => {
         },
       },
     })
+    await update($, interactive, () => e.isInteractive === true)
     try {
       await rejoin($, e.isInteractive)
     } catch {}
@@ -550,6 +608,8 @@ export const register: Register = on => {
     if (e.agentId === undefined) {
       quietly(() => closeAsks($, () => true)) // a prompt still open was answered or dismissed
       turnStarted = 0
+      if (e.reason === 'error') recoverLaterSoon($) // see recoverLater
+      else stopRecovery()
       reportSoon($)
       pollCompacts($)
       try {
@@ -677,6 +737,12 @@ export const register: Register = on => {
   // as the engine draws it; this only looks.
   on('ui.render', { component: 'ToolProgress' }, ($, e, next) => {
     quietly(() => callRunning($, e.props.tool_use_id))
+    return next(e)
+  })
+
+  // What kind of API error ended the turn, for the prompt that gets the agent listening again (see recoverLater).
+  on('classic.StopFailure', async ($, e, next) => {
+    if (e.agent_id === undefined) apiError = String(e.error ?? '')
     return next(e)
   })
 

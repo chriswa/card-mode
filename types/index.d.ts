@@ -9,6 +9,9 @@ declare module 'claude-code' {
       // `agent` also say where to report the session's context usage after each turn, and where to poll for
       // compacts the user asks for on the board, and where to say a prompt is waiting in this terminal.
       url: string
+      // The session is interactive (a person's terminal, not `-p`), as `session.start` said: only then may
+      // this module start turns of its own (getting a board agent listening again after a failed turn).
+      interactive: boolean
     }
   }
 }

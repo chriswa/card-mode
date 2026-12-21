@@ -392,7 +392,7 @@ const NOTE = {
 const resuming = (on: any, opts: { store?: Record<string, unknown>; turns?: number; known?: any; forgotten?: boolean; session?: string } = {}) => {
   const statuses: (string | undefined)[] = []
   engine(on, statuses)
-  mock.clock(on, { now: Date.now() }) // holds the board's time limit, so the stubbed board always answers first
+  const clock = mock.clock(on, { now: Date.now() }) // holds the board's time limit, so the stubbed board always answers first
   // the plugin's store, in memory, where the test can read it
   const store = new Map<string, unknown>(Object.entries(opts.store ?? {}))
   on('store.get', (_: unknown, e: any) => ({ value: store.get(e.key) }))
@@ -418,7 +418,7 @@ const resuming = (on: any, opts: { store?: Record<string, unknown>; turns?: numb
     }
     return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(out) } }
   })
-  return { statuses, sent, prompts, reads, store }
+  return { statuses, sent, prompts, reads, store, clock }
 }
 const start = { cwd: '/', surface: 'terminal', isInteractive: true } as any
 const paths = (sent: any[]) => sent.map(r => new URL(r.url).pathname)
@@ -527,5 +527,72 @@ test('a headless resume (-p) takes the mute back but starts no turn', async ($, 
   await $.session.start({ ...start, surface: null, isInteractive: false })
   await settle()
   expect(statuses.at(-1)).toContain('Claude replies on its cards')
+  expect(prompts.length).toBe(0)
+})
+
+// A turn an API error ended (an expired login): the `board next` that woke the agent has exited, so the module
+// starts a turn of its own to get it listening again, retrying with growing waits until a turn ends normally.
+const failed = { ...turn, reason: 'error' }
+const failing = (on: any, opts: Parameters<typeof resuming>[1] = { store: { 'agent:s1': NOTE } }) => {
+  const r = resuming(on, opts)
+  on('turn.complete', (_: unknown, e: any) => ({ text: e.answer }))
+  on('classic.StopFailure', () => ({}))
+  return r
+}
+const later = async (clock: any, ms: number) => { await clock.advance(ms); await settle() }
+
+test('after a turn an API error ended, the agent is told to listen again, with waits that grow until a turn succeeds', async ($, on) => {
+  const { prompts, clock } = failing(on)
+  await $.session.start(start)
+  await settle()
+  prompts.length = 0 // the resume prompt
+  await $.classic.StopFailure({ hook_event_name: 'StopFailure', error: 'authentication_failed', session_id: 's1', transcript_path: '', cwd: '/' } as any)
+  await $.turn.complete(failed)
+  await later(clock, 59_000)
+  expect(prompts.length).toBe(0)
+  await later(clock, 1_000)
+  expect(prompts.length).toBe(1)
+  const text = String(prompts[0].text)
+  expect(text).toContain('Card Mode agent Juniper (juniper) ended on an API error (authentication_failed)')
+  expect(text).toContain('/tools/board.mjs" next --agent juniper')
+  expect(text).toContain('run_in_background: true')
+  expect(text).toContain('still muted')
+  await $.turn.complete(failed) // the try failed too: the next wait is longer
+  await later(clock, 60_000)
+  expect(prompts.length).toBe(1)
+  await later(clock, 60_000)
+  expect(prompts.length).toBe(2)
+  await $.turn.complete(turn) // that one worked
+  await later(clock, 3_600_000)
+  expect(prompts.length).toBe(2)
+})
+
+test('a turn the user interrupts while a retry waits calls it off', async ($, on) => {
+  const { prompts, clock } = failing(on)
+  await $.session.start(start)
+  await settle()
+  prompts.length = 0
+  await $.turn.complete(failed)
+  await $.turn.complete({ ...turn, reason: 'aborted', isAborted: true })
+  await later(clock, 3_600_000)
+  expect(prompts.length).toBe(0)
+})
+
+test('no retry for a session that is not a board agent, one that ran board leave, or a headless one', async ($, on) => {
+  const { prompts, clock, store } = failing(on, { turns: 0 })
+  await $.session.start(start)
+  await settle()
+  await $.turn.complete(failed)
+  await later(clock, 3_600_000)
+  expect(prompts.length).toBe(0) // no note: not a board agent
+  store.set('agent:s1', { ...NOTE, left: true })
+  await $.turn.complete(failed)
+  await later(clock, 3_600_000)
+  expect(prompts.length).toBe(0)
+  store.set('agent:s1', NOTE)
+  await $.session.start({ ...start, surface: null, isInteractive: false })
+  await settle()
+  await $.turn.complete(failed)
+  await later(clock, 3_600_000)
   expect(prompts.length).toBe(0)
 })

@@ -127,6 +127,11 @@ README.md covers install and use; SKILL.md covers how an agent works the board.
   `mcp__*__request_access`, for their whole call; MCP elicitations). Repeated every 30s, lapses after 90s
   unheard. Status `asking` beats disconnected/unresponsive; the page draws a magenta hand by the agent and
   tints the phone's logo (the Agents button). Watched only: never answers or delays the prompt.
+- **A turn an API error ended** (expired login, outage, rate limit) leaves an agent deaf: the `board next`
+  that woke it exited and the failed turn never re-armed it. The hooks module (`recoverLater`), in an
+  interactive session that is a board agent (its note, not `left`), submits a prompt telling it to listen
+  again after 1, 2, 5, 10, then every 30 min, until a main-loop turn ends any other way (answered, or
+  interrupted); gives up after a day. A login that stays expired just fails each try until someone runs `/login`.
 - **Rename from the board** (⋯ → Rename…, `/api/user/renameAgent/<key>`, `board user rename`): moves everything as a self-rename does (`moveAgent`) and leaves the old key as an alias (`state.aliases`, `resolveAgent`) so the agent's session keeps working unaware, with a `renamed` event in its inbox; its session re-registering under the old name keeps the user's name.
 - **Compact from the board**: the button at an agent chip's end (modal confirm) posts
   `/api/user/compact/<agent>`; the server queues it in memory (`compact: queued|compacting` on the

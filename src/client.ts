@@ -1994,7 +1994,7 @@ class TopicBoard extends LitElement {
     const forkWhy = !a.session ? `Its Claude session id isn't known`
       : !(a.cwd ?? this.state.projects?.[a.project ?? '']?.dir) ? `Its directory isn't known yet` : null;
     const items: Item[] = [
-      { icon: 'compress', label: a.compact ? 'Compacting…' : 'Compact context…', why: gone ? `${a.name} is disconnected` : asleep ? `${a.name} is asleep` : a.compact ? 'Already under way' : null,
+      { icon: 'compress', label: a.compact ? 'Compacting…' : asleep ? 'Wake and compact…' : 'Compact context…', why: gone ? `${a.name} is disconnected` : a.compact ? 'Already under way' : null,
         act: () => { this.confirmCompact = a.key; } },
       { icon: 'fork_right', label: 'Fork…', why: forkWhy, act: () => this.openSpawn(a.key) },
       { icon: 'edit', label: 'Rename…', why: null, act: () => this.openRename(a.key) },

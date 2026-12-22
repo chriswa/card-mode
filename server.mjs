@@ -1610,8 +1610,11 @@ const server = http.createServer(async (req, res) => {
           return json(res, 200, {});
         }
         if (agentStatus(k) === 'disconnected') return json(res, 400, { error: 'that agent is disconnected' });
-        if (agentStatus(k) === 'asleep') return json(res, 400, { error: `${state.agents[k].name} is asleep: wake it first` });
-        if (!l.compact) queueCompact(k, `compact asked for ${k}`);
+        // Asleep: wake it and compact it in one go (the compact waits in the queue; its hooks module takes it once the
+        // resumed session is between turns).
+        const asleep = agentStatus(k) === 'asleep';
+        if (!l.compact) queueCompact(k, `compact asked for ${k}${asleep ? ' (asleep: waking it first)' : ''}`);
+        if (asleep) void wakeAgent(k, 'compact asked for by the user');
         return json(res, 200, { id: l.compact.id });
       }
       // Kill an agent the board started (its session is in the spawner's registry): the spawner ends the session

@@ -974,7 +974,8 @@ if (a[0] === 'sleep' || a[0] === 'wake') {
     ok(String(cli4('ext', 'autosleep', 'off')).includes('started elsewhere'), '…and says when it means nothing (started elsewhere)');
     await turn('busy', true);
     ok(cli4(null, 'user', 'sleep', 'busy') === 'asleep' && await asleep('busy'), 'board user sleep puts one to sleep now, even mid-turn');
-    ok((await post4('/api/user/compact/busy', {})).status === 400, 'an asleep agent is not compacted');
+    ok((await post4('/api/user/compact/busy', {})).status === 200 && (await st4()).agents.busy.compact === 'queued', 'compacting an asleep agent queues the compact…');
+    ok(await until(() => lifeLog().some((e) => e.event === 'wake' && e.agent === 'busy' && /compact/.test(e.trigger))), '…and wakes it to take it');
     ok((await post4('/api/user/kill/busy', {})).status === 200 && (await st4()).agents.busy.status === 'disconnected', 'killing an asleep agent: gone, no longer asleep');
   } finally {
     s4.kill();

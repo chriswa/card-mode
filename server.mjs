@@ -1241,7 +1241,15 @@ function spawner() {
   try { if (fs.statSync(SPAWN_OVERRIDE).isFile()) { fs.accessSync(SPAWN_OVERRIDE, fs.constants.X_OK); return { cmd: SPAWN_OVERRIDE, pre: [], own: true }; } } catch {}
   return { cmd: process.execPath, pre: [SPAWN_BUILTIN], own: false };
 }
+// One spawner call at a time: each reads and rewrites the registry (spawned.json), so two at once (agents falling
+// asleep in the same tick, a wake during a spawn) could lose one's change.
+let spawnerChain = Promise.resolve();
 function runSpawner(args, cwd) {
+  const run = spawnerChain.then(() => runSpawnerNow(args, cwd));
+  spawnerChain = run.catch(() => {});
+  return run;
+}
+function runSpawnerNow(args, cwd) {
   const s = spawner();
   return new Promise((resolve) => execFile(s.cmd, [...s.pre, ...args], { cwd: cwd ?? os.homedir(), timeout: 60000, maxBuffer: 1 << 20, env: process.env },
     (err, stdout, stderr) => resolve(err ? { ok: false, error: String(stderr || '').trim() || (err.killed ? 'the spawner timed out' : `the spawner failed (${err.code ?? err.message})`) }

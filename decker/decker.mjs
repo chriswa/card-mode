@@ -337,11 +337,22 @@ export class Decker {
     this.say([{ text: CUE, cue: true }], { names: {} }, 0, { sticky: false }).catch(() => {});
   }
 
-  // The cue as said now: how many cards wait on the user, from the board as it is (else as last read).
-  async cueText() {
+  // The cue as said now: how many cards ask the user something (a finished card doesn't), from the board as it is
+  // (else as last read), leaving out `exclude`: the cards this reply is about (named in its parts, acted on this turn)
+  // and the one in hand. If the reply told the user a card that still asks them something, Decker is on that card,
+  // not watching: only the others are counted, "One more waits for you." (nothing at all with none). Any count over
+  // zero is noted for the next turn with the cards it meant, so "which one?" gets a true answer.
+  async cueLine(exclude = new Set(), told = []) {
     let state = this.board_;
     try { state = await this.board.get('/api/state'); } catch {}
-    return cueText(state?.cards?.filter((c) => asksUser(c)).length ?? 0); // only real asks: a finished card doesn't wait on them
+    const cards = state?.cards ?? [];
+    const counted = cards.filter((c) => asksUser(c) && !exclude.has(c.id));
+    const onCard = told.some((id) => cards.some((c) => c.id === id && asksUser(c)));
+    if (onCard && !counted.length) return null;
+    const text = onCard ? moreText(counted.length) : cueText(counted.length);
+    this.notes = this.notes.filter((n) => !n.startsWith('THE LAST "'));
+    if (counted.length) this.notes.push(`THE LAST "${text}" YOU SAID COUNTED: ${counted.map((c) => `card ${c.id} "${c.title || 'untitled'}" (${state.agents?.[c.agent]?.name ?? c.agent})`).join('; ')}.`);
+    return { who: 'decker', text, cue: onCard ? 'more' : true };
   }
 
   // ---------- what Decker is doing, for the page ----------
@@ -535,7 +546,8 @@ export class Decker {
       const waiting = this.news.length > 0 && news.length === answers.length;
       if (waiting) this.flaggedSeq = Math.max(...this.news.map((n) => n.seq));
       if (!words.length && !news.length && !waiting && !notes.some((n) => /^(?:THE USER (IS BACK|CUT YOU OFF)|YOU RESTARTED)/.test(n))) { this.notes.unshift(...notes); this.boardChanges.unshift(...board); return; }
-      const ctx = { state, cards, names: Object.fromEntries(Object.entries(state.agents).map(([k, a]) => [k, a.name])), dismissAllowed: (card) => this.dismissAllowed(card, words), newAgentAsked: () => this.newAgentAsked(words) };
+      // acted: the cards this turn's tools ran on (the cue leaves them out of its count).
+      const ctx = { acted: new Set(), state, cards, names: Object.fromEntries(Object.entries(state.agents).map(([k, a]) => [k, a.name])), dismissAllowed: (card) => this.dismissAllowed(card, words), newAgentAsked: () => this.newAgentAsked(words) };
       if (words.length && this.compacting && Date.now() - this.compacting < 120000) this.speakNow([{ from: 'decker', text: 'Compacting.' }], ctx, upTo);
       // What the user never heard of an earlier reply rides along until it has been said (or 3 turns, or 5 minutes).
       // On the turn right after the cut-off, its own note (heard / not heard) says it; after that, STILL UNSAID.
@@ -555,7 +567,7 @@ export class Decker {
       const runActions = async (tools) => {
         const failed = [];
         for (const t of tools) {
-          try { done.push(await this.act(t, ctx)); ran.push(t); if (PROGRESS.has(t.tool) && t.card && (!this.current || t.card === this.current)) { progressed = true; this.movedOn = t.card; } } catch (e) { failed.push(`- ${describe(t)} failed: ${e.message}`); }
+          try { done.push(await this.act(t, ctx)); ran.push(t); if (t.card) ctx.acted.add(t.card); if (PROGRESS.has(t.tool) && t.card && (!this.current || t.card === this.current)) { progressed = true; this.movedOn = t.card; } } catch (e) { failed.push(`- ${describe(t)} failed: ${e.message}`); }
         }
         return failed;
       };
@@ -576,6 +588,7 @@ export class Decker {
         const sayBad = checkSay(parsed.say, ctx);
         const lookups = sound.filter((t) => LOOKUPS.has(t.tool));
         const actions = sound.filter((t) => ACTIONS.has(t.tool));
+        for (const t of lookups) if (t.card) ctx.acted.add(t.card);
         const before = done.length;
         // Actions alongside lookups (or beside a bad tool) run too (dropping them once let "Dismissed it." be said of a
         // card left open); only what it said waits, for the reply that has the results.
@@ -770,16 +783,21 @@ export class Decker {
     const parts = speechParts(say, ctx.names);
     if (!parts.length) return;
     // Primed (free to tell new events: no card in hand, no question asked): every reply ends with the cue, added here,
-    // not left to the model, so it's always there.
+    // not left to the model, so it's always there. It never counts the card this reply is about (cueLine); a reply
+    // that told a card still asking the user something ends "One more waits for you." instead, or with nothing.
     const cue = sticky && primedCue(parts, this);
     const before = this.speaking;
     let finished;
     this.speaking = new Promise((r) => { finished = r; });
     try {
       await before;
-      if (cue) parts.push({ who: 'decker', text: await this.cueText(), cue: true });
-      // On its own (cueIfPrimed): the count as it is now.
-      else if (parts.length === 1 && parts[0].cue) parts[0] = { ...parts[0], text: await this.cueText() };
+      if (cue) {
+        const told = parts.map((p) => p.card).filter(Boolean);
+        const line = await this.cueLine(new Set([...told, ...(ctx.acted ?? []), this.current, this.movedOn].filter(Boolean)), told);
+        if (line) parts.push(line);
+      }
+      // On its own (cueIfPrimed): the count as it is now, leaving out only the card in hand.
+      else if (parts.length === 1 && parts[0].cue) parts[0] = { ...parts[0], text: (await this.cueLine(new Set([this.current].filter(Boolean)))).text };
       return await this.sayParts(parts, upTo, { sticky });
     } finally { finished(); }
   }
@@ -845,8 +863,9 @@ export class Decker {
       const last = parts.at(-1).text.trim();
       this.openQuestion = !h.cut && /\?["”']?$/.test(last) ? { text: last.split(/(?<=[.!])\s+/).at(-1), card: this.current, at: Date.now() } : null;
     }
-    // The cue heard to the end: the user knows it's watching. Anything else said since: they assume it holds.
-    this.endedPrimed = !h.cut && (parts.at(-1)?.cue === true || CUE_END.test(parts.at(-1)?.text ?? ''));
+    // The cue heard to the end: the user knows it's watching. Anything else said since (the "N more" line too: that
+    // says it's on a card): they assume it holds.
+    this.endedPrimed = !h.cut && (parts.at(-1)?.cue === true || WATCHING_END.test(parts.at(-1)?.text ?? ''));
     this.files.record('decker', h.heard);
     if (h.cut && this.stopCut) {
       // Cut off by the restart itself, not by the user: the next Decker says so (restore).
@@ -1015,7 +1034,11 @@ export const CUE = 'Watching cards.';
 // "Watching cards." with nothing waiting on the user, else "Watching cards; two wait for you."
 const WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
 export const cueText = (n) => (n > 0 ? `Watching cards; ${WORDS[n] ?? n} wait${n === 1 ? 's' : ''} for you.` : CUE);
-export const CUE_END = /\s*Watching cards(?:; \w+ waits? for you)?\.\s*$/;
+// On a card that still asks the user something: the others only, "One more waits for you." (none: nothing said).
+export const moreText = (n) => `${(WORDS[n] ?? String(n)).replace(/^./, (x) => x.toUpperCase())} more wait${n === 1 ? 's' : ''} for you.`;
+const WATCHING_END = /\s*Watching cards(?:; \w+ waits? for you)?\.\s*$/;
+// Either cue line at the end of a text: the driver's, stripped from what the user is told they didn't hear.
+export const CUE_END = /\s*(?:Watching cards(?:; \w+ waits? for you)?|\w+ more waits? for you)\.\s*$/;
 export function primedCue(parts, d) {
   if (!parts.length || d.current || d.answering?.() || d.stopping || d.away) return false;
   const last = parts.at(-1).text.trim();

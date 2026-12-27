@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spoken, speechParts, joined, heardOf } from '../speech.mjs';
-import { modelTrouble, primedCue, cueText, CUE_END, parseReply, check, unbacked, optionMenu, snoozeUntil, Decker } from '../decker.mjs';
+import { modelTrouble, primedCue, cueText, moreText, CUE_END, parseReply, check, unbacked, optionMenu, snoozeUntil, Decker } from '../decker.mjs';
 import { renderTurn, clockLine, SYSTEM_PROMPT, reminder, unsaidNote } from '../prompt.mjs';
 import { TOOLS, ALIASES, problems, usageLine, shortList, example } from '../tools.mjs';
 import { classify, fromBoard, stances, queueOrder, asksUser } from '../news.mjs';
@@ -694,4 +694,53 @@ test('the cue counts only cards that ask the user something, not finished ones',
   assert.equal(asksUser({ ask: { answered: false } }), true);
   assert.equal(asksUser({ dismissProposal: { reason: 'parked, back later' } }), false);
   assert.equal(asksUser({ needs: 'Go?', snooze: { until: new Date(Date.now() + 60000).toISOString() } }), false);
+});
+
+test('the "N more" line: its words, stripped from what was unheard like the cue', () => {
+  assert.equal(moreText(1), 'One more waits for you.');
+  assert.equal(moreText(2), 'Two more wait for you.');
+  assert.equal(moreText(12), '12 more wait for you.');
+  assert.equal('Unlock it, then say done. One more waits for you.'.replace(CUE_END, ''), 'Unlock it, then say done.');
+});
+
+// Dec 25, 3:50–3:57 pm: "…Please unlock it, then say done. Watching cards; one waits for you." The one was that card.
+test('the cue never counts the card just told: still asking the user, the others as "N more", or nothing; the note names what it counted', async () => {
+  const cards = [qcard('c3898', 5, { agent: 'central', title: 'Unlock 1Password' }), qcard('c10', 5, { agent: 'wren', title: 'Pick a port' })];
+  const { d, prompts, spoken } = scripted(cards, [
+    { tools: [], say: [{ from: 'decker', text: 'On the load-test database deletion.', card: 'c3898' }, { from: 'central', text: '1Password on this Mac is locked. Please unlock it, then say done.', card: 'c3898' }] },
+    { tools: [], say: [{ from: 'decker', text: 'Which port do you want?' }] },
+    { tools: [], say: [{ from: 'decker', text: 'Fine.' }] },
+  ], []);
+  d.words.push('what about the database');
+  await d.runTurn();
+  assert.equal(spoken[0], 'On the load-test database deletion. Central says: 1Password on this Mac is locked. Please unlock it, then say done. One more waits for you.');
+  assert.equal(d.endedPrimed, false, 'on a card, not watching');
+  d.words.push('which one waits');
+  await d.runTurn();
+  assert.match(prompts[1], /THE LAST "One more waits for you\." YOU SAID COUNTED: card c10 "Pick a port" \(Wren\)\./);
+  assert.doesNotMatch(prompts[1], /COUNTED: [^\n]*c3898/);
+  d.words.push('later');
+  await d.runTurn();
+  assert.doesNotMatch(prompts[2], /YOU SAID COUNTED/, 'told once');
+  // Alone: nothing at all.
+  const one = scripted([qcard('c3898', 5, { agent: 'central', title: 'Unlock 1Password' })], [
+    { tools: [], say: [{ from: 'central', text: 'Please unlock it, then say done.', card: 'c3898' }] },
+  ], []);
+  one.d.words.push('what about the database');
+  await one.d.runTurn();
+  assert.equal(one.spoken[0], 'Central says: Please unlock it, then say done.');
+  assert.ok(!one.d.notes.some((n) => n.includes('YOU SAID COUNTED')));
+});
+
+// "Asked Central to explain. In short, … Watching cards; one waits for you." The one was the card just asked about.
+test('the cue never counts a card a tool in this turn acted on', async () => {
+  const cards = [qcard('c5', 5, { agent: 'central', title: 'Cloudflare limit emails' }), qcard('c10', 5, { agent: 'wren', title: 'Pick a port' })];
+  const { d, spoken } = scripted(cards, [
+    { tools: [{ tool: 'ask_agent', card: 'c5', text: 'Explain the limit emails?' }], say: [{ from: 'decker', text: 'Asked Central to explain.' }] },
+  ], []);
+  d.words.push('more details');
+  await d.runTurn();
+  assert.equal(spoken[0], 'Asked Central to explain. Watching cards; one waits for you.');
+  assert.equal(d.endedPrimed, true);
+  assert.ok(d.notes.some((n) => /THE LAST "Watching cards; one waits for you\." YOU SAID COUNTED: card c10 "Pick a port" \(Wren\)\.$/.test(n)));
 });
